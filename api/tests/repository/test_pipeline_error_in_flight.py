@@ -32,6 +32,19 @@ PAGES = 12
 AT_ONCE = 4
 
 
+class WhenAttemptFails(logging.Handler):
+    """Runs `then` as the job reports its first attempt failed: that attempt's calls are all over and the retry has
+    not started. A retry's own calls reach the model in no fixed order, so they cannot mark that moment."""
+
+    def __init__(self, then: Callable[[], None]) -> None:
+        super().__init__(logging.WARNING)
+        self.then = then
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if "failed on attempt 1:" in record.getMessage():
+            self.then()
+
+
 class FailingBedrock(ScriptedBedrock):
     """Page 1's first call is refused once pages 2-4 are in flight; they are answered once the error has reached
     `bounded`. Page 2's first answer has no facts, so it is owed a second ask."""
@@ -48,11 +61,6 @@ class FailingBedrock(ScriptedBedrock):
     async def invoke(self, request: ModelRequest) -> ModelResponse:
         (number,) = (int(n) for n in re.findall(r"=== PAGE (\d+) ===", request.text))
         first = self.asked[number] == 0
-        if self.at_retry is None and (number > AT_ONCE or not first):  # the retry may ask for any page first
-            self.at_retry = (
-                Counter(self.asked),
-                *self.snapshot(),
-            )  # the first call beyond the four: what stood by then
         self.asked[number] += 1
         if first and number <= AT_ONCE:
             if sum(1 for n in self.asked if 1 < n <= AT_ONCE) == AT_ONCE - 1:
@@ -85,6 +93,11 @@ async def test_an_error_keeps_the_calls_in_flight_and_starts_no_more(
         return int(row[0]) if row else 0
 
     bedrock = FailingBedrock(words, watch_bounded(monkeypatch, ModelRequestRefused))
+
+    def attempt_failed() -> None:
+        bedrock.at_retry = (Counter(bedrock.asked), *bedrock.snapshot())
+
+    watcher = WhenAttemptFails(attempt_failed)
     async with harness(
         admin=admin,
         api_db=api_db,
@@ -106,11 +119,13 @@ async def test_an_error_keeps_the_calls_in_flight_and_starts_no_more(
         sized = Database(worker_dsn, max_size=20)
         await sized.open()
         h.worker_db = sized
+        logging.getLogger("app.jobs").addHandler(watcher)
         try:
             with caplog.at_level(logging.WARNING, logger="app.core.jobs"):
                 await h.upload(document)
                 await h.drain()
         finally:
+            logging.getLogger("app.jobs").removeHandler(watcher)
             await sized.close()
         at_end = [f["bundle_page_no"] for f in facts_of(h)]
 

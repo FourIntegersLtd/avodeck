@@ -1282,6 +1282,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/cases/{case_id}/facts/{fact_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve */
+        post: operations["resolve_v1_cases__case_id__facts__fact_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cases/{case_id}/facts/{fact_id}/undo": {
         parameters: {
             query?: never;
@@ -2468,6 +2485,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/cases/{case_id}/page-states": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Page States */
+        get: operations["page_states_v1_cases__case_id__page_states_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cases/{case_id}/pages": {
         parameters: {
             query?: never;
@@ -2702,6 +2736,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/cases/{case_id}/pages/{page_no}/late-facts/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Acknowledge Late Facts */
+        post: operations["acknowledge_late_facts_v1_cases__case_id__pages__page_no__late_facts_acknowledge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cases/{case_id}/pages/{page_no}/my-note": {
         parameters: {
             query?: never;
@@ -2723,6 +2774,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/cases/{case_id}/pages/{page_no}/own-eyes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record Own Eyes */
+        post: operations["record_own_eyes_v1_cases__case_id__pages__page_no__own_eyes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cases/{case_id}/pages/{page_no}/read": {
         parameters: {
             query?: never;
@@ -2734,6 +2802,57 @@ export interface paths {
         put?: never;
         /** Mark Read */
         post: operations["mark_read_v1_cases__case_id__pages__page_no__read_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/pages/{page_no}/regions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Page Regions */
+        get: operations["page_regions_v1_cases__case_id__pages__page_no__regions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/pages/{page_no}/regions/{region_id}/disposition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Settle Region */
+        post: operations["settle_region_v1_cases__case_id__pages__page_no__regions__region_id__disposition_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/pages/{page_no}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Page Review */
+        get: operations["page_review_v1_cases__case_id__pages__page_no__review_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3254,6 +3373,23 @@ export interface paths {
         get?: never;
         /** Put Reply */
         put: operations["put_reply_v1_cases__case_id__readiness_replies__question_no__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/reading-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reading State */
+        get: operations["reading_state_v1_cases__case_id__reading_state_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -7452,6 +7588,15 @@ export interface components {
             /** Questions */
             questions: number;
         };
+        /** ConflictOut */
+        ConflictOut: {
+            /** Field */
+            field: string;
+            /** First Word Ids */
+            first_word_ids: string[];
+            /** Other Word Ids */
+            other_word_ids: string[][];
+        };
         /** ConflictQuestion */
         ConflictQuestion: {
             /** Answer */
@@ -7945,6 +8090,16 @@ export interface components {
             /** Directions */
             directions: components["schemas"]["DirectionOut"][];
         };
+        /** DispositionIn */
+        DispositionIn: {
+            /**
+             * Disposition
+             * @enum {string}
+             */
+            disposition: "fact_extracted" | "no_fact" | "illegible" | "duplicate_or_struck" | "unresolved_disclosed";
+            /** Result Hash */
+            result_hash: string;
+        };
         /**
          * Document
          * @description A file in the bundle; `media_type` and `part_of` are left out until the file is sniffed.
@@ -7987,6 +8142,11 @@ export interface components {
             /** Document */
             document: string;
         };
+        /**
+         * Done
+         * @description Recorded. The page's review says what is still open.
+         */
+        Done: Record<string, never>;
         /** Download */
         Download: {
             /**
@@ -8044,6 +8204,21 @@ export interface components {
              * @description Whether a current instructing party there has the firm you gave; null if you gave none.
              */
             same_instructing_party: boolean | null;
+        };
+        /**
+         * DuplicateOut
+         * @description The other fact of a possible pair. All null while its page is unread (rule 3).
+         */
+        DuplicateOut: {
+            /** Fact Id */
+            fact_id: string | null;
+            /** Page No */
+            page_no: number | null;
+            /**
+             * Result Version
+             * @description Send it back: 409 when the fact has changed.
+             */
+            result_version?: number | null;
         };
         /** DuplicatePage */
         DuplicatePage: {
@@ -8523,6 +8698,7 @@ export interface components {
              * @default []
              */
             passed_checks: components["schemas"]["CheckResult"][];
+            processing?: components["schemas"]["SigningState"] | null;
             /**
              * Ready
              * @default false
@@ -10862,6 +11038,20 @@ export interface components {
             /** Unread Count */
             unread_count: number;
         };
+        /** OpenItem */
+        OpenItem: {
+            /** Conflicts */
+            conflicts?: components["schemas"]["ConflictOut"][];
+            /** Duplicates */
+            duplicates?: components["schemas"]["DuplicateOut"][];
+            /**
+             * Fact Id
+             * Format: uuid
+             */
+            fact_id: string;
+            /** Needs */
+            needs: ("incomplete" | "conflict" | "possible_duplicate")[];
+        };
         /**
          * OpenedRequest
          * @description The email the expert opened and has not yet said they sent, as they had it.
@@ -11373,6 +11563,51 @@ export interface components {
             /** Window Days */
             window_days: number;
         };
+        /** OwnEyesIn */
+        OwnEyesIn: {
+            /** Fact Ids */
+            fact_ids?: string[];
+            /** Limitation */
+            limitation?: string | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "legible" | "partly_legible" | "illegible" | "no_relevant_information";
+            /** Region Id */
+            region_id?: string | null;
+            /** Region Ids */
+            region_ids?: string[];
+            /** Result Hash */
+            result_hash: string;
+        };
+        /** OwnEyesOut */
+        OwnEyesOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** By Named Expert */
+            by_named_expert: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "legible" | "partly_legible" | "illegible" | "no_relevant_information";
+            /** Region Id */
+            region_id: string | null;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "page" | "region";
+        };
         /** OwnParagraph */
         OwnParagraph: {
             /** Para No */
@@ -11636,6 +11871,27 @@ export interface components {
              */
             page_id: string;
         };
+        /** PageReviewOut */
+        PageReviewOut: {
+            /** Items */
+            items: components["schemas"]["OpenItem"][];
+            /** Late Facts */
+            late_facts: string[];
+            /**
+             * New Information
+             * @description Facts arrived or changed after the page was read.
+             */
+            new_information: boolean;
+            /** Own Eyes */
+            own_eyes: components["schemas"]["OwnEyesOut"][];
+            /** Regions */
+            regions: components["schemas"]["RegionOut"][];
+            /**
+             * Result Hash
+             * @description Send it back with an action: 409 when the page's facts have moved on.
+             */
+            result_hash: string;
+        };
         /**
          * PageShortfall
          * @description A file whose own page count is higher than the pages that were numbered from it (PV-11).
@@ -11652,6 +11908,52 @@ export interface components {
             filename: string;
             /** Found */
             found: number;
+        };
+        /** PageStateCounts */
+        PageStateCounts: {
+            /**
+             * Checked
+             * @default 0
+             */
+            checked: number;
+            /**
+             * Cut
+             * @default 0
+             */
+            cut: number;
+            /**
+             * Extracted
+             * @default 0
+             */
+            extracted: number;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+            /**
+             * Words Available
+             * @default 0
+             */
+            words_available: number;
+        };
+        /** PageStateItem */
+        PageStateItem: {
+            /** Page No */
+            page_no: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "cut" | "words_available" | "extracted" | "checked" | "failed";
+        };
+        /** PageStates */
+        PageStates: {
+            counts: components["schemas"]["PageStateCounts"];
+            /** Pages */
+            pages: components["schemas"]["PageStateItem"][];
+            /** Revision */
+            revision: number;
         };
         /** PageSummary */
         PageSummary: {
@@ -12558,6 +12860,53 @@ export interface components {
             /** Total Steps */
             total_steps: number;
         };
+        /** ReadingState */
+        ReadingState: {
+            /**
+             * Complete
+             * @default true
+             */
+            complete: boolean;
+            /**
+             * Enabled
+             * @description False while `PIPELINE_PROGRESSIVE_READY` is off; the rest is then empty.
+             */
+            enabled: boolean;
+            /** Pages */
+            pages?: components["schemas"]["ReadingStatePage"][];
+            /**
+             * Pages With Facts
+             * @default 0
+             */
+            pages_with_facts: number;
+            /**
+             * Processed
+             * @default 0
+             */
+            processed: number;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+            /**
+             * Unsorted Pages
+             * @description Pages the sorting has not finished with; absent where nothing is to be sorted.
+             */
+            unsorted_pages?: number[] | null;
+        };
+        /** ReadingStatePage */
+        ReadingStatePage: {
+            /** Checked By You */
+            checked_by_you: boolean;
+            /** Page No */
+            page_no: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "cut" | "words_available" | "extracted" | "checked" | "failed";
+        };
         /** Recipient */
         Recipient: {
             /** Email */
@@ -12608,6 +12957,28 @@ export interface components {
             y0: number;
             /** Y1 */
             y1: number;
+        };
+        /** RegionOut */
+        RegionOut: {
+            /**
+             * Checked By You
+             * @description You recorded your own look at this part of the picture.
+             */
+            checked_by_you?: boolean | null;
+            /** Disposition */
+            disposition: ("fact_extracted" | "no_fact" | "illegible" | "duplicate_or_struck" | "unresolved_disclosed") | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "no_fact" | "unreadable" | "struck" | "not_asked" | "conflict" | "unresolved_after_escalation";
+            /** Word Ids */
+            word_ids: string[];
         };
         /**
          * RelatedFact
@@ -12893,6 +13264,29 @@ export interface components {
             new_password: string;
             /** Token */
             token: string;
+        };
+        /** ResolveIn */
+        ResolveIn: {
+            /**
+             * Choice
+             * @enum {string}
+             */
+            choice: "keep_first" | "keep_other" | "both_stand" | "same_record" | "complete_as_is";
+            /** Field */
+            field?: string | null;
+            /**
+             * Item
+             * @enum {string}
+             */
+            item: "incomplete" | "conflict" | "possible_duplicate";
+            /** Other Fact Id */
+            other_fact_id?: string | null;
+            /** Other Result Version */
+            other_result_version?: number | null;
+            /** Result Hash */
+            result_hash: string;
+            /** Word Ids */
+            word_ids?: string[];
         };
         /** RetentionChange */
         RetentionChange: {
@@ -13244,6 +13638,11 @@ export interface components {
             key: string;
             /** Version */
             version: number;
+        };
+        /** Seen */
+        Seen: {
+            /** Result Hash */
+            result_hash: string;
         };
         /** SeenIn */
         SeenIn: {
@@ -13614,6 +14013,28 @@ export interface components {
             status: string;
             /** Version No */
             version_no: number;
+        };
+        /** SigningItem */
+        SigningItem: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "processing_incomplete" | "failed_page_unchecked" | "failed_page_cited" | "open_conflict" | "open_duplicate" | "open_incomplete" | "late_facts_unacknowledged" | "region_undecided";
+            /** Count */
+            count: number;
+            /** Pages */
+            pages: number[];
+        };
+        /**
+         * SigningState
+         * @description The page manifest's view of the case (ADR 0050): `open` is what still stops a signature.
+         */
+        SigningState: {
+            /** Open */
+            open: components["schemas"]["SigningItem"][];
+            /** Revision */
+            revision: number;
         };
         /** SnapshotOut */
         SnapshotOut: {
@@ -15184,6 +15605,26 @@ export interface components {
             pages: components["schemas"]["UnreadablePage"][];
             /** Total */
             total: number;
+        };
+        /** UnresolvedRegion */
+        UnresolvedRegion: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "no_fact" | "unreadable" | "struck" | "not_asked" | "conflict" | "unresolved_after_escalation";
+            /** Word Ids */
+            word_ids: string[];
+        };
+        /** UnresolvedRegions */
+        UnresolvedRegions: {
+            /** Regions */
+            regions: components["schemas"]["UnresolvedRegion"][];
         };
         /** Upload */
         Upload: {
@@ -19118,6 +19559,51 @@ export interface operations {
             };
         };
     };
+    resolve_v1_cases__case_id__facts__fact_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+                fact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Done"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     undo_check_v1_cases__case_id__facts__fact_id__undo_post: {
         parameters: {
             query?: never;
@@ -22364,6 +22850,46 @@ export interface operations {
             };
         };
     };
+    page_states_v1_cases__case_id__page_states_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageStates"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     list_pages_v1_cases__case_id__pages_get: {
         parameters: {
             query?: {
@@ -23020,6 +23546,51 @@ export interface operations {
             };
         };
     };
+    acknowledge_late_facts_v1_cases__case_id__pages__page_no__late_facts_acknowledge_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+                page_no: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Seen"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Done"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     keep_my_note_v1_cases__case_id__pages__page_no__my_note_put: {
         parameters: {
             query?: never;
@@ -23065,6 +23636,51 @@ export interface operations {
             };
         };
     };
+    record_own_eyes_v1_cases__case_id__pages__page_no__own_eyes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+                page_no: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnEyesIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnEyesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     mark_read_v1_cases__case_id__pages__page_no__read_post: {
         parameters: {
             query?: never;
@@ -23088,6 +23704,134 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReadOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    page_regions_v1_cases__case_id__pages__page_no__regions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+                page_no: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnresolvedRegions"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    settle_region_v1_cases__case_id__pages__page_no__regions__region_id__disposition_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+                page_no: number;
+                region_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DispositionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Done"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    page_review_v1_cases__case_id__pages__page_no__review_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+                page_no: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageReviewOut"];
                 };
             };
             /** @description Validation Error */
@@ -24577,6 +25321,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReplyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    reading_state_v1_cases__case_id__reading_state_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadingState"];
                 };
             };
             /** @description Validation Error */

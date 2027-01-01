@@ -395,6 +395,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | bundle_version | Which delivery of records it came in (v1, v2…) |
 | unreadable_reason | Why we couldn't open it: password-protected (`locked`), `damaged`, `altered` (the stored file no longer matches the fingerprint or the number of parts that were uploaded, so it was not read), or too long (`too_many_pages`: more pages than one document or the whole bundle may hold). Empty for every file that opened. A file with a reason has no pages; the instructing party is asked for a readable copy |
 | split_of_page_id | If these pages were made by cutting a two-page scan in two, the page that was cut |
+| one_pass | The one pass (ADR 0050) was left to scan and cut this records file, so it finishes that way even if `PIPELINE_PROGRESSIVE_READY` is turned off |
 
 ### document_scans
 | Field | In plain words |
@@ -402,6 +403,8 @@ A joint expert is one with two or more current instructing parties; no separate 
 | clean / signature | Whether the safety scan passed, and what it found if not |
 | media_type | What kind of file it really is (PDF, email, image, Word, zip, audio…), read from its contents |
 | scanned_at / split_at | When it was scanned and when its pages were numbered |
+| sha256 / size_bytes | With `PIPELINE_PROGRESSIVE_READY` on: a fingerprint and the length of what the scanner was sent, so a later read that differs is refused. Empty otherwise |
+| first_page_no | With the flag on: the bundle number of the file's first page, set before any page is drawn. `split_at` is then set when its last page is stored |
 
 ### document_parts
 | Field | In plain words |
@@ -456,7 +459,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | availability_evidence | When the page was received, filed, seen or sent to the clinician: each with its words on the page and the date read by code in the pack's date order (empty when the printed date could be read two ways) |
 | needs_human / reason | Whether a person must check the page, with a short reason: OCR or words-check reasons (`ocr_failed` when the reading service failed, `altered` when the page file no longer matches its fingerprint, `no_words` when the page was read and is really empty, `invalid_output`, and the words check's own codes `not_in_words`, `unknown_word`, `not_contiguous`, `empty_value`, `hidden_characters`, `no_cited_words`), or, when the page reads cleanly but extraction found too little of it, `no_facts` (nothing kept) or `low_coverage` (under half the page's words covered). A short page with some words but no facts gets the lighter `few_words` (fewer than 40 countable words, the line below which the coverage check never speaks); it does not ask for a person to check. A suggested copy (`duplicate_status` = `suggested`) is still read and extracted; only an expert-confirmed copy is set aside |
 | model_id | Which model read the page |
-| refusal_codes | Every reason a suggestion on the page was refused for the words check (`not_in_words`, `unknown_word`, `not_contiguous`, `empty_value`, `hidden_characters`, `no_cited_words`), or dropped because it cites a crossed-out word (`crossed_out`): codes only, never text. `reason` keeps the first |
+| refusal_codes | Every reason a suggestion on the page was refused for the words check (`not_in_words`, `unknown_word`, `not_contiguous`, `empty_value`, `hidden_characters`, `no_cited_words`), or dropped because it cites a crossed-out word (`crossed_out`): codes only, never text. With the model lanes (ADR 0049) the codes are the last answering lane's, and may also be `unknown_kind`, `anchor_not_offered`, `unknown_field`, `repeated_field`, `masked_identifier`, `wrong_shape`, `anchor_mismatch` or `other_record`. `reason` keeps the first |
 | read_failure | Why the page has no words: `ocr_failed` (the reading service failed) or `altered` (the page file changed). Empty for a page read as it is, including one read as empty (`reason` = `no_words`) |
 | duplicate_status / duplicate_by / duplicate_at / duplicate_version | Whether it was set aside as a duplicate, who decided and when (If-Match) |
 | references_checked_at | When its mentions of other documents were checked |
@@ -773,6 +776,24 @@ A joint expert is one with two or more current instructing parties; no separate 
 | estimated_input_tokens | A rough count (a quarter of the characters) of each request that was answered, to compare with the model's own count; empty when there was no answer |
 | limiter_wait_ms / rate_limited / wall_ms | Time waiting for a request slot, how often a send failed because the service was busy or could not be reached, and the time the whole batch took |
 | at | When the row was written |
+### stage_timings
+| job_id / stage / attempt | Which job, which stage of it (split, ocr, sort, duplicates, missing, embed, lane1, lane2, lane3 or sweep) and which try. One row for every run: a stage resumed after a pause has two rows with the same try |
+| pages | How many pages the stage worked on |
+| ms / slowest_page_ms | How long the stage took, and how long its slowest page took (empty when pages are not timed one by one) |
+| model_calls / input_tokens / output_tokens | How many calls the AI made for the stage and how many tokens they used. Numbers only |
+| outcome | ok, paused, cancelled or failed |
+| started_at / finished_at | When the stage began and ended |
+| first_page_ms / last_page_ms | The one pass only (`split` stage, flag on): milliseconds from the start of the stage to the first and the last page stored. Empty otherwise |
+Time from upload complete to the end of each stage, for one run (`:job_id` is the bundle job, queued at upload complete; its page-batch children are found through `pipeline_batches`):
+```sql
+select t.stage, max(t.finished_at) - j.created_at as since_upload_complete
+from app.jobs j
+join app.stage_timings t on t.case_id = j.case_id
+  and (t.job_id = j.id or t.job_id in (select b.child_job_id from app.pipeline_batches b where b.run_job_id = j.id))
+where j.id = :job_id
+group by t.stage, j.created_at
+order by max(t.finished_at);
+```
 
 ### focus_route_runs
 | Field | In plain words |
@@ -820,6 +841,88 @@ A joint expert is one with two or more current instructing parties; no separate 
 | reprocess_opted_at / reprocess_opted_by | Who chose to have the pages read again with a newer model, and when (verified facts never change) |
 | request_draft | The email to the instructing party you opened and haven't yet said you sent, as you had it (encrypted); cleared when you say it was sent |
 | ready_told_at | When you were last told the bundle is ready, so the same pages are only announced once |
+| reopened_with_bundle | Another case on the same bundle read or extracted shared pages again and took this case out of `ready`; that job puts it back and clears this. Holds nothing about the other case (added by 0174) |
+
+### processing_revisions
+| Field | In plain words |
+|---|---|
+| number | 1, 2, 3… for each case, one more each time the computer changes a page, its facts or its unresolved parts |
+| hash | A fingerprint of the page states, fact versions and unresolved parts at that moment (for audit only) |
+| created_at | When |
+
+### page_stage_results
+What the model readers did with each reading of a page. When a page's words are read again, or the expert asks for it to be extracted again, the page counts one reading more and is read afresh: the earlier rows are kept, and no longer count.
+
+| Field | In plain words |
+|---|---|
+| page_id | The page |
+| stage / stage_version | Which step of reading ran, and which version of it |
+| reading | Which reading of the page the row belongs to; only the page's current one counts |
+| answer_ids | Which model answers it came from (ids only) |
+| failed / lane_reached | On the page's own row: whether no reader gave a usable answer, and the last one asked (0 for an empty page that went to none) |
+| lane / action / reasons / reason_groups | On a reader's row: which reader, whether its answer stood, and the codes for why not (a closed list, never words) |
+| facts / added / regions_raised / regions_open / sweep_recovered | Counts after that reader: facts held, facts it added, parts of the page looked at again, still open, and facts the second look found |
+| sweep_answer_ids / flagged_word_ids | Which answers came from the second look, and the ids of the words it flagged |
+
+### page_regions
+| Field | In plain words |
+|---|---|
+| page_id | The page |
+| word_ids | The words on the page that may hold something no fact covers (ids only) |
+| reason | A short code for why it is left for you to check |
+| created_at / superseded_at | When it was found, and when a later reading settled it |
+
+### fact_possible_duplicates
+| Field | In plain words |
+|---|---|
+| fact_id / other_fact_id | Two facts that may be the same record |
+| resolved_at | When you said whether they are |
+
+### late_fact_acknowledgements
+| Field | In plain words |
+|---|---|
+| case_id / page_id / person_id / at | Who said they had checked new information, on which page, and when |
+| revision | The case's processing revision at that moment |
+| fact_ids / fact_versions | The facts they were shown, and which system version of each |
+| result_hash | A fingerprint of the page's facts at that moment |
+
+### fact_resolutions
+| Field | In plain words |
+|---|---|
+| fact_id / result_version | The fact, as it stood when they settled it |
+| item / field | What was open: something missing, two readings of one part, or a possible duplicate; which part |
+| choice | What they chose (a short code) |
+| word_ids | The words they chose (ids only, never the words) |
+
+### region_dispositions
+| Field | In plain words |
+|---|---|
+| region_id | The part of the page to check yourself |
+| disposition | What they found there (a short code); a change of mind is a new row |
+
+### own_eyes_checks
+| Field | In plain words |
+|---|---|
+| image_sha256 | A fingerprint of the page picture they looked at, worked out by the server |
+| region_id | The part looked at; empty means the whole page |
+| outcome | Legible, partly legible, illegible, or nothing relevant |
+| fact_ids / region_ids | The facts or parts it refers to |
+| limitation_sealed | Any limitation in their own words (encrypted) |
+
+### pages and facts (added by 0169 and 0170)
+| Field | In plain words |
+|---|---|
+| facts.result_version | How many times the system (never the expert) has changed what a fact says or what is open on it. An acknowledgement or an answer counts only for the version it was given against (added by 0244) |
+| pages.state | How far the computer has got with the page: cut, words found, facts found, checked over, or could not be processed |
+| pages.reading | How many times the page has been read afresh, counting from 1 (added by 0171) |
+| pages.state_reason / state_changed_at | Why it could not be processed (a code, seen by support), and when the state last changed |
+| pages.extract_job / extract_claimed_at | Which job is reading facts from the page now, and since when, so two jobs never send the same page to a model. Renewed while the job works; a claim older than 15 minutes lapses (ids and times only; added by 0174) |
+| cases.processing_state | How far the computer has got with the whole bundle (not the case's status) |
+| facts.opening_anchor | The entry a fact was read under, when it is the first on its page (a word id), so a link over a page break can be worked out again |
+| facts.occurrence_id / entry_anchor | Which line or row, and which entry, a fact came from (ids only) |
+| facts.field_word_ids / alternate_word_ids / conflict_word_ids | For each part of a fact, the words that show it, other words that show the same, and words that show something different (ids only) |
+| facts.answer_ids | Which model answers the fact came from |
+| facts.needs_resolution | What you must settle before the fact can be checked or cited: something missing, two readings that differ, a possible copy, or added after you read the page |
 
 ### pipeline_job_retries
 | Field | In plain words |
@@ -1031,6 +1134,14 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 |---|---|
 | results / passed / at | Each check's result, whether all passed, and when. A result may carry how much it looked at (a number, an optional total and a unit word such as fact, quote, page, question or guideline) and, for a pack check, the pack's one-line explanation |
 | rules_sha | A marker (no words) of the required contents and page limits the check used. A check with an older marker, or none, is out of date until it is run again. A signed report is never compared |
+| processing_revision / manifest_hash | With `PIPELINE_PROGRESSIVE_READY` on: the case's processing revision and the fingerprint of the page manifest the check ran on. Empty otherwise |
+
+### report_page_manifests
+| Field | In plain words |
+|---|---|
+| report_version_id / case_id | The signed version and its case |
+| revision_number / manifest_hash | The processing revision at signing and the fingerprint of the rows |
+| manifest_rows | One entry for each page: its number and state, who has read it, how many facts and open items, region decisions, checks by eye, and whether the report relies on it, leaves it out or carries it as a limitation. No page text |
 
 ### spot_checks
 | Field | In plain words |
@@ -1374,7 +1485,11 @@ Also: `court_bundles.missing_told_at` (when the expert told the instructing part
 | requested_at | When the job asked for a turn |
 | granted_at | When it was let through; empty while it still waits. The limit on requests per minute of the provider it is for decides when |
 | in_flight | Whether the call the turn was granted for is still running (migration 0056): set when it is let through, cleared when the call answers or fails. A call that never reported back stops counting after ten minutes |
-| provider | Which model service the turn is for: `bedrock` (the default) or `anthropic` (the temporary direct API, dummy data only, ADR 0036). Each provider has its own pool and its own limit, counted over every case on the account, not one case |
+| provider | Which model service the turn is for: `bedrock` (the default) or `anthropic` (the temporary direct API, dummy data only, ADR 0036), `azure_ocr`, or `lane1` to `lane3` (a Bedrock model lane, decision 0049). Each provider has its own pool and its own limit, counted over every case on the account, not one case |
+| polled_at | Model lanes only: when a waiting call last asked. One that stops asking no longer holds up the queue |
+| input_tokens / max_tokens | Model lanes only: the tokens reserved when the call was let through (the estimate of what it sends, and the most it may answer with) |
+| spent_input / spent_output | Model lanes only: what the call was charged when it ended (output weighted as the provider counts it); nothing after a failed call, the reservation after one that timed out |
+| settled_at | Model lanes only: when the call was charged; the charge counts for a minute, and for a day against a daily limit |
 
 ### job_support_actions
 | Field | In plain words |

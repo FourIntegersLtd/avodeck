@@ -16,6 +16,7 @@ import functools
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import sys
@@ -29,6 +30,7 @@ from typing import Any
 import httpx
 import pikepdf
 import psycopg
+import pytest
 
 from app.core.ai.answers import AnswerBook
 from app.core.ai.bedrock import ModelRequest, ModelResponse
@@ -56,6 +58,11 @@ EVAL = REPO / "evals" / "gb-eaw" / "clin-neg-breach" / "general-practice"
 BUNDLE = EVAL / "bundles" / "synthetic-mrs-a"
 EXPECTED = EVAL / "expected"
 A4 = (595.0, 842.0)  # points
+# The bundle is generated (`make eval-data`), never committed. Without it these tests run in the weekly job, which
+# builds it and sets RUN_SLOW, so there a missing bundle fails.
+needs_bundle = pytest.mark.skipif(
+    not os.environ.get("RUN_SLOW") and not (BUNDLE / "records.pdf").exists(), reason="needs `make eval-data`"
+)
 
 
 # --- the committed 18-page subset ------------------------------------------------------------------

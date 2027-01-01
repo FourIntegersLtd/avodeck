@@ -88,9 +88,9 @@ The core guard tests pass under the fixture packs (rule 11), `make -C api packs`
 
 ## Rules for this session
 
-- Work only on the branch named above, created from `origin/main`. Use the `tdd-feature` skill.
+- Work only on the branch named above, created from `origin/build/pipeline-v4`. Use the `tdd-feature` skill.
 - **Test first.** Write the tests, run them and see them fail for the right reason, and commit as `test(foundation): …`. Then write the smallest code that passes and commit as `feat(foundation): …`. Never edit a test to make it pass. If a test looks wrong, stop and say why in the PR.
 - Test against recorded answers, never a live model call. Do not run `make eval`, and never pass `--confirm-paid`.
 - Never read `.env` files or secrets, commit `supabase/config.toml`, force push, or run tests against ports 55322 or 56322. For a local database follow `scripts/local_api_env.sh`.
-- Do not merge. Commit small, push, open a PR to `main` with `docs/spec/reviewer-checklist.md` copied in and ticked, then report the PR number.
+- Do not merge. Commit small, push, open a **draft** PR to `build/pipeline-v4` with `docs/spec/reviewer-checklist.md` copied in and ticked, then report the PR number.
 - If something cannot be done as written, do the rest and say exactly what is missing in the PR. Never report a number you did not measure.

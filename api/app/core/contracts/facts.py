@@ -3,7 +3,8 @@
 Slice A suggests them; slice B's expert verifies them; slices D, E and F read them. Only
 `citable_facts()` may be cited in a report: verified (or edited, which counts as verified) facts
 on pages the named expert has read (state-machines.md "Fact"), leaving out facts flagged for a
-recheck after their page was read again (their word ids may be gone).
+recheck after their page was read again (their word ids may be gone) and facts that still need
+resolving (`needs_resolution`).
 """
 
 from __future__ import annotations
@@ -72,6 +73,7 @@ async def citable_facts(
             " where f.case_id = %s and f.status = any(%s) and f.page_id = any(%s) and "
             + not_set_aside_sql("p")
             + " and not exists (select 1 from app.fact_flags g where g.fact_id = f.id and g.flagged_for = %s)"
+            " and cardinality(f.needs_resolution) = 0"
             " order by f.created_at, f.id",
             (case_id, sorted(CITABLE_STATUSES), list(read), RECHECK),
         )

@@ -14,7 +14,8 @@ MIN_COVERAGE = 0.5
 MIN_ENTRY_COVERAGE = 0.8  # the default share (the cell's `entry_coverage_floor`) of words entries should cover
 
 
-def _countable(ordered: Sequence[tuple[str, str]], struck: set[str]) -> list[str]:
+def countable_words(ordered: Sequence[tuple[str, str]], struck: set[str]) -> list[str]:
+    """The IDs of the words that count: not crossed out, and with a letter or figure."""
     return [word_id for word_id, text in ordered if word_id not in struck and any(ch.isalnum() for ch in text)]
 
 
@@ -26,7 +27,7 @@ def reason_for(
     entries: Sequence[Any] | None,
 ) -> str | None:
     """`no_facts` (enough words, no kept facts) or `low_coverage` (enough words, under half covered)."""
-    countable = _countable(ordered, struck)
+    countable = countable_words(ordered, struck)
     if len(countable) < MIN_WORDS:
         return None
     if not kept:
@@ -54,7 +55,7 @@ def few_words_reason(
     """`few_words`: a page with some words but fewer than `MIN_WORDS` (the line below which `reason_for` never
     speaks, since a cover note or a stamp is short by nature) and nothing extracted. It is a lighter code than
     `no_facts`: it does not mark the page as needing a person."""
-    count = len(_countable(ordered, struck))
+    count = len(countable_words(ordered, struck))
     if 0 < count < MIN_WORDS and not kept and not entries:
         return "few_words"
     return None
@@ -62,7 +63,7 @@ def few_words_reason(
 
 def entry_coverage(*, ordered: Sequence[tuple[str, str]], struck: set[str], entries: Sequence[Any]) -> float:
     """The share of the page's countable words that lie inside an entry (1.0 when it has none to cover)."""
-    countable = _countable(ordered, struck)
+    countable = countable_words(ordered, struck)
     if not countable:
         return 1.0
     covered: set[str] = set()
@@ -81,7 +82,7 @@ def entry_reason(
     """`low_entry_coverage` when a page with enough words has entries over less than `floor` of
     them (none at all counts). It only decides that the page is asked again, never that it needs a person.
     No usable answer (`entries` is None) is left to the caller."""
-    if entries is None or len(_countable(ordered, struck)) < MIN_WORDS:
+    if entries is None or len(countable_words(ordered, struck)) < MIN_WORDS:
         return None
     share = entry_coverage(ordered=ordered, struck=struck, entries=entries)
     return "low_entry_coverage" if share < floor else None
