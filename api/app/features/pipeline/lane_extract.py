@@ -502,8 +502,10 @@ class _Run:
             page.last_refused, page.last_codes = result.refused, tuple(codes)
         kept = [{"word_ids": f.word_ids} for f in page.facts]
         # Counted by whose reading a record is, not by how many more there are: a faulted one may have given way.
-        opened = [f.answer_ids[0] for f in page.facts]
-        recovered = sum(a in swept_ids for a in opened)
+        # A record an earlier lane also read is not this lane's find.
+        mine = {own, *swept_ids}
+        shown_by = [f.answer_ids[0] for f in page.facts if mine.issuperset(f.answer_ids)]
+        recovered = sum(a in swept_ids for a in shown_by)
         outcome = lanes.LaneOutcome(
             lane=lane,
             facts_sound=sum(o.sound for o in tally),
@@ -538,7 +540,7 @@ class _Run:
                 "reasons": why,
                 "groups": sorted({r.group for r in decision.reasons}),
                 "facts": len(page.facts),
-                "added": sum(a == own for a in opened) + recovered,
+                "added": len(shown_by),
                 "regions_raised": len(raised),
                 "regions_open": len(open_regions),
                 "sweep_recovered": recovered,
