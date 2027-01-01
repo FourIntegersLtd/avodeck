@@ -37,6 +37,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from app.core.ai import bedrock_live, pii
 from app.core.ai.bedrock import ModelCallFailure, ModelRequest, ModelUnavailable
+from app.core.ai.cell import ModelNotAllowed, check_model
 from app.core.ai.kit import looks_cut_off
 from app.core.ai.limiter import Reservation, TokenLimiter
 from app.core.ai.request_shape import model_family, request_shape
@@ -59,6 +60,7 @@ PROVIDER = "bedrock"  # the only service measured
 NO_ID = "no model id in the cell config"
 NO_SHAPE = "no known request shape for its family"
 NOT_OFFERED = "the service does not offer it to this account"
+NOT_ALLOWED = "the cell may not call it: is PIPELINE_LANES on?"
 _STOP_REASONS = frozenset(
     {
         "end_turn",
@@ -559,7 +561,10 @@ class Benchmark:
         limiter = TokenLimiter.from_settings(self.settings)  # each model has its own quota
         one = build(self.about, model_id, ARMS[0], 0, cap)
         try:
+            check_model(self.settings, model_id)  # before anything, the token count included (rule 5)
             request_shape(model_id, one.request, tool=bedrock_live.TOOL_NAME, families=self.settings.model_families)
+        except ModelNotAllowed:
+            return self.not_run(role, NOT_ALLOWED)
         except ModelUnavailable:
             return self.not_run(role, NO_SHAPE)
         await self.count_probe(role, one)
