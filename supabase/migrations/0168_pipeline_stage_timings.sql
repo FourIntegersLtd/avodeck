@@ -7,6 +7,8 @@
 -- * The worker writes inside a job on the same case; people read with `case.view_content` and never write.
 
 set role app_migrator;
+-- Locks app.cases: give up rather than queue every case write behind this; then run it again.
+set lock_timeout = '3s';
 
 create table app.stage_timings (
   id uuid primary key default gen_random_uuid(),
@@ -40,4 +42,5 @@ create policy stage_timings_job on app.stage_timings to app_worker
 
 select app.use_accessible_id_sets();
 
+reset lock_timeout;
 reset role;

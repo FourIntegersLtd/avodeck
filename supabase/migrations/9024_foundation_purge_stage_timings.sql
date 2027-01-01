@@ -5,6 +5,8 @@
 -- Written in the last foundation range so no later fixed-list replacement of the function can wipe it.
 
 set role app_migrator;
+-- Locks app.cases: give up rather than queue every case write behind this; then run it again.
+set lock_timeout = '3s';
 
 do $do$
 declare
@@ -41,4 +43,5 @@ drop trigger if exists cases_drop_stage_timings on app.cases;
 create trigger cases_drop_stage_timings after update of status on app.cases
   for each row when (new.status = 'deleted') execute function app.drop_deleted_case_timings();
 
+reset lock_timeout;
 reset role;
