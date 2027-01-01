@@ -294,11 +294,11 @@ async def read_focus_entries(ctx: JobContext) -> None:
                 prompt_version=task.prompt_version,
                 job_id=ctx.job_id,
             )
+            stale.update(went_stale or ())
             if batch_run is not None and claim.entry_ids:
                 if done.reads:
                     await focus_runs.answered(conn, ctx.case_id, batch_run, ctx.job_id, claim.batch_id, len(done.reads))
                 await focus_runs.record(conn, ctx.case_id, batch_run, ctx.job_id, claim.entry_ids, claim.batch_id)
-            stale.update(went_stale or ())
             await focus_raises_repo.lock_run(conn, version.id, "ai_read")  # batches stored together count each other
             await record(conn)
 

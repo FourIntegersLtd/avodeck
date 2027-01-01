@@ -192,7 +192,7 @@ async def test_an_entry_another_job_of_the_run_got_an_answer_about_meanwhile_is_
 
 def put_read(
     admin: psycopg.Connection, run_id: uuid.UUID, entry: uuid.UUID, job: uuid.UUID, batch: uuid.UUID, status: str,
-    grade: str | None, text: uuid.UUID,
+    grade: str | None, text: uuid.UUID | None,
 ) -> None:  # fmt: skip
     """What `store_batch` leaves in `focus_ai_reads`: one row for an entry, overwritten by the later answer."""
     admin.execute(
@@ -316,6 +316,35 @@ async def test_an_entry_that_cannot_be_asked_about_is_a_result_of_the_run(
     [stored] = results(admin, h)
     assert (stored["run_id"], stored["entry_id"], stored["status"]) == (made["id"], entry, "not_eligible")
     assert stored["text_version_id"] == text
+
+
+async def test_the_purge_of_a_case_takes_its_runs_and_nothing_else_can(
+    h: Any, admin: psycopg.Connection, seed: Seed, worker_dsn: str
+) -> None:
+    [(entry, text)] = (await seeded(admin, seed, h, 1)).items()
+    await run(h)
+    job, batch = seed.job(h.case_id, kind="read_focus_entries"), uuid.uuid4()
+    async with h.worker_db.job(h.case_id) as conn:
+        again = await focus_runs.open_run(conn, h.case_id, a_config(admin, h), job_id=job, waiting=[entry])
+    put_read(admin, again, entry, job, batch, "read", "clear", text)
+    admin.execute("update app.focus_ai_reads set job_id = %s where entry_id = %s", (job, entry))
+    async with h.worker_db.job(h.case_id) as conn:
+        await focus_runs.record(conn, h.case_id, again, job, [entry], batch)
+    old, new = results(admin, h)
+    assert new["supersedes_id"] == old["id"] and old["text_version_id"] == text, "control: what the rows point at"
+    for query, key in (
+        ("delete from app.focus_versions where case_id = %s", h.case_id),
+        ("delete from app.page_text_versions where id = %s", text),
+    ):
+        with pytest.raises(psycopg.Error), admin.transaction():
+            admin.execute(query, (key,))
+    assert len(results(admin, h)) == 2
+    for status in ("processing", "active", "served"):
+        admin.execute("update app.cases set status = %s where id = %s", (status, h.case_id))
+    with psycopg.connect(worker_dsn) as conn:
+        conn.execute("select set_config('app.job_case_id', %s, false)", (str(h.case_id),))
+        conn.execute("select app.purge_case(%s)", (h.case_id,))
+    assert (runs(admin, h), events(admin, h), results(admin, h)) == ([], [], [])
 
 
 async def test_no_event_or_log_line_holds_text_a_fingerprint_or_a_word_id(
