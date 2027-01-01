@@ -13,7 +13,8 @@ from typing import Any
 FILE = "extraction.yaml"
 TERM_CLASSES = tuple(
     "drug dose_unit frequency investigation procedure result_unit result_flag action referral alert symptom "
-    "diagnosis examination history treatment_decision safety_netting consent hospital_event conclusion follow_up".split()
+    "diagnosis examination history treatment_decision safety_netting consent hospital_event conclusion "
+    "follow_up".split()
 )
 NOT_A_FACT = ("administrative", "allergy_list", "past_medication_list", "furniture")
 CONTEXT = {
