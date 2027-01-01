@@ -473,7 +473,8 @@ class ObligationRecord:
     """One obligation and what became of it. `read_at` is the named expert's first counting read of its picture;
     `disposition` is `transferred` or `page_removed`; `moved_to` the pages its copies are on. `quarantined_at` is when
     its page was quarantined, empty unless it is now. `came_back`: it was handed to a page kept, and the copy has since
-    been undone or that page removed unread, so it is this page's again, `read_at` includes a read of this page's current picture, and it must
+    been undone or that page removed unread, so it is this page's again, `read_at`
+    includes a read of this page's current picture, and it must
     not be told as moved. `replaced_by`: the pages that replaced its page, empty if none."""
 
     id: uuid.UUID
