@@ -128,8 +128,11 @@ def _clock(values: dict[str, Any], **changes: Any) -> None:
 
 
 def _charged(calls: list[sim.Call], at: float, hold: str) -> int:
-    """What a minute holds at `at`, worked from the calls' own times and not from the limiter's sum: an open
-    call at what it holds while it runs (its reservation, or the strict rule's larger figure), an ended one at what it settled at, from the time it ended."""
+    """What a minute holds at `at`, worked from the calls' own times and not from the limiter's sum.
+
+    An open call counts its reservation (or the strict rule's larger figure); an ended one counts what it settled
+    at, from the time it ended.
+    """
     open_calls = [c for c in calls if c.admitted_s <= at < c.ended_s]
     ended = [c for c in calls if at - 60.0 < c.ended_s <= at and c.admitted_s <= at]
     running = sum(c.reserved if hold == "reservation" else c.held for c in open_calls)

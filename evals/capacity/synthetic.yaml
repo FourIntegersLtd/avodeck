@@ -5,7 +5,8 @@
 # Run: cd api && poetry run python -m app.evals.capacity_sim_report
 
 runs: {value: 100, source: synthetic}
-# What our limiter counts against the minute quota while a call runs (see capacity_sim.py): settled or max_tokens.
+# What an open call counts against the minute quota (see capacity_sim.py): reservation, settled or max_tokens.
+# The report runs all three whatever this says; `reservation` is what app/core/ai/lane_quota.py does.
 limiter_hold: {value: settled, source: synthetic}
 deadline_s: {value: 300, source: modelled}
 gates:
@@ -54,7 +55,8 @@ lanes:
       sweep: {value: 1000, source: synthetic}
       retry: {value: 16000, source: synthetic}
     error_rate: {value: 0.01, source: synthetic}
-    truncation_rate: {value: 0.005, source: synthetic}
+    truncation_rate: {value: 0.001, source: synthetic, note: "chance that one page makes its answer run long"}
+    truncation_fits_wider_share: {value: 0.5, source: synthetic, note: "such a page, alone under the wider cap"}
     max_retries: {value: 3, source: synthetic}
     output_tokens_per_page_samples: {value: [700, 900, 1000, 1100, 1100, 1200, 1300, 1500], source: synthetic}
     sweep_output_tokens_samples: {value: [150, 250, 300, 500], source: synthetic}
@@ -75,7 +77,8 @@ lanes:
       sweep: {value: 1000, source: synthetic}
       retry: {value: 16000, source: synthetic}
     error_rate: {value: 0.01, source: synthetic}
-    truncation_rate: {value: 0.005, source: synthetic}
+    truncation_rate: {value: 0.001, source: synthetic, note: "chance that one page makes its answer run long"}
+    truncation_fits_wider_share: {value: 0.5, source: synthetic, note: "such a page, alone under the wider cap"}
     max_retries: {value: 3, source: synthetic}
     output_tokens_per_page_samples: {value: [700, 900, 1000, 1100, 1100, 1200, 1300, 1500], source: synthetic}
     sweep_output_tokens_samples: {value: [150, 250, 300, 500], source: synthetic}
@@ -83,11 +86,20 @@ lanes:
     price_input_usd_per_million: {value: 3.30, source: modelled, note: "list price in ADR 0049, 31 Dec 2026"}
     price_output_usd_per_million: {value: 16.50, source: modelled, note: "list price in ADR 0049, 31 Dec 2026"}
 
+# A small bundle uploaded shortly after the largest one, sharing its lanes and workers.
+small_bundle:
+  pages: {value: 200, source: synthetic}
+  after_s: {value: 60.0, source: synthetic}
+
 clock:
   scan_s: {value: 5.0, source: synthetic, note: "fixed part of the virus scan"}
   scan_s_per_1000_pages: {value: 5.0, source: synthetic}
   split_s: {value: 3.0, source: synthetic}
-  render_pages_per_s: {value: 80.0, source: synthetic}
+  workers: {value: 2, source: synthetic, note: "each scans and splits one bundle at a time"}
+  render_pages_per_s_per_worker: {value: 40.0, source: synthetic, note: "all workers' rates are one shared total"}
+  scan_factor_samples: {value: [0.8, 0.9, 1.0, 1.0, 1.1, 1.3, 1.8], source: synthetic}
+  render_factor_samples: {value: [0.8, 0.9, 1.0, 1.0, 1.1, 1.2, 1.5], source: synthetic}
+  clamd_cold_wake_s: {value: 120, source: modelled, note: "the allowance CLAMD_WAKE_S; real warm-up unmeasured"}
   ocr_pages_per_request: {value: 16, source: modelled}
   ocr_submit_per_s: {value: 15.0, source: modelled}
   ocr_latency_samples_s: {value: [10, 14, 18, 20, 25, 30, 45, 70], source: synthetic}

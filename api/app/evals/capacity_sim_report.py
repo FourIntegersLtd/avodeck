@@ -7,8 +7,12 @@ from __future__ import annotations
 
 import argparse
 import copy
+import json
 import math
+import os
+from collections import deque
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +27,22 @@ SOURCES = ("measured", "modelled", "synthetic")
 HEADLINE = "Synthetic service times: not evidence that a target is met"
 SIZES = (1_000, 4_000)
 CONCURRENT = ((5, 4_000),)
+MAX_PROCESSES = 4
+TRUNCATION_RATES = (0.0, 0.001, 0.002, 0.005)
+PAGES_PER_CALL = (2, 3, 5)
+# The limit the report is written for, then the two more careful ones (see capacity_sim.py).
+MAIN, STRICT, WORST = "reservation", "settled", "max_tokens"
+NO_LIMIT = 10**12
+# A relief that takes less than this off a P95 is not called a constraint: at 1,000 pages the P95 of 100 runs moved
+# by 76 s between five seed sets and three quotas that do not bind differently.
+NOISE_S = 80.0
+RELIEFS = (
+    "no minute quota or request limit",
+    "no concurrency cap",
+    "no answer cut off",
+    "generation twice as fast",
+    "OCR twice as fast",
+)
 
 
 def _values(node: Any, path: str, sources: list[tuple[str, Any, str]]) -> Any:
@@ -63,12 +83,39 @@ def _cost(values: Mapping[str, Any], results: Sequence[sim.Result]) -> float | N
     return total / sum(result.pages for result in results) * 1_000
 
 
-def _case(values: Mapping[str, Any], pages: int, bundles: int, runs: int) -> dict[str, Any]:
-    results = [sim.simulate(values, pages=pages, seed=seed, bundles=bundles) for seed in range(runs)]
+def _settled_peak(calls: Sequence[sim.Call]) -> int:
+    """The most tokens settled within any 60 s, by the time each call ended."""
+    window: deque[sim.Call] = deque()
+    total = peak = 0
+    for call in sorted(calls, key=lambda c: c.ended_s):
+        window.append(call)
+        total += call.settled
+        while window[0].ended_s + 60.0 <= call.ended_s:
+            total -= window.popleft().settled
+        peak = max(peak, total)
+    return peak
+
+
+# (values, pages, bundles, runs, the small bundle behind)
+Job = tuple[Mapping[str, Any], int, int, int, tuple[int, float] | None]
+
+
+def _case(job: Job) -> dict[str, Any]:
+    values, pages, bundles, runs, behind = job
+    results = []
+    peaks = dict.fromkeys(sim.LANES, 0)
+    for seed in range(runs):
+        result = sim.simulate(values, pages=pages, seed=seed, bundles=bundles, behind=behind)
+        for name in sim.LANES:
+            peaks[name] = max(peaks[name], _settled_peak([c for c in result.calls if c.lane == name]))
+        result.calls = []  # not needed again, and large
+        results.append(result)
     completion = [time for r in results for time in r.completion_s]
     row: dict[str, Any] = {
         "name": f"{pages:,} pages" if bundles == 1 else f"{bundles} bundles of {pages:,} pages",
         "completion": [percentile(completion, share) for share in (50, 90, 95, 99)],
+        # The bundle uploaded last: the small one, when there is one behind.
+        "last": percentile([r.completion_s[-1] for r in results], 95),
         "first_page": percentile([t for r in results for t in r.first_page_s], 95),
         "visible": percentile([t for r in results for t in r.visible_s], 95),
         "first_checked": percentile([t for r in results for t in r.first_checked_s], 95),
@@ -86,14 +133,60 @@ def _case(values: Mapping[str, Any], pages: int, bundles: int, runs: int) -> dic
             "in_flight": max(s.peak_in_flight for s in stats),
             "reserved": max(s.peak_reserved for s in stats),
             "throttles": sum(s.throttles for s in stats) / runs,
+            "full": sum(s.full for s in stats) / runs,
+            "truncations": sum(s.truncations for s in stats) / runs,
             "retries": sum(s.retries for s in stats) / runs,
+            "settled_share": peaks[name] / values["lanes"][name]["tpm"],
+            "concurrency": values["lanes"][name]["concurrency"],
         }
     return row
+
+
+def _changed(values: Mapping[str, Any], relief: str) -> dict[str, Any]:
+    changed = copy.deepcopy(dict(values))
+    for lane in changed["lanes"].values():
+        if relief == RELIEFS[0]:
+            lane.update(tpm=NO_LIMIT, rpm=NO_LIMIT)
+        elif relief == RELIEFS[1]:
+            lane["concurrency"] = NO_LIMIT
+        elif relief == RELIEFS[2]:
+            lane["truncation_rate"] = 0.0
+        elif relief == RELIEFS[3]:
+            lane["service_samples"] = [[first, rate * 2] for first, rate in lane["service_samples"]]
+    if relief == RELIEFS[4]:
+        clock = changed["clock"]
+        clock["ocr_latency_samples_s"] = [seconds / 2 for seconds in clock["ocr_latency_samples_s"]]
+        clock["ocr_submit_per_s"] *= 2
+    return changed
+
+
+def _run(jobs: Mapping[str, Job], workers: int) -> dict[str, dict[str, Any]]:
+    """Each distinct case once, across processes; a case's result depends only on its own inputs and seeds."""
+    if workers <= 1:
+        return {key: _case(job) for key, job in jobs.items()}
+    largest_first = sorted(jobs, key=lambda key: -(jobs[key][1] * jobs[key][2]))
+    with ProcessPoolExecutor(max_workers=min(workers, MAX_PROCESSES)) as pool:
+        return dict(zip(largest_first, pool.map(_case, [jobs[key] for key in largest_first]), strict=True))
 
 
 def _verdict(value: float, limit: float, strict: bool) -> str:
     inside = value < limit if strict else value <= limit
     return "inside" if inside else "outside"
+
+
+def _binding(base: float, relieved: Sequence[float]) -> str:
+    gains = [base - after for after in relieved]
+    best = max(range(len(gains)), key=gains.__getitem__)
+    if gains[best] < NOISE_S:
+        return f"none of these alone (no relief takes {NOISE_S:.0f} s off)"
+    named = {
+        0: "the minute quota or request limit",
+        1: "the concurrency cap",
+        2: "cut-off answers",
+        3: "generation speed",
+        4: "OCR",
+    }
+    return f"{named[best]} ({gains[best]:.0f} s)"
 
 
 def render(
@@ -103,83 +196,180 @@ def render(
     sizes: Sequence[int] = SIZES,
     concurrent: Sequence[tuple[int, int]] = CONCURRENT,
     sources: Sequence[tuple[str, Any, str]] = (),
+    workers: int | None = None,
 ) -> str:
     runs = values["runs"] if runs is None else runs
     gates = values["gates"]
+    small = values["small_bundle"]
+    cases = [(pages, 1) for pages in sizes] + [(pages, bundles) for bundles, pages in concurrent]
+    jobs: dict[str, Job] = {}
+
+    def job(inputs: Mapping[str, Any], pages: int, bundles: int = 1, behind: tuple[int, float] | None = None) -> str:
+        key = json.dumps([inputs, pages, bundles, behind], sort_keys=True)
+        jobs[key] = (inputs, pages, bundles, runs, behind)
+        return key
+
+    plans = []
+    for scenario in values["scenarios"]:
+        base = copy.deepcopy(dict(values))
+        base["limiter_hold"] = MAIN
+        for lane in sim.LANES:
+            base["lanes"][lane]["tpm"] = scenario[f"{lane}_tpm"]
+        plan: dict[str, Any] = {"scenario": scenario}
+        plan["main"] = [job(base, *case) for case in cases]
+        plan["strict"] = [job({**base, "limiter_hold": STRICT}, *case) for case in cases]
+        plan["worst"] = [job({**base, "limiter_hold": WORST}, *case) for case in cases]
+        plan["reliefs"] = [[job(_changed(base, relief), *case) for relief in RELIEFS] for case in cases]
+        plan["truncation"] = []
+        for rate in TRUNCATION_RATES:
+            changed = copy.deepcopy(base)
+            for lane in sim.LANES:
+                changed["lanes"][lane]["truncation_rate"] = rate
+            plan["truncation"].append((rate, job(changed, sizes[0])))
+        plan["per_call"] = [
+            (size, job({**base, "batching": {**base["batching"], "pages_per_call": size}}, sizes[0]))
+            for size in PAGES_PER_CALL
+        ]
+        plan["alone"] = job(base, small["pages"])
+        plan["behind"] = job(base, sizes[-1], 1, (small["pages"], small["after_s"]))
+        plans.append(plan)
+    done = _run(jobs, min(MAX_PROCESSES, os.cpu_count() or 1) if workers is None else workers)
+
     lines = [
         HEADLINE,
         "",
         "# Capacity simulation of the pipeline's clock",
         "",
         "Written by `python -m app.evals.capacity_sim_report` from `evals/capacity/synthetic.yaml`; do not edit.",
-        f"Every figure is modelled, from {runs} seeded runs per case. Lane quotas are scenarios, not known AWS limits.",
+        f"Every figure is modelled, from {runs} seeded runs per case. Every service time, rate and share is made up.",
+        "Lane quotas are scenarios, not known AWS limits.",
         "It has not been checked against a timed run, so no figure here sizes a limiter, a pool or a quota request.",
+        "",
+        "Unless a column says otherwise, the limiter is the one in `app/core/ai/lane_quota.py`: an open call counts",
+        "its reservation until it ends, then what it settled at for 60 s. That lets the settled tokens of a minute",
+        "pass the quota (see the lane tables).",
     ]
-    for scenario in values["scenarios"]:
-        case_values = copy.deepcopy(dict(values))
-        for lane in sim.LANES:
-            case_values["lanes"][lane]["tpm"] = scenario[f"{lane}_tpm"]
-        cases = [(pages, 1) for pages in sizes] + [(pages, bundles) for bundles, pages in concurrent]
-        rows = [_case(case_values, pages, bundles, runs) for pages, bundles in cases]
-        worst = {**case_values, "limiter_hold": "max_tokens"}
-        held = [_case(worst, pages, bundles, runs)["completion"][2] for pages, bundles in cases]
+    for plan in plans:
+        scenario = plan["scenario"]
+        rows = [done[key] for key in plan["main"]]
         quotas = f"lane 1 {scenario['lane1_tpm']:,}, lane 2 {scenario['lane2_tpm']:,} weighted tokens a minute"
         lines += ["", f"## Scenario: {scenario['name']} ({quotas})", "", "### B9 latency gates (modelled)", ""]
         lines += ["| Case | Gate | Modelled P95 | Verdict |", "|---|---|---|---|"]
-        for (_, bundles), row in zip(cases, rows, strict=True):
-            if bundles == 1:
-                limit, seen = gates["visible_p95_s"], row["visible"]
-                lines.append(
-                    f"| {row['name']} | Pages visible, P95 at or under {limit} s | {seen:.0f} s "
-                    f"| {_verdict(seen, limit, strict=False)} |"
-                )
-            limit, done = gates["complete_p95_s"], row["completion"][2]
-            verdict = _verdict(done, limit, strict=True)
+        for row in rows:
+            limit, seen = gates["visible_p95_s"], row["visible"]
+            lines.append(
+                f"| {row['name']} | Pages visible, P95 at or under {limit} s | {seen:.0f} s "
+                f"| {_verdict(seen, limit, strict=False)} |"
+            )
+            limit, checked = gates["complete_p95_s"], row["completion"][2]
+            verdict = _verdict(checked, limit, strict=True)
             if row["failed"]:
                 verdict += f", but {row['failed']:.2f} pages a run were given up unchecked"
-            lines.append(f"| {row['name']} | All pages checked, P95 under {limit} s | {done:.0f} s | {verdict} |")
+            lines.append(f"| {row['name']} | All pages checked, P95 under {limit} s | {checked:.0f} s | {verdict} |")
+
+        lines += ["", "### What binds all pages checked (P95 in seconds with one limit lifted)", ""]
+        lines += [
+            f"| Case | As it is | {' | '.join(RELIEFS)} | Binding constraint |",
+            "|---|" + "---|" * (len(RELIEFS) + 2),
+        ]
+        for row, keys in zip(rows, plan["reliefs"], strict=True):
+            relieved = [done[key]["completion"][2] for key in keys]
+            base_p95 = row["completion"][2]
+            lines.append(
+                f"| {row['name']} | {base_p95:.0f} | {' | '.join(f'{t:.0f}' for t in relieved)} "
+                f"| {_binding(base_p95, relieved)} |"
+            )
+
         lines += ["", "### The bundle's clock (seconds)", ""]
         lines += [
             "| Case | Complete P50 | P90 | P95 | P99 | First page P95 | First page checked P95 "
+            "| Pages visible P95, scanner cold "
             f"| Pages unfinished at {values['deadline_s']} s (mean) | Model cost per 1,000 pages "
-            "| Complete P95 if the limiter holds `max_tokens` |",
-            "|---|---|---|---|---|---|---|---|---|---|",
+            "| Complete P95, limiter never passing the quota | Complete P95, limiter holding `max_tokens` |",
+            "|---|" + "---|" * 11,
         ]
-        for row, worst_p95 in zip(rows, held, strict=True):
+        for row, strict, worst in zip(rows, plan["strict"], plan["worst"], strict=True):
             times = " | ".join(f"{t:.0f}" for t in row["completion"])
             cost = "Cost left out: no price" if row["cost"] is None else f"US${row['cost']:.2f}"
+            cold = row["visible"] + values["clock"]["clamd_cold_wake_s"]
             lines.append(
-                f"| {row['name']} | {times} | {row['first_page']:.0f} | {row['first_checked']:.0f} "
-                f"| {row['unfinished']:.1f} | {cost} | {worst_p95:.0f} |"
+                f"| {row['name']} | {times} | {row['first_page']:.0f} | {row['first_checked']:.0f} | {cold:.0f} "
+                f"| {row['unfinished']:.1f} | {cost} | {done[strict]['completion'][2]:.0f} "
+                f"| {done[worst]['completion'][2]:.0f} |"
             )
+
         lines += ["", "### The lanes", ""]
         lines += [
             "| Case | Lane | Queue wait P50 / P95 (s) | Peak calls in flight | Peak reservation (tokens) "
-            "| Throttles (mean) | Retries (mean) |",
-            "|---|---|---|---|---|---|---|",
+            "| Calls held by quota or request limit (mean) | Calls held by the concurrency cap (mean) "
+            "| Most settled in 60 s, share of quota | Cut-off calls (mean) | Retries (mean) |",
+            "|---|" + "---|" * 9,
         ]
-        for row in rows:
+        capped = []
+        for row, strict in zip(rows, plan["strict"], strict=True):
             for name, lane in row["lanes"].items():
+                strict_share = done[strict]["lanes"][name]["settled_share"]
                 lines.append(
                     f"| {row['name']} | {name} | {lane['wait50']:.0f} / {lane['wait95']:.0f} | {lane['in_flight']} "
-                    f"| {lane['reserved']:,} | {lane['throttles']:.0f} | {lane['retries']:.1f} |"
+                    f"| {lane['reserved']:,} | {lane['throttles']:.0f} | {lane['full']:.0f} "
+                    f"| {lane['settled_share']:.0%} (never passing: {strict_share:.0%}) "
+                    f"| {lane['truncations']:.1f} | {lane['retries']:.1f} |"
                 )
+                if lane["full"]:
+                    capped.append(f"{row['name']}, {name} ({lane['concurrency']:,} calls)")
+        if capped:
+            lines += [
+                "",
+                f"The synthetic concurrency cap, not only the quota, holds calls back in: {'; '.join(capped)}.",
+            ]
+
+        lines += ["", f"### Sensitivity at {sizes[0]:,} pages (complete, seconds)", ""]
+        lines += ["| Changed | P50 | P95 | Pages given up (mean) |", "|---|---|---|---|"]
+        varied = [(f"Truncation rate {rate} a page", key) for rate, key in plan["truncation"]]
+        varied += [(f"Pages per call {size}", key) for size, key in plan["per_call"]]
+        for label, key in varied:
+            row = done[key]
+            lines.append(f"| {label} | {row['completion'][0]:.0f} | {row['completion'][2]:.0f} | {row['failed']:.2f} |")
+
+        after = f"{small['after_s']:.0f} s after a {sizes[-1]:,}-page one"
+        lines += ["", f"### Small bundle behind a large one ({small['pages']:,} pages, uploaded {after})", ""]
+        lines += ["| Small bundle | Complete P95 from its own upload (s) |", "|---|---|"]
+        lines += [
+            f"| Alone | {done[plan['alone']]['last']:.0f} |",
+            f"| Behind the large one | {done[plan['behind']]['last']:.0f} |",
+        ]
     lines += [
         "",
         "## How to read it",
         "",
+        "- Each lane is one queue, first come, first served, across bundles. A retry, half of a cut-off call, a "
+        "sweep question and a lane 2 call all join the back, so a small bundle waits behind a large one. This is the "
+        "simulation's policy, not a decision about the product's.",
+        "- What binds: each limit is lifted on its own and the P95 run again. Two limits close together can each "
+        "look small, because the other then holds.",
+        "- Draws are keyed on pages and calls, but which pages share a lane 2 or split call depends on timing. "
+        "A P95 over a rare long tail also moves with the seeds, by tens of seconds at 1,000 pages: differences "
+        "of that size between columns, rows or scenarios are noise, including a run that is slower with more quota.",
+        "- A page runs long at the truncation rate, so a longer answer is cut off more often. A cut-off group is "
+        "split in half and each half asked in turn; a lone page is asked once with the wider cap; a lane 1 page "
+        "still cut off goes to lane 2, and a lane 2 page is given up.",
+        "- A failed call gives its tokens back to the quota and its input is still in the cost; a cut-off one "
+        "settles at all of its cap.",
         "- A throttle is a call held back by the minute quota or request limit, counted once per call.",
-        "- The limiter never passes the minute quota. Except in the last column of the clock table, it is the best "
-        "case: it counts each call at what it will settle at, as if it knew every answer's length. The last column "
-        "counts it at the most it could settle at until it ends.",
-        "- A failed call is charged its input only; a truncated one is charged all of `max_tokens`.",
+        "- Most settled in 60 s is the worst run's, by the time each call ended. Over 100% means the provider "
+        "would be admitting nothing new until it fell.",
         "- Each sweep question is its own call for one page. A QA re-run adds load and is not waited for.",
         "- Peak reservation is input plus `max_tokens`, unweighted, over calls in flight.",
         "- Queue wait runs from a call being formed to its admission; waiting to fill a batch is not in it.",
-        "- Pages visible is when the last page is rendered.",
+        "- Pages visible is when a bundle's last page is rendered, with the virus scanner warm. Its spread comes "
+        "from the made-up scan and render samples.",
+        "- Pages visible with the scanner cold adds the whole wake allowance, as if the upload gave the scanner no "
+        "head start. It is arithmetic on that allowance; the real wake time is unmeasured.",
+        "- Workers each scan and split one bundle at a time and share one render rate.",
         "- Cost is model calls only: no OCR, storage or compute.",
-        "- Not modelled: tokens per day, burst limits beyond the minute window, lane 3, the lane 0 skip "
-        "(taken as 0), polling limits, recorded OCR arrivals (synthetic latencies stand in).",
+        "- Not modelled: tokens per day, burst and in-flight token limits, lane 3, the lane 0 skip (taken as 0), "
+        "polling limits, a second ask for a refused or thin page, escalation of a lane 1 call that failed after its "
+        "retries, recorded OCR arrivals (synthetic latencies stand in).",
     ]
     if sources:
         lines += ["", "## Inputs", "", "| Input | Value | Source |", "|---|---|---|"]
