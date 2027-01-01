@@ -30,7 +30,7 @@ span_shapes: {consultation.date: date_like, phone_consultation.date: date_like, 
   result.received_on: date_like, result.actioned_on: date_like, prescription.date: date_like, referral.date: date_like,
   referral.acknowledged_on: date_like, letter.date: date_like, letter.received_on: date_like, letter.acknowledges_referral_dated: date_like,
   examination.date: date_like, safety_netting.date: date_like, missed_appointment.date: date_like, task.date: date_like,
-  task.done_on: date_like, prescription.dose: has_number, prescription.quantity: has_number, prescription.drug: words,
+  task.done_on: date_like, prescription.drug: words,
   result.test: words, referral.to: words, letter.from: words, letter.to: words, missed_appointment.appointment_type: words}
 high_stakes:
 - {kind: prescription, sample_rate: 0.1}
@@ -63,7 +63,7 @@ sweep:
     dose_unit: [mg, g, gram, grams, microgram, micrograms, mcg, nanograms, ml, litre, units, unit, IU, mmol, '%',
       tablet, tablets, tab, tabs, capsule, capsules, cap, caps, puff, puffs, drop, drops, sachet, sachets, patch,
       patches, spray, sprays, pessary, suppository, ampoule, application, spoonful]
-    frequency: [od, o.d., bd, b.d., tds, t.d.s., qds, q.d.s., om, 'on', mane, nocte, prn, p.r.n., stat, once daily,
+    frequency: [od, o.d., bd, b.d., tds, t.d.s., qds, q.d.s., om, mane, nocte, prn, p.r.n., stat, once daily,
       twice daily, three times daily, four times daily, once a day, twice a day, three times a day, four times a
         day, daily, weekly, fortnightly, monthly, at night, in the morning, as required, as needed, when required,
       as directed, every four hours, every six hours, every eight hours, alternate days]
@@ -77,11 +77,11 @@ sweep:
         rate, oxygen saturation, sats, SpO2, weight, height, BMI]
     procedure: [injection, joint injection, vaccination, immunisation, dressing, suture, sutures, stitches, removal
         of sutures, incision and drainage, excision, cryotherapy, catheter, catheterisation, ear syringing, microsuction,
-      coil fitting, implant, operation, surgery, transfusion, lumbar puncture, gastroscopy, cystoscopy, laparoscopy,
+      coil fitting, implant, operation, transfusion, lumbar puncture, gastroscopy, cystoscopy, laparoscopy,
       angiogram, angioplasty, stent, arthroscopy, appendicectomy, cholecystectomy, hysterectomy, caesarean, plaster
         cast, nebuliser, resuscitation]
     result_unit: [g/L, g/dL, mg/L, mg/dL, ug/L, ng/L, ng/ml, pg/ml, pmol/L, nmol/L, umol/L, micromol/L, mmol/L,
-      mmol/mol, mmHg, bpm, /min, kg, cm, kg/m2, L/min, IU/L, U/L, mIU/L, mU/L, fL, pg, x10^9/L, 10*9/L, 10^12/L,
+      mmol/mol, mmHg, bpm, kg, cm, kg/m2, L/min, IU/L, U/L, mIU/L, mU/L, fL, pg, x10^9/L, 10*9/L, 10^12/L,
       mm/hr, ml/min, degrees, '%']
     result_flag: [high, low, H, L, abnormal, normal, raised, reduced, elevated, borderline, critical, positive,
       negative, detected, not detected, above range, below range, out of range, satisfactory, no action, repeat
@@ -91,7 +91,7 @@ sweep:
       increase, increased, decrease, reduce, reduced, switch, change, changed, prescribe, prescribed, advise, advised,
       discuss, discussed, refer, admit, send, sent, discharge, weigh, examine, safety net]
     referral: [refer, referred, referral, referral letter, urgent referral, routine referral, suspected cancer,
-      fast track, choose and book, advice and guidance, outpatient, clinic appointment, specialist opinion, secondary
+      fast track, outpatient, clinic appointment, specialist opinion, secondary
         care, for admission, self-refer, self-referral, rejected referral]
     alert: [allergy, allergic, allergies, adverse reaction, anaphylaxis, intolerance, NKDA, no known drug allergies,
       alert, warning, caution, safeguarding, at risk, vulnerable, do not prescribe, contraindicated, flag on record]
@@ -124,7 +124,7 @@ sweep:
       call an ambulance, review if, see again if, advice given, SOS]
     consent: [consent, consented, verbal consent, written consent, informed, risks and benefits, explained, agreed,
       agrees, declined, refused, does not wish, prefers, preference, wishes, capacity, lacks capacity, best interests,
-      chaperone, next of kin, advance decision, power of attorney, DNACPR]
+      chaperone, next of kin, advance decision, power of attorney]
     hospital_event: [admitted, admission, inpatient, discharged, discharge summary, emergency department, ambulance,
       paramedics, attended, attendance, clinic, outpatient, ward, intensive care, operation, theatre, transferred,
       did not attend, DNA, out of hours, walk-in]
@@ -142,7 +142,7 @@ sweep:
     procedure: &id001 [consultation, phone_consultation, home_visit, letter]
     result_unit: [result, examination]
     result_flag: [result]
-    action: [task, referral, consultation, phone_consultation, home_visit]
+    action: [task, referral, prescription, consultation, phone_consultation, home_visit]
     referral: [referral, letter]
     alert: *id001
     symptom: [consultation, phone_consultation, home_visit]
@@ -156,14 +156,12 @@ sweep:
     conclusion: [result, letter]
     follow_up: [task, safety_netting, missed_appointment]
   not_a_fact:
-    administrative: [date of birth, DOB, address, postcode, telephone, printed on, printed by, page, of pages, registration
-        date, scanned, filed, attached, reference, ref no, confidential, dictated, typed, letter sent, message left,
-      invite sent, questionnaire sent]
+    administrative: [date of birth, DOB, address, postcode, telephone, printed on, printed by, of pages, registration
+        date, ref no, confidential, dictated, typed, invite sent, questionnaire sent]
     allergy_list: [allergies, allergy list, allergies and adverse reactions, drug allergies, sensitivities]
     past_medication_list: [past medication, past medications, past drugs, previous medication, discontinued medication,
       stopped medication, medication history, inactive repeats]
-    furniture: [continued, continued overleaf, end of report, summary, contents, index, date, time, entry, author,
-      value, units, reference range, normal range, signature, signed, yours sincerely, dear doctor]
+    furniture: [continued overleaf, end of report, reference range, normal range, yours sincerely, dear doctor]
 context:
   polarity:
     negated: ['no', not, nil, without, denies, denied, no evidence of, no history of, no sign of, negative for,

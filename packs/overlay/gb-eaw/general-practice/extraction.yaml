@@ -3,12 +3,13 @@ sweep:
   terms:
     investigation: [QRISK, FRAX, NEWS2, CHA2DS2-VASc]
     procedure: [CPR, smear test, NHS health check]
-    referral: [2WW, two week wait, 2 week wait, suspected cancer pathway, e-Referral, e-RS, CAMHS, IAPT, MSK service]
-    safety_netting: ['999', '111', NHS 111, A&E]
-    hospital_event: [A&E, '999', '111', TTO, TTA]
+    referral: [2WW, two week wait, 2 week wait, suspected cancer pathway, e-Referral, e-RS, CAMHS, IAPT, MSK service, choose and book,
+      advice and guidance]
+    safety_netting: [call 999, ring 999, dial 999, call 111, ring 111, NHS 111, A&E]
+    hospital_event: [A&E, 999 call, called 999, rang 999, NHS 111, TTO, TTA]
     follow_up: [TCI, fit note due, recall letter]
     action: [fit note, sick note, MED3, task to district nurse]
-    consent: [ReSPECT, LPA]
+    consent: [ReSPECT, LPA, DNACPR]
   not_a_fact:
     administrative: [NHS number, NHS No, QOF, GMS3, GMS1, practice code]
 context:

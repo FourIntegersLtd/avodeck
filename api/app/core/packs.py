@@ -309,6 +309,8 @@ def _read_pack(root: Path, layer: str, code: str, folder: Path) -> Pack:
         sources[path.name] = rel
         if path.suffix == ".yaml":
             files[path.name] = _normalise(_yaml(text, rel), rel)
+            if path.name == pack_extraction.FILE and (twice := pack_extraction.listed_twice(files[path.name])):
+                raise PackError(f"{rel}: high_stakes: listed twice: {', '.join(twice)}")
         elif path.suffix == ".md":
             files[path.name] = _front_matter(text, rel)
         else:

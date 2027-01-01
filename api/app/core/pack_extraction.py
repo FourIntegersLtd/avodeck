@@ -63,6 +63,13 @@ class ExtractionRules:
     context: Mapping[str, Lists]  # feature -> value -> cue words
 
 
+def listed_twice(content: Any) -> list[str]:
+    """Risk-list kinds one file names more than once: only a later layer may change a sample rate."""
+    rows = content.get("high_stakes") if isinstance(content, dict) else None
+    kinds = [row.get("kind") for row in rows or [] if isinstance(row, dict)]
+    return sorted({str(kind) for kind in kinds if kinds.count(kind) > 1})
+
+
 def merge(earlier: Any, later: Any) -> Any:
     """A later layer adds to the lists; a risk-list kind named again takes the later sample rate."""
     if isinstance(earlier, dict) and isinstance(later, dict):
@@ -124,6 +131,8 @@ def build(label: str, data: Mapping[str, Any], fact_kinds: list[dict[str, Any]])
         if name not in kinds:
             fault("sweep/kinds", f"class '{name}' of terms is missing")
     for name, named in kinds.items():
+        if not named:
+            fault(f"sweep/kinds/{name}", "is empty, so the class would look for nothing")
         known_kinds(f"sweep/kinds/{name}", named)
     for feature, values in CONTEXT.items():
         filled(f"context/{feature}", data.get("context", {}).get(feature, {}), values)
