@@ -308,6 +308,11 @@ def _pipeline_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dic
         " values (%s, %s, 'ocr', 0, 1, 100, 100)",
         (run_job, w.case),
     )
+    admin.execute(
+        "insert into app.stage_timings (case_id, job_id, stage, attempt, pages, ms, outcome, started_at, finished_at)"
+        " values (%s, %s, 'ocr', 1, 1, 1, 'ok', now(), now())",
+        (w.case, uuid.uuid4()),
+    )
     return {
         "jobs": 1,
         "pipeline_runs": 1,
@@ -331,6 +336,7 @@ def _pipeline_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dic
         "focus_spot_checks": 1,
         "focus_settings": 1,
         "focus_case_choices": 1,
+        "stage_timings": 1,
         "clips": 1,
         "document_parts": 1,
         "document_scans": 1,
