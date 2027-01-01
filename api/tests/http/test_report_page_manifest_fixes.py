@@ -85,7 +85,7 @@ async def test_a_change_between_the_gate_and_the_seal_signs_and_stores_nothing(
     change: str,
     refusal: str,
 ) -> None:
-    real_figures = routes_sign.printed_figures
+    real_figures = routes_sign.printed_figures  # type: ignore[attr-defined]  # the name the route calls
     real_put = storage.put
     written: list[str] = []
 
@@ -122,7 +122,7 @@ async def test_a_change_during_the_final_check_leaves_its_result_out_of_date(
     steps: Steps,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    real = jobs.run_checks
+    real = jobs.run_checks  # type: ignore[attr-defined]  # the name the job calls
 
     async def changed_meanwhile(inputs: Any) -> Any:
         found = await real(inputs)
