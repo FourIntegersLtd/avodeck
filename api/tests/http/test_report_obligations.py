@@ -90,7 +90,8 @@ def version(admin: psycopg.Connection, w: World, page: uuid.UUID) -> uuid.UUID:
             (w.case, page),
         ).fetchone()
     assert row is not None
-    return row[0]
+    found_id: uuid.UUID = row[0]
+    return found_id
 
 
 def owe(
