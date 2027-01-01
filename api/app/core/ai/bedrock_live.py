@@ -22,7 +22,7 @@ from typing import Any
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import BotoCoreError, ClientError, ConnectionClosedError, ReadTimeoutError
 
 from app.core import metrics
 from app.core.ai.bedrock import (
@@ -34,7 +34,7 @@ from app.core.ai.bedrock import (
     ServiceBusy,
 )
 from app.core.ai.cell import check_endpoint, check_model
-from app.core.ai.prompt import context_block, document_block, system_text
+from app.core.ai.prompt import answer_rule, context_block, document_block, system_text
 from app.core.config import AiSettings
 from app.core.http_retry import parse_retry_after
 
@@ -131,6 +131,7 @@ class LiveBedrock:
                 metrics.count_429("bedrock")
             if code in _BUSY:
                 failure = ServiceBusy(_retry_after(exc.response))
+                failure.timed_out = code == "ModelTimeoutException"
             elif code in _GONE:
                 failure = ModelUnavailable(code)
             else:
@@ -138,6 +139,7 @@ class LiveBedrock:
         except BotoCoreError as exc:  # timeouts, dropped connections
             logger.warning("model service unreachable: %s (task %s)", type(exc).__name__, request.task_id)
             failure = ServiceBusy()
+            failure.timed_out = isinstance(exc, ReadTimeoutError | ConnectionClosedError)  # sent, maybe run
         if failure is not None:
             # Raised here, outside the handler, so the provider's exception (and the body it echoes) is not kept
             # on `__context__` (AUDIT-14 M13).
@@ -186,9 +188,21 @@ def _params(request: ModelRequest) -> dict[str, Any]:
     ]
     if request.image is not None:
         content.append({"image": {"format": request.image.format, "source": {"bytes": request.image.data}}})
+    thinks = request.thinking != "off"
+    system = system_text(request.system)
+    inference: dict[str, Any] = {"maxTokens": request.max_tokens}
+    extra: dict[str, Any]
+    if thinks:
+        # A thinking model takes no temperature and may not be forced to call a tool, so it is told to.
+        system = f"{system}\n\n{answer_rule(TOOL_NAME)}"
+        extra = {"thinking": {"type": "adaptive"}, "output_config": {"effort": request.thinking}}
+    else:
+        inference["temperature"] = request.temperature
+        # Sonnet 5 thinks unless told not to, and thinking is billed as output (10x against the token quota).
+        extra = {"thinking": {"type": "disabled"}}
     return {
         "modelId": request.model_id,
-        "system": [{"text": system_text(request.system)}],
+        "system": [{"text": system}],
         "messages": [
             {
                 "role": "user",
@@ -205,11 +219,10 @@ def _params(request: ModelRequest) -> dict[str, Any]:
                     }
                 }
             ],
-            "toolChoice": {"tool": {"name": TOOL_NAME}},
+            "toolChoice": {"auto": {}} if thinks else {"tool": {"name": TOOL_NAME}},
         },
-        "inferenceConfig": {"maxTokens": request.max_tokens, "temperature": request.temperature},
-        # Sonnet 5 thinks unless told not to, and thinking is billed as output (10x against the token quota).
-        "additionalModelRequestFields": {"thinking": {"type": "disabled"}},
+        "inferenceConfig": inference,
+        "additionalModelRequestFields": extra,
     }
 
 

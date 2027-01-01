@@ -4,22 +4,57 @@ Bedrock reserves input tokens plus `max_tokens` when a call starts, unweighted, 
 cache writes plus output times the burndown weight (cache reads cost no quota). `admit` never passes a limit: token
 and request limits per minute, tokens per day (a sliding 24 hours), calls in flight, calls admitted within one
 second, and tokens reserved by the calls in flight. A settled call may still come out above a token limit; nothing
-more is admitted until it has expired. Not thread-safe, and one object counts one process only.
+more is admitted until it has expired. Not thread-safe, and one object counts one process only: the same rules hold
+across processes in `app.ai_lane_admit` (migration 0094, `lane_slots`), and a test holds the two together.
 """
 
 from __future__ import annotations
 
+import math
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from app.core.config import LaneConfig
+from app.core.config import LANES, LaneConfig
 
 MINUTE = 60.0
 DAY = 86_400.0
 BURST_SECONDS = 1.0
 # How long to wait when only another call finishing can make room, which no clock can foretell.
 POLL_SECONDS = 1.0
+
+
+# Token estimate before a call: UTF-8 bytes a token (low on purpose, so the estimate is high), and picture pixels
+# a token (the providers' own rule of thumb). The call settles at the true count.
+BYTES_PER_TOKEN = 3
+PIXELS_PER_TOKEN = 750
+
+
+def lane_role(n: int) -> str:
+    """The `AiTask.model` value that asks lane `n` (1, 2 or 3; lane 0 is no model, so no role)."""
+    if n not in LANES:
+        raise ValueError(f"there is no model lane {n}")
+    return f"lane{n}"
+
+
+LANE_ROLES: dict[str, int] = {lane_role(n): n for n in LANES}
+
+
+def estimate_input_tokens(*texts: str, image_size: tuple[int, int] | None = None) -> int:
+    """A call's input tokens before it is sent, rounded up."""
+    tokens = math.ceil(sum(len(text.encode()) for text in texts) / BYTES_PER_TOKEN)
+    if image_size is not None:
+        tokens += math.ceil(image_size[0] * image_size[1] / PIXELS_PER_TOKEN)
+    return tokens
+
+
+class LaneRequestTooLarge(Exception):
+    """The lane could never admit a call this size; `reason` is the limit. The caller asks for less."""
+
+    def __init__(self, lane: int, reason: str) -> None:
+        super().__init__(f"lane {lane} can never admit this call: {reason}")
+        self.lane = lane
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -155,6 +190,12 @@ class LaneQuota:
         spent_out = output_tokens * self.lane.output_burndown
         self._settled.append((now, spent_in, spent_out))
         return spent_in + spent_out
+
+    def charge(self, reservation: Reservation, now: float) -> int:
+        """Keep the whole reservation, counted from now: a timed-out call, which the provider may have charged."""
+        self._close(reservation)
+        self._settled.append((now, reservation.input_tokens, reservation.max_tokens))
+        return reservation.tokens
 
     def release(self, reservation: Reservation) -> None:
         """Give the tokens back after a timeout or failure. The request still counts towards RPM and burst."""
