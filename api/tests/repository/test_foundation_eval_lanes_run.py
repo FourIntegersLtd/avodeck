@@ -121,6 +121,21 @@ async def test_a_replay_that_asks_what_was_never_saved_is_partial(scratch: Scrat
     assert again["unanswered"] > 0 and again["partial"] and again["stopped"] == "unanswered_in_replay"
 
 
+async def test_a_replay_reports_the_cost_of_a_paid_answer_it_never_asks_for(scratch: Scratch, tmp_path: Path) -> None:
+    """The saved run asked one question twice; the replay takes the first answer."""
+    result = await recorded(scratch, tmp_path / "run.jsonl")
+    lines = (tmp_path / "run.jsonl").read_text().splitlines()
+    twice = next(n for n, line in enumerate(lines) if json.loads(line)["type"] == "answer")
+    (tmp_path / "twice.jsonl").write_text("\n".join([*lines[: twice + 1], *lines[twice:]]) + "\n")
+    again = await recorded(scratch, tmp_path / "again.jsonl", replay=tmp_path / "twice.jsonl")
+    assert not again["partial"] and again["spent_pounds"] == 0
+    before, after = named(result), named(again)
+    left = after["cost_pounds.answers_not_used"]
+    assert before["cost_pounds.answers_not_used"]["part"] == 0 < left["part"]
+    more = after["cost_per_1000_pages"]["part"] - before["cost_per_1000_pages"]["part"]
+    assert more == pytest.approx(left["part"] * 1000)
+
+
 async def test_a_run_stopped_half_way_and_resumed_scores_as_an_unbroken_one(scratch: Scratch, tmp_path: Path) -> None:
     whole = await recorded(scratch, tmp_path / "whole.jsonl")
     half = whole["spent_pounds"] / 2

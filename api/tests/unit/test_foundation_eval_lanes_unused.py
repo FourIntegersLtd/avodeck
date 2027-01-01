@@ -53,6 +53,27 @@ async def test_a_replay_that_asks_for_everything_has_nothing_left_over(tmp_path:
     assert inner.saved.unused_charges() == []
 
 
+async def test_unused_answers_are_shown_apart_from_failed_calls_and_counted_by_answer(tmp_path: Path) -> None:
+    """One question with three saved answers, one of them used, leaves two."""
+    first = paid(tmp_path, "a.jsonl", Pages())
+    for _ in range(3):
+        await first.invoke(pages_request(1))
+    inner = lanes_live.ReplayClient(tmp_path / "a.jsonl")
+    replayed = client(tmp_path, inner, 100)
+    await replayed.invoke(pages_request(1))
+    for charge in inner.saved.unused_charges():
+        replayed.carry_charge(charge)
+    figures = {
+        f["name"]: f
+        for f in lanes_report.figures(
+            {"pages": {}, "facts": []}, replayed.records, {"facts": []}, failed=replayed.failed
+        )
+    }
+    unused, failed = figures["cost_pounds.answers_not_used"], figures["cost_pounds.retries_and_failed"]
+    assert unused["whole"] == 2 and unused["part"] == pytest.approx(charged(first) * 2 / 3)
+    assert (failed["part"], failed["whole"]) == (0, 0)
+
+
 def test_precision_is_also_given_over_the_pages_that_have_expected_facts() -> None:
     """Some pages of the bundle hold facts nobody listed. They still count against the gate, and are shown apart."""
 
