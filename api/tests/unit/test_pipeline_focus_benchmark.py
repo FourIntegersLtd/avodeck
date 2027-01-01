@@ -27,7 +27,13 @@ SONNET = "anthropic.claude-sonnet-5-6-test-v1:0"
 HAIKU = "anthropic.claude-haiku-5-5-test-v1:0"
 MARKER = "Zzyxmarker"
 PRICES = ["--price", "sonnet=3,15", "--price", "haiku=1,5", "--price-source", "made up for tests"]
-ENV = cell_env(BEDROCK_SONNET_MODEL_ID=SONNET, BEDROCK_OVERFLOW_MODEL_IDS=HAIKU, **AWS_KEYS)
+# Haiku is a model lane's model (ADR 0049), which the cell may call only while lanes are on and the lane has a quota.
+QUOTA = ("INPUT_TPM", "RPM", "CONCURRENCY", "BURST", "MAX_TOKENS_BATCH", "MAX_TOKENS_SWEEP", "MAX_TOKENS_RETRY",
+         "MAX_RESERVATION", "MAX_IN_FLIGHT")  # fmt: skip
+LANE = {f"BEDROCK_LANE3_{name}": "100000" for name in QUOTA}
+ENV = cell_env(
+    BEDROCK_SONNET_MODEL_ID=SONNET, PIPELINE_LANES="true", BEDROCK_LANE3_MODEL_ID=HAIKU, **LANE, **AWS_KEYS
+)
 ARMS = (1, 3, 5, 10)
 
 Behaviour = Callable[[int, dict[str, Any]], "dict[str, Any] | None"]
@@ -482,7 +488,7 @@ def test_a_model_of_no_known_family_is_reported_as_not_run(stand_in: Callable[..
     out = tmp_path / "b.json"
     unknown = "anthropic.claude-haiku-9-9-test-v1:0"
 
-    assert bench(out, env={**ENV, "BEDROCK_OVERFLOW_MODEL_IDS": unknown}) == 0
+    assert bench(out, env={**ENV, "BEDROCK_LANE3_MODEL_ID": unknown}) == 0
 
     assert {p["modelId"] for p in boto.sent} == {SONNET}
     assert report(out)["models"]["haiku"] == {"run": False, "why": "no known request shape for its family"}

@@ -617,9 +617,9 @@ def _prices(given: Sequence[str]) -> dict[str, Price]:
 
 
 def _models(settings: AiSettings) -> dict[str, str | None]:
-    """Sonnet as the cell names it. Haiku: the first of the cell's model IDs, overflow ones included, whose family
+    """Sonnet as the cell names it. Haiku: the first of the cell's model IDs, lane models included, whose family
     says so; no ID is written here."""
-    listed = (*settings.models.values(), *settings.overflow_models)
+    listed = (*settings.models.values(), *(lane.model_id for lane in settings.lanes.lanes.values()))
     haiku = next((m for m in listed if (model_family(m, settings.model_families) or "").startswith("haiku")), None)
     return {"sonnet": settings.models.get("sonnet"), "haiku": haiku}
 
