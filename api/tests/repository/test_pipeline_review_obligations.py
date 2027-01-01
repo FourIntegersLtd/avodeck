@@ -10,7 +10,7 @@ import psycopg
 import pytest
 
 from app.core.contracts import review_obligations as contract
-from app.core.contracts.review_obligations import open_obligations
+from app.core.contracts.review_obligations import obligation_history, open_obligations, sign_off_counts
 from app.core.db import Database
 from app.core.packs import default_library
 from app.features.pipeline import focus_read_repo, focus_repo, review_obligations, review_reconcile
@@ -773,3 +773,121 @@ async def test_another_copy_of_a_removed_page_owes_when_the_copy_that_gave_the_d
     set_quarantine(w.admin, kept)
     set_quarantine(w.admin, copy)
     assert await opened(w) == [other]
+
+
+# Links are followed both ways: copies, pieces and clearer copies -------------------------------------------------
+
+
+async def read_all_listed(w: World) -> None:
+    for page, version in await open_pages(w):
+        add_read(w.admin, w.case_id, page, w.expert, version)
+    await reconcile(w)
+
+
+async def replaced(w: World, page: uuid.UUID, number: int) -> uuid.UUID:
+    new = await w.replacement(page, number)
+    await w.version(new)
+    return new
+
+
+async def test_replaced_halves_of_a_split_copy_are_asked_and_reading_them_clears_everything(w: World) -> None:
+    original, copy = await owed_original_and_copy(w)
+    halves, _ = await cut(w, copy, 4)
+    await reconcile(w)
+    new = [await replaced(w, half, 60 + n) for n, half in enumerate(halves)]
+    set_quarantine(w.admin, original)
+    await reconcile(w)
+    assert await opened(w) == new
+    await read_all_listed(w)
+    assert await opened(w) == []
+    async with w.job() as conn:
+        assert (await sign_off_counts(conn, w.case_id)).open_pages == ()
+
+
+@pytest.mark.parametrize("reconciled", [True, False])
+async def test_the_clearer_copy_of_a_removed_copy_owes_when_the_original_is_held(w: World, reconciled: bool) -> None:
+    original, copy = await owed_original_and_copy(w)
+    new = await replaced(w, copy, 60)
+    set_quarantine(w.admin, original)
+    if reconciled:
+        await reconcile(w)
+    assert await opened(w) == [new]
+
+
+async def test_the_other_half_and_the_clearer_copy_of_one_half_both_owe(w: World) -> None:
+    original, copy = await owed_original_and_copy(w)
+    halves, _ = await cut(w, copy, 4)
+    await reconcile(w)
+    new = await replaced(w, halves[0], 60)
+    set_quarantine(w.admin, original)
+    await reconcile(w)
+    assert await opened(w) == [halves[1], new]
+
+
+async def test_a_split_copy_that_owed_asks_its_original_when_the_halves_are_held(w: World) -> None:
+    (original, copy), (_, version) = await copies(w)
+    await owe(w, copy, version)
+    halves, _ = await cut(w, copy, 4)
+    await reconcile(w)
+    confirm_copy_again(w, copy, original)
+    await reconcile(w)
+    for half in halves:
+        set_quarantine(w.admin, half)
+    await reconcile(w)
+    assert await opened(w) == [original]
+
+
+async def test_a_copy_that_owed_and_is_held_asks_its_original_before_any_reconcile(w: World) -> None:
+    (original, copy), (_, version) = await copies(w)
+    await owe(w, copy, version)
+    confirm_copy_again(w, copy, original)
+    set_quarantine(w.admin, copy)
+    assert await opened(w) == [original]
+    await reconcile(w)
+    assert await opened(w) == [original]
+
+
+async def test_a_held_copy_with_another_picture_asks_its_original(w: World) -> None:
+    original, copy = w.pages[:2]
+    await w.version(original, picture="a")
+    version = await w.version(copy, picture="b")
+    for page in (original, copy):
+        await w.text(page, "zzalpha")
+    await owe(w, copy, version)
+    confirm_copy_again(w, copy, original)
+    await reconcile(w)
+    assert await opened(w) == [copy]
+    set_quarantine(w.admin, copy)
+    await reconcile(w)
+    assert await opened(w) == [original]
+
+
+async def test_the_clearer_copy_of_a_replaced_page_that_owed_owes(w: World) -> None:
+    page = w.pages[0]
+    await owe(w, page, await w.version(page))
+    new = await replaced(w, page, 60)
+    await reconcile(w)
+    assert await opened(w) == [new]
+
+
+async def test_a_reading_given_to_a_page_since_replaced_comes_back_to_the_page_that_gave_it(w: World) -> None:
+    (kept, giver), (_, version) = await copies(w)
+    await owe(w, giver, version)
+    await give(w, giver, kept)
+    undo_copy(w, giver)
+    new = await replaced(w, kept, 60)
+    await reconcile(w)
+    assert await opened(w) == [giver, new]
+
+
+async def test_one_reading_that_met_two_duties_of_a_page_is_told_once(w: World) -> None:
+    (original, other, copy), (version, _, copy_version) = await copies(w, 3)
+    for page, mine in ((original, version), (copy, copy_version)):
+        await owe(w, page, mine, "processing_exception", label_key="ocr_failed")
+    add_read(w.admin, w.case_id, copy, w.expert, copy_version)
+    confirm_copy_again(w, copy, original)
+    set_quarantine(w.admin, original)
+    await reconcile(w)
+    async with w.job() as conn:
+        history = await obligation_history(conn, w.case_id)
+    assert len([record for record in history if record.page_id == copy]) == 1

@@ -32,59 +32,65 @@ pytestmark = pytest.mark.anyio
 SEEDS = int(os.environ.get("REVIEW_SEEDS", "19"))
 FIRST = int(os.environ.get("REVIEW_FIRST_SEED", "31"))
 STEPS = 16
-OPERATIONS = ["copy"] * 4 + ["split"] * 3 + ["quarantine"] * 4 + ["undo", "picture", "restore", "read"]
+OPERATIONS = ["copy"] * 4 + ["split"] * 3 + ["replace"] * 3 + ["quarantine"] * 4
+OPERATIONS += ["undo", "picture", "restore", "read"]
 
 
 @dataclass
 class Model:
-    """What is true of the pages, kept by the test."""
+    """What is true of the pages, kept by the test. `words` is which halves of one picture a page holds."""
 
     pages: list[uuid.UUID]
     versions: dict[uuid.UUID, uuid.UUID]
     duties: dict[str, uuid.UUID]  # label -> the first obligation
+    words: dict[uuid.UUID, frozenset[int]] = field(default_factory=dict)
+    names: dict[uuid.UUID, str] = field(default_factory=dict)
     copy_of: dict[uuid.UUID, uuid.UUID] = field(default_factory=dict)
     halves: dict[uuid.UUID, list[uuid.UUID]] = field(default_factory=dict)
-    parent: dict[uuid.UUID, uuid.UUID] = field(default_factory=dict)
+    replaced: dict[uuid.UUID, uuid.UUID] = field(default_factory=dict)  # old -> new
     held: set[uuid.UUID] = field(default_factory=set)
     read: set[uuid.UUID] = field(default_factory=set)
-    met: set[str] = field(default_factory=set)
+    met: set[tuple[str, int]] = field(default_factory=set)
     log: list[str] = field(default_factory=list)
 
-    def leaves(self, page: uuid.UUID) -> list[uuid.UUID]:
-        if page not in self.halves:
-            return [page]
-        return [leaf for half in self.halves[page] for leaf in self.leaves(half)]
+    def gone(self, page: uuid.UUID) -> bool:
+        return page in self.held or page in self.halves or page in self.replaced
 
     def readable(self) -> list[uuid.UUID]:
-        return [p for root in self.pages for p in self.leaves(root) if p not in self.held]
+        return [p for p in self.words if not self.gone(p)]
 
     def name(self, page: uuid.UUID) -> str:
-        if page in self.parent:
-            up = self.parent[page]
-            return f"{self.name(up)}h{self.halves[up].index(page)}"
-        return f"p{self.pages.index(page)}"
+        return self.names[page]
 
-    def content(self, carried: set[uuid.UUID]) -> set[uuid.UUID]:
-        """The leaves with the words of a duty: the pages it was moved to, and what is confirmed a copy of them."""
-        found = {leaf for page in carried for leaf in self.leaves(page)}
+    def linked(self) -> list[tuple[uuid.UUID, uuid.UUID]]:
+        links = list(self.copy_of.items()) + list(self.replaced.items())
+        return links + [(page, half) for page, halves in self.halves.items() for half in halves]
+
+    def holders(self, carried: set[uuid.UUID], word: int) -> set[uuid.UUID]:
+        """The pages that hold `word` of a duty: those it was moved to, and whatever any link joins to them."""
+        found = {p for p in carried if word in self.words[p]}
         while True:
-            more = set()
-            for copy, original in self.copy_of.items():
-                if found & set(self.leaves(original)) or original in {self.parent.get(p) for p in found}:
-                    more |= set(self.leaves(copy)) - found
+            more = {
+                other
+                for a, b in self.linked()
+                for one, other in ((a, b), (b, a))
+                if one in found and word in self.words[other]
+            } - found
             if not more:
                 return found
             found |= more
 
 
-def carried_pages(w: World, first: uuid.UUID) -> set[uuid.UUID]:
+def lineage(w: World, first: uuid.UUID) -> list[tuple[uuid.UUID, bool]]:
+    """Each page the duty's rows are on, and whether that row still stands (nothing disposed of it)."""
     rows = w.rows(
         "with recursive g(id) as (select %s::uuid union select t.to_obligation_id from"
         " app.page_review_obligation_transfers t join g on g.id = t.from_obligation_id)"
-        " select distinct o.page_id from app.page_review_obligations o join g on g.id = o.id",
+        " select o.page_id, not exists (select 1 from app.page_review_dispositions d where d.obligation_id = o.id)"
+        " from app.page_review_obligations o join g on g.id = o.id",
         first,
     )
-    return {uuid.UUID(str(r[0])) for r in rows}
+    return [(uuid.UUID(str(r[0])), bool(r[1])) for r in rows]
 
 
 def written(w: World) -> list[tuple[object, ...]]:
@@ -105,15 +111,15 @@ async def listed(w: World) -> list[tuple[uuid.UUID, str]]:
 
 async def step(w: World, m: Model, r: random.Random, number: list[int]) -> None:
     operation = r.choice(OPERATIONS)
-    readable = m.readable()
+    readable = sorted(m.readable(), key=m.name)
     if operation == "copy":
-        # onto one of the first two pages or their halves, so that chains and shared originals come up
-        targets = [p for p in readable if m.parent.get(p, p) in m.pages[:2]]
+        # onto one of the first two pages or what was made of them, so that chains and shared originals come up
+        targets = [p for p in readable if m.name(p)[:2] in ("p0", "p1")]
         pool = [p for p in readable if p not in m.copy_of.values()]
         if not pool or not targets:
             return
         copy, original = r.choice(pool), r.choice(targets)
-        if copy == original or original in m.copy_of:
+        if copy == original or original in m.copy_of or m.words[copy] != m.words[original]:
             return
         confirm_copy_again(w, copy, original)
         m.copy_of[copy] = original
@@ -124,20 +130,32 @@ async def step(w: World, m: Model, r: random.Random, number: list[int]) -> None:
         del m.copy_of[copy]
         m.log.append(f"undo {m.name(copy)}")
     elif operation == "split":
-        pool = [p for p in readable if p in m.pages]
+        pool = [p for p in readable if len(m.words[p]) == 2]
         if not pool:
             return
         page = r.choice(pool)
         halves, versions = await cut(w, page, number[0])
         number[0] += 2
         m.halves[page] = halves
-        m.parent.update({h: page for h in halves})
+        for n, half in enumerate(halves):
+            m.words[half] = frozenset({n})
+            m.names[half] = f"{m.name(page)}h{n}"
         m.versions.update(zip(halves, versions, strict=True))
         m.log.append(f"split {m.name(page)}")
+    elif operation == "replace" and readable:
+        page = r.choice(readable)
+        new = await w.replacement(page, number[0])
+        number[0] += 1
+        m.versions[new] = await w.version(new)
+        m.replaced[page] = new
+        m.words[new] = m.words[page]
+        m.names[new] = f"{m.name(page)}'"
+        m.log.append(f"replace {m.name(page)}")
     elif operation == "picture" and readable:
         page = r.choice(readable)
         number[1] += 1
         m.versions[page] = await w.version(page, f"straighten:{number[1]}", f"v{number[1]}")
+        m.read.discard(page)
         m.log.append(f"picture {m.name(page)}")
     elif operation == "quarantine" and readable:
         page = r.choice(readable)
@@ -156,25 +174,48 @@ async def step(w: World, m: Model, r: random.Random, number: list[int]) -> None:
         m.log.append(f"read {m.name(page)}")
 
 
+def openable(m: Model, found: list[tuple[uuid.UUID, str]]) -> str | None:
+    for page, label in found:
+        if m.gone(page):
+            return f"{m.name(page)} is listed for {label} and nobody can open it"
+    return None
+
+
 async def check(w: World, m: Model) -> str | None:
     await reconcile(w)
     before, found = written(w), await listed(w)
     await reconcile(w)
     if (written(w), await listed(w)) != (before, found):
         return "a second reconcile changed something"
-    for page, label in found:
-        if page in m.held or page in m.halves:
-            return f"{m.name(page)} is listed for {label} and nobody can read it"
+    if wrong := openable(m, found):
+        return wrong
     if len(set(found)) != len(found):
         return "one page listed twice for one duty"
     for label, first in m.duties.items():
-        content = m.content(carried_pages(w, first))
-        # read once anywhere with those words (every half of a split page), the duty is met
-        if any(all(leaf in m.read for leaf in m.leaves(p)) for p in content | {m.parent.get(p, p) for p in content}):
-            m.met.add(label)
-        live = [p for p in content if p not in m.held]
-        if label not in m.met and live and label not in {owed for _, owed in found}:
-            return f"{label} is unread and no page owes it, though {sorted(map(m.name, live))} can be read"
+        rows = lineage(w, first)
+        for word in (0, 1):
+            holders = m.holders({page for page, _ in rows}, word)
+            if holders & m.read:
+                m.met.add((label, word))
+            if (label, word) in m.met:
+                continue
+            live = [p for p in holders if not m.gone(p)]
+            owing = {p for p, owed in found if owed == label}
+            if live and not owing & holders:
+                return f"{label} is unread and no page owes it, though {sorted(map(m.name, live))} can be read"
+            standing = [p for p, stands in rows if stands and word in m.words[p]]
+            if standing and all(m.gone(p) for p in standing) and (missed := set(live) - owing):
+                return f"{label} was removed unread and {sorted(map(m.name, missed))} not asked"
+    return None
+
+
+async def read_everything(w: World, m: Model) -> str | None:
+    """Reading what is listed must leave nothing open, or signing would be blocked for good."""
+    for page in {page for page, _ in await listed(w)}:
+        add_read(w.admin, w.case_id, page, w.expert, m.versions[page])
+    await reconcile(w)
+    if left := await listed(w):
+        return f"everything listed was read and {sorted({m.name(p) for p, _ in left})} is still open"
     return None
 
 
@@ -183,6 +224,8 @@ async def run(admin: psycopg.Connection, seed: Seed, dsn: str, number: int) -> s
     w = make_world(admin, seed, dsn, pages=r.randint(4, 6))
     pages, versions = await copies(w, len(w.pages))
     m = Model(pages, dict(zip(pages, versions, strict=True)), {})
+    m.words = {p: frozenset({0, 1}) for p in pages}
+    m.names = {p: f"p{n}" for n, p in enumerate(pages)}
     for n in range(r.randint(1, 2)):
         page = r.choice(pages[:3])
         made = await owe(w, page, m.versions[page], "ai_positive", label_key=f"zz_{n}", entry_id=uuid.uuid4())
@@ -197,7 +240,8 @@ async def run(admin: psycopg.Connection, seed: Seed, dsn: str, number: int) -> s
         wrong = await check(w, m)
         if wrong:
             return f"seed {number}: {wrong}. After: {'; '.join(m.log)}"
-    return None
+    wrong = await read_everything(w, m)
+    return f"seed {number}: {wrong}. After: {'; '.join(m.log)}" if wrong else None
 
 
 async def test_random_sequences_never_lose_an_unread_duty(
