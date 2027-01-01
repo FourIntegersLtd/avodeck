@@ -104,7 +104,7 @@ def test_every_miss_has_exactly_one_cause_and_the_causes_add_up() -> None:
     stored: list[dict[str, Any]] = []
     pages: dict[str, Any] = {}
     truth: list[dict[str, Any]] = []
-    for n, (cause, (run, one)) in enumerate(sorted(CASES.items()), start=1):
+    for n, (_cause, (run, one)) in enumerate(sorted(CASES.items()), start=1):
         pages[f"p{n}"] = run["detail"]["1"]
         stored += [{**s, "page": n} for s in run["facts"]]
         truth += [{**t, "page": n} for t in one]
@@ -243,7 +243,9 @@ def test_lane_zero_share_counts_blank_and_short_pages_and_the_short_ones_that_ho
 def test_the_report_holds_no_page_text_or_values() -> None:
     secret = "zebravalue"
     w = words(secret, "7391", "seen", "today", "ok")
-    truth = [{"page": 1, "kind": "result", "value": f"{secret} 7391", "quote": f"{secret} 7391", "fields": {"x": secret}}]
+    truth = [
+        {"page": 1, "kind": "result", "value": f"{secret} 7391", "quote": f"{secret} 7391", "fields": {"x": secret}}
+    ]
     run = run_of(
         [],
         p1=page(w=w, answers=[answer(fact(["w1", "w2"], value=f"{secret} 7391", status="refused"))]),
