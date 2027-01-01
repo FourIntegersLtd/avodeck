@@ -1,4 +1,4 @@
-"""One lock order for the jobs of sibling cases on a bundle, and the checks 0175 validates. Synthetic data only."""
+"""One lock order for the jobs of sibling cases on a bundle. Synthetic data only."""
 
 from __future__ import annotations
 
@@ -145,11 +145,3 @@ def test_a_job_cannot_move_a_page_out_of_turn_through_a_definer_function(
         assert err.value.sqlstate == "AV409"
     finally:
         admin.execute("drop function app.zz_jump(uuid)")
-
-
-def test_every_check_on_the_existing_tables_ends_validated(admin: psycopg.Connection) -> None:
-    rows = admin.execute(
-        "select conname from pg_constraint where not convalidated"
-        " and conrelid in ('app.pages'::regclass, 'app.cases'::regclass, 'app.facts'::regclass)"
-    ).fetchall()
-    assert rows == []

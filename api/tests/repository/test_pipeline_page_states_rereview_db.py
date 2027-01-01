@@ -6,6 +6,7 @@ import asyncio
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import psycopg
 import pytest
@@ -14,8 +15,7 @@ from psycopg import AsyncConnection
 from app.core.contracts.fact_links import confirmed_links
 from app.features.trial import repo as trial_repo
 from tests.repository.test_foundation_page_states_contract import person, revisions, sibling_of, worker, world
-from tests.support.case_rows import add_question
-from tests.support.contracts import add_fact
+from tests.support.contracts import add_fact, add_question
 from tests.support.lock_waits import queued_behind_a_lock
 from tests.support.seed import Seed
 
@@ -38,7 +38,7 @@ def settled(admin: psycopg.Connection) -> Iterator[None]:
     admin.execute(original)
 
 
-def held_fact(admin: psycopg.Connection, world: dict[str, uuid.UUID], **kwargs: object) -> uuid.UUID:
+def held_fact(admin: psycopg.Connection, world: dict[str, uuid.UUID], **kwargs: Any) -> uuid.UUID:
     fact = add_fact(admin, world["case"], world["page"], word_ids=["w1"], **kwargs)
     admin.execute("update app.facts set needs_resolution = '{conflict}' where id = %s", (fact,))
     return fact
