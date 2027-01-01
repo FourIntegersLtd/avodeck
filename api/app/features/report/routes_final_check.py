@@ -18,7 +18,6 @@ from typing import Any, cast
 from psycopg import AsyncConnection
 from pydantic import BaseModel, model_serializer
 
-from app.core.config import pipeline_progressive_ready
 from app.core.contracts.focus import SPOT_CHECK_SAMPLE_SIZE
 from app.core.contracts.reports import AFTER_SERVING_TYPES
 from app.core.errors import ApiError
@@ -106,7 +105,7 @@ class FinalCheckOut(BaseModel):
     new_draft_no: int | None = None  # a draft made by a check and not yet reported when this one was asked for
     # How many entries `spot_check_done` asks the expert to look at; the screen says this number.
     spot_check_sample_size: int = SPOT_CHECK_SAMPLE_SIZE
-    # None while `PIPELINE_PROGRESSIVE_READY` is off, and for a signed version.
+    # None while `PIPELINE_PROGRESSIVE_READY` is off, for a case not processed progressively and for a signed version.
     processing: SigningState | None = None
 
 
@@ -213,7 +212,7 @@ async def latest_final_check(
             own = access.case_role == "named_expert" and reads is not None
             current = not await reading_moved_on(conn, case_id, pack, crypto, reads, version_id, results, own_reads=own)
     processing = None
-    if pipeline_progressive_ready() and newest is not None and newest[1] == "draft":
+    if newest is not None and newest[1] == "draft" and await manifests.progressive(conn, case_id):
         manifest = await manifests.build_manifest(
             conn,
             case_id,
@@ -224,8 +223,10 @@ async def latest_final_check(
             opened_pages=opened_page_ids,
         )
         processing = SigningState(revision=manifest.revision, open=manifests.signable(manifest))
-        current = current and (revision, digest) == (manifest.revision, manifest.hash)
-        current = current and not await statement_moved_on(conn, case_id, pack, crypto, reads, version_id)
+        # both comparisons are of what only the named expert can see: pages opened among it
+        if current and access.case_role == "named_expert":
+            current = (revision, digest) == (manifest.revision, manifest.hash)
+            current = current and not await statement_moved_on(conn, case_id, pack, crypto, reads, version_id, manifest)
     return FinalCheckOut(
         processing=processing,
         id=run_id,

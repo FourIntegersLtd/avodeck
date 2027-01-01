@@ -13984,8 +13984,11 @@ export interface components {
         };
         /** SigningItem */
         SigningItem: {
-            /** Code */
-            code: string;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "processing_incomplete" | "failed_page_unchecked" | "failed_page_cited" | "open_conflict" | "open_duplicate" | "open_incomplete" | "late_facts_unacknowledged" | "region_undecided";
             /** Count */
             count: number;
             /** Pages */

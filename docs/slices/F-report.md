@@ -177,8 +177,14 @@ Pull request 7 of the plan. No new table (this slice's range is full); everythin
 Migration `0623_report_page_manifest.sql` (table `report_page_manifests`; two columns on `final_check_runs`).
 - `report/manifest.py`: `build_manifest` makes one row for every page from the shared contracts (`page_states`, `page_reviews`, the read log, `citable_facts`) and the draft's own citations and pictures; `signable` lists what is open; `statement` writes decision 0039's statement from the same rows. A row's `citable_facts` counts the facts a report may cite, not every fact on the page (no contract gives that count case-wide). Regions are read once for each page the draft relies on.
 - The final check stores the revision and manifest hash; `GET .../final-check/latest` answers `processing.open`. Signing takes the revision under its shared lock, refuses another one (409 `processing_changed`) or anything open (409 `not_signable`), and stores the manifest.
-- With the flag on, every report has the "What I reviewed" appendix; focused review adds its issues, spot check and sort facts between the manifest's lines. `all_pages_read` no longer fails just because the appendix is there.
-- A case never processed progressively (`processing_state` empty) cannot be signed while the flag is on.
+- With the flag on, every report of a case processed progressively has the "What I reviewed" appendix; focused review adds its issues, spot check and sort facts between the manifest's lines. `all_pages_read` no longer fails just because the appendix is there.
+- A case never processed progressively (`processing_state` empty) behaves exactly as with the flag off: no gate, no open list, the same statement and the same comparisons (`manifest.progressive` decides it for all of them).
+- A failed page is disclosed and never cited: a citation on one is open (`failed_page_cited`). The named expert's latest check of the whole page by eye stands in for typing it in, in `all_pages_read` and the focused-review checks; nobody else's does.
+- The statement counts only checks of the whole page, the latest for each page: the named expert's, and separately anyone else's. Pages read only through an entry are counted in their own line and not again. Regions replaced by a later run are neither open nor disclosed.
+- The manifest is built again just before the seal (409 `not_signable` / `processing_changed`; nothing signed or stored). The final check stores the revision it read before gathering anything.
+- The open list, the statement and the revision are compared for the named expert only: others cannot see which pages were opened.
+- Other duty roles' reads stay in the manifest and its hash: an assistant reading a page after the final check means running the check again.
+- A supplementary report (screen 21b) is signed by slice G's own route and does not pass through this gate.
 
 ## Clips in the report (decision 0040; built)
 

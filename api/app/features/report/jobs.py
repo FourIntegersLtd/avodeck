@@ -29,8 +29,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from app.core.ai.kit import AiKit
-from app.core.config import pipeline_progressive_ready
-from app.core.contracts import profile
+from app.core.contracts import page_states, profile
 from app.core.contracts.reports import AFTER_SERVING_TYPES
 from app.core.contracts.served import take_report_turn
 from app.core.crypto import CaseCrypto, SecretBox
@@ -68,6 +67,7 @@ from app.features.report.words import word
 logger = logging.getLogger("app.report")
 
 TEMPLATE_PURPOSE = "report_template"
+
 
 def file_path(case_id: uuid.UUID, version_id: uuid.UUID, name: str) -> str:
     return f"{case_prefix(case_id)}/report/{version_id}/{name}"
@@ -380,6 +380,9 @@ async def check(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
     if version_id is None:
         return None
     pack = await pack_for(conn, services.packs, case_id)
+    progressive = await manifests.progressive(conn, case_id)
+    # Read before anything is gathered: a change during the run then leaves the result out of date.
+    revision = (await page_states.current_revision(conn, case_id)).number if progressive else None
     inputs = await gather(conn, case_id, pack, services.case_crypto(), services.reads, version_id, services.files())
     results = await run_checks(inputs)
     warnings, status = await tone_warnings(inputs, services.kit)
@@ -394,8 +397,8 @@ async def check(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
         inputs = await gather(conn, case_id, pack, services.case_crypto(), services.reads, version_id, services.files())
         results = await run_checks(inputs)
         warnings = moved_warnings(warnings, read, inputs)
-    revision, digest = None, None
-    if pipeline_progressive_ready():  # what signing will compare with (ADR 0050)
+    digest = None
+    if progressive:  # what signing will compare with (ADR 0050)
         manifest = await manifests.build_manifest(
             conn,
             case_id,
@@ -404,7 +407,7 @@ async def check(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
             reads=services.reads,
             crypto=services.case_crypto(),
         )
-        revision, digest = manifest.revision, manifest.hash
+        digest = manifest.hash
     cur = await conn.execute(
         "insert into app.final_check_runs (case_id, report_version_id, results, warnings, warnings_status, passed,"
         " pack_versions, rules_sha, job_id, processing_revision, manifest_hash)"

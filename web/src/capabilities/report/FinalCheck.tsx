@@ -92,7 +92,6 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
   const locale = useLocale();
 
   const run = async () => {
-    setRefused(null);
     setError(null);
     setAction(null);
     try {
@@ -102,6 +101,12 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
       setError(errorMessage(err, ERRORS));
       setAction(errorAction(err, caseId));
     }
+  };
+
+  // Only a check the person starts clears why a signature was refused: the one run for them must not.
+  const checkAgain = () => {
+    setRefused(null);
+    return run(); // the button is busy until this settles
   };
 
   // "Check my report" on Your report arrives asking for a run, and a result older than the report is run again (N-024).
@@ -170,7 +175,7 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
 
       {refused && <Notice tone="error"><p>{refused}</p></Notice>}
       {open.length > 0 && <StillOpen caseId={caseId} items={open} />}
-      {signing && !ready && <SignBlocked caseId={caseId} unmet={unmet} />}
+      {signing && !ready && <SignBlocked caseId={caseId} unmet={unmet} stillOpen={open.length > 0} />}
 
       {(failed.length > 0 || notRun.length > 0) && (
         <ul className="rp-fixes">
@@ -224,7 +229,7 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
       {check?.warnings_status === "pending" && <p className="av-muted">{w("check.warnings_pending")}</p>}
       {check?.warnings_status === "not_run" && <p className="av-muted">{w("check.warnings_not_run")}</p>}
 
-      {ready && version && <SignPanel signing={signing} caseId={caseId} version={version} declarations={declarations} onDone={report.reload} onCheckAgain={() => void run()} onRefused={(message) => { setRefused(message); found.reload(); }} />}
+      {ready && version && <SignPanel signing={signing} caseId={caseId} version={version} declarations={declarations} onDone={report.reload} onCheckAgain={() => void checkAgain()} onRefused={(message) => { setRefused(message); found.reload(); }} />}
 
       {spotOpen && <SpotCheck caseId={caseId} />}
 
@@ -234,11 +239,11 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
         </div>
         <div className="rp-bar__actions">
           {ready ? (
-            <Button variant="link" className="av-text-link rp-linkbtn" onClick={() => run()} disabled={wait.waiting}>{w("check.run")}</Button>
+            <Button variant="link" className="av-text-link rp-linkbtn" onClick={checkAgain} disabled={wait.waiting}>{w("check.run")}</Button>
           ) : (
             <>
               {failed.length > 0 && <span className="av-muted">{w("check.fix_first", { count: failed.length })}</span>}
-              <Button onClick={() => run()} disabled={wait.waiting}>{w("check.run")}</Button>
+              <Button onClick={checkAgain} disabled={wait.waiting}>{w("check.run")}</Button>
             </>
           )}
         </div>
@@ -248,9 +253,10 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
 }
 
 /** The server's codes for what is open (`report/manifest.py`), each with its line. */
-const OPEN_WORDS: Record<string, Parameters<typeof w>[0]> = {
+const OPEN_WORDS: Record<NonNullable<Check["processing"]>["open"][number]["code"], Parameters<typeof w>[0]> = {
   processing_incomplete: "check.open.processing_incomplete",
   failed_page_unchecked: "check.open.failed_page_unchecked",
+  failed_page_cited: "check.open.failed_page_cited",
   open_conflict: "check.open.open_conflict",
   open_duplicate: "check.open.open_duplicate",
   open_incomplete: "check.open.open_incomplete",
@@ -258,17 +264,21 @@ const OPEN_WORDS: Record<string, Parameters<typeof w>[0]> = {
   region_undecided: "check.open.region_undecided",
 };
 
+const PAGES_SHOWN = 50;
+
 /** What the page manifest says still stops a signature (ADR 0050), each page a way to it. */
 function StillOpen({ caseId, items }: { caseId: string; items: NonNullable<Check["processing"]>["open"] }) {
+  const locale = useLocale();
   return (
     <section aria-labelledby="open-title">
       <h2 id="open-title" className="rp-card__title">{w("check.open_title")}</h2>
       <ul className="rp-fixes" aria-labelledby="open-title">
         {items.map((item) => (
           <li key={item.code}>
-            <Callout title={<span>{w(OPEN_WORDS[item.code]!)}</span>} icon={<AlertIcon />}>
+            <Callout title={<span>{w(OPEN_WORDS[item.code])}</span>} icon={<AlertIcon />}>
+              {item.pages.length > PAGES_SHOWN && <p>{w("check.open.first", { shown: PAGES_SHOWN, total: item.pages.length.toLocaleString(locale) })}</p>}
               <div className="rp-pages">
-                {item.pages.map((page) => (
+                {item.pages.slice(0, PAGES_SHOWN).map((page) => (
                   <Link key={page} className="av-text-link rp-pages__link" to={fixPath({ screen: "S09", item: String(page) }, caseId)!}>{w("check.page", { page })}</Link>
                 ))}
               </div>

@@ -9,12 +9,14 @@ import { launchWords } from "../setup/testing";
 import { finalCheck, serve, type PackRun } from "./testing";
 import { REPORT_MESSAGES as M } from "./words";
 
+type Open = NonNullable<ReturnType<typeof finalCheck>["processing"]>["open"];
+
 const url = `/cases/${CASE_A}/final-check`;
 const SUBMIT = /^Sign and send to the /;
 
 describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
   test("lists what is still open, each page a link, and passes axe", async () => {
-    const open = [
+    const open: Open = [
       { code: "processing_incomplete", count: 0, pages: [] },
       { code: "failed_page_unchecked", count: 2, pages: [7, 9] },
       { code: "open_conflict", count: 1, pages: [12] },
@@ -46,7 +48,7 @@ test.each(["processing_changed", "not_signable"] as const)("a 409 %s at signing 
   server.use(
     http.get("/v1/cases/:caseId/report/final-check/latest", () => {
       looked += 1;
-      const open = looked > 1 ? [{ code: "open_conflict", count: 1, pages: [3] }] : [];
+      const open: Open = looked > 1 ? [{ code: "open_conflict", count: 1, pages: [3] }] : [];
       return Response.json(finalCheck({ ready: looked === 1, processing: { revision: 3 + looked, open } }));
     }),
     http.post("/v1/cases/:caseId/report/sign", () => apiError(409, code)),
@@ -83,7 +85,7 @@ test("the reason for a refusal stays while the report is checked again by itself
 });
 
 test("nothing is said to be put right while something is still open", async () => {
-  const open = [{ code: "open_conflict", count: 1, pages: [12] }];
+  const open: Open = [{ code: "open_conflict", count: 1, pages: [12] }];
   serve("launch", { check: finalCheck({ ready: false, processing: { revision: 4, open } }) });
   renderAt(`/cases/${CASE_A}/sign`);
   await screen.findByRole("list", { name: M["report.check.open_title"]! });
@@ -94,7 +96,7 @@ test("nothing is said to be put right while something is still open", async () =
 
 test("a long list of open pages shows the first fifty and the true total", async () => {
   const pages = Array.from({ length: 1200 }, (_, n) => n + 1);
-  const open = [{ code: "failed_page_unchecked", count: pages.length, pages }];
+  const open: Open = [{ code: "failed_page_unchecked", count: pages.length, pages }];
   serve("launch", { check: finalCheck({ ready: false, processing: { revision: 4, open } }) });
   renderAt(url);
   const list = await screen.findByRole("list", { name: M["report.check.open_title"]! });

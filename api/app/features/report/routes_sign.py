@@ -28,7 +28,6 @@ from pydantic import BaseModel, ConfigDict
 from app.core import audit
 from app.core.auth.session import current_session
 from app.core.auth.step_up import check_step_up
-from app.core.config import pipeline_progressive_ready
 from app.core.contracts import page_states, profile
 from app.core.contracts.citations import citation_problems
 from app.core.contracts.clips import ClipUnavailable, clip_image
@@ -159,6 +158,28 @@ async def _scope_unchanged(
         raise conflict("final_check_needed", "What you reviewed has changed since the final check. Run it again.")
 
 
+async def _open_nothing(
+    conn: Any, case_id: uuid.UUID, pack: Any, crypto: Any, reads: Any, version_id: uuid.UUID
+) -> manifests.Manifest:
+    """The manifest as it is now, with nothing open (409 `not_signable`)."""
+    manifest = await manifests.build_manifest(
+        conn,
+        case_id,
+        version_id=version_id,
+        pack=pack,
+        reads=reads,
+        crypto=crypto,
+        opened_pages=opened_page_ids,
+    )
+    if manifests.signable(manifest):
+        raise conflict("not_signable", "There are pages still to finish. Check my report again to see them.")
+    return manifest
+
+
+def _changed() -> ApiError:
+    return conflict("processing_changed", "The records changed since the final check. Check my report again.")
+
+
 async def _manifest_gate(
     conn: Any, case_id: uuid.UUID, pack: Any, crypto: Any, reads: Any, version_id: uuid.UUID
 ) -> manifests.Manifest:
@@ -171,22 +192,11 @@ async def _manifest_gate(
         (case_id,),
     )
     run = await cur.fetchone()
-    changed = conflict("processing_changed", "The records changed since the final check. Check my report again.")
     if run is None or run[0] != revision.number:
-        raise changed
-    manifest = await manifests.build_manifest(
-        conn,
-        case_id,
-        version_id=version_id,
-        pack=pack,
-        reads=reads,
-        crypto=crypto,
-        opened_pages=opened_page_ids,
-    )
-    if manifests.signable(manifest):
-        raise conflict("not_signable", "There are pages still to finish. Check my report again to see them.")
-    if run[1] != manifest.hash or await statement_moved_on(conn, case_id, pack, crypto, reads, version_id):
-        raise changed
+        raise _changed()
+    manifest = await _open_nothing(conn, case_id, pack, crypto, reads, version_id)
+    if run[1] != manifest.hash or await statement_moved_on(conn, case_id, pack, crypto, reads, version_id, manifest):
+        raise _changed()
     return manifest
 
 
@@ -254,7 +264,7 @@ async def sign_report(
         raise conflict("declaration_not_acknowledged", "Read the corrected declaration first.")
 
     manifest = None
-    if pipeline_progressive_ready():
+    if await manifests.progressive(conn, case_id):
         manifest = await _manifest_gate(conn, case_id, pack, crypto, reads, version_id)
 
     # The connection is deliberately kept while the pictures are read and decrypted: signing holds `for update` and
@@ -315,9 +325,17 @@ async def sign_report(
             (case_id, version_id, snap_kind, sealed, sha256(plain)),
         )
     name = await _signed_name(conn, case_id, kind, pack.language)
-    await _scope_unchanged(conn, case_id, pack, crypto, reads, version_id)  # after the slow steps, next to the seal
-    await _findings_decided(conn, case_id)
-    await _wording_help_said(conn, case_id, pack, crypto, version_id)  # the opinion screen takes no lock of ours
+    try:  # after the slow steps, next to the seal
+        # The revision lock stops neither a change of state, a page read nor another person's own-eyes check.
+        if manifest is not None:
+            if (await _open_nothing(conn, case_id, pack, crypto, reads, version_id)).hash != manifest.hash:
+                raise _changed()
+        await _scope_unchanged(conn, case_id, pack, crypto, reads, version_id)
+        await _findings_decided(conn, case_id)
+        await _wording_help_said(conn, case_id, pack, crypto, version_id)  # the opinion screen takes no lock of ours
+    except ApiError:
+        await storage.delete(list(paths.values()))  # the rows roll back with the request; the files do not
+        raise
     if manifest is not None:  # what was signed over, kept with the version (rule 8)
         await conn.execute(
             "insert into app.report_page_manifests (report_version_id, case_id, revision_number, manifest_hash,"

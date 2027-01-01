@@ -21070,6 +21070,16 @@
       "SigningItem": {
         "properties": {
           "code": {
+            "enum": [
+              "processing_incomplete",
+              "failed_page_unchecked",
+              "failed_page_cited",
+              "open_conflict",
+              "open_duplicate",
+              "open_incomplete",
+              "late_facts_unacknowledged",
+              "region_undecided"
+            ],
             "title": "Code",
             "type": "string"
           },

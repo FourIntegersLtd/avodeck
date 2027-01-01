@@ -1,9 +1,9 @@
 """The page manifest (ADR 0050 section 4): one row for every page of the case, what stops a signature, and the
 statement of what was reviewed (decision 0039), all from the same rows.
 
-Behind `PIPELINE_PROGRESSIVE_READY`. Everything about another slice comes from the shared contracts, in a number of
-queries that does not grow with the number of pages (page regions are asked for once for each page the draft relies
-on: the contract has no bulk read). A row holds ids, states, counts and codes only, never page text (rule 6).
+Behind `PIPELINE_PROGRESSIVE_READY`, and only for a case processed progressively (`progressive`). Everything about
+another slice comes from the shared contracts, in a number of queries that does not grow with the number of pages. A
+row holds ids, states, counts and codes only, never page text (rule 6).
 """
 
 from __future__ import annotations
@@ -13,10 +13,13 @@ import json
 import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
+from datetime import datetime
+from typing import Literal
 
 from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict
 
+from app.core.config import pipeline_progressive_ready
 from app.core.contracts import page_reviews, page_states
 from app.core.contracts.fact_values import CryptoSource
 from app.core.contracts.facts import citable_facts
@@ -29,7 +32,7 @@ from app.core.contracts.reading import (
 )
 from app.core.contracts.reports import AFTER_SERVING_TYPES
 from app.core.packs import MergedPack, default_library
-from app.features.report.provenance import page_states as records_pages
+from app.features.report.provenance import page_states as page_usability
 from app.features.report.words import by_number, counted, manifest_word, page_ranges, word
 
 NAMED = "named_expert"
@@ -47,6 +50,7 @@ class Eye(_Record):
     scope: str
     outcome: str
     by_named_expert: bool
+    at: datetime
 
 
 class Row(_Record):
@@ -56,6 +60,7 @@ class Row(_Record):
     excluded: bool  # set aside: a confirmed copy, quarantined or replaced
     untyped: bool  # the computer could not read it and nobody has typed it in
     suggested_copy: bool
+    cited: bool  # the draft cites a fact on it
     relied: bool  # the draft cites a fact or prints a picture from it
     limitation: bool
     reads: dict[str, str]  # by role in the pack's `blind_read_duties`
@@ -79,8 +84,20 @@ class Manifest(_Record):
     hash: str
 
 
+SigningCode = Literal[
+    "processing_incomplete",
+    "failed_page_unchecked",
+    "failed_page_cited",
+    "open_conflict",
+    "open_duplicate",
+    "open_incomplete",
+    "late_facts_unacknowledged",
+    "region_undecided",
+]
+
+
 class SigningItem(_Record):
-    code: str
+    code: SigningCode
     count: int
     pages: list[int]
 
@@ -91,6 +108,29 @@ def rows_json(rows: Sequence[Row]) -> list[dict[str, object]]:
 
 def _hash(rows: Sequence[Row]) -> str:
     return hashlib.sha256(json.dumps(rows_json(rows), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+async def progressive(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    """Whether the manifest applies to this case: the flag is on and the case has been processed progressively.
+    Otherwise everything behaves exactly as with the flag off."""
+    if not pipeline_progressive_ready():
+        return False
+    cur = await conn.execute("select processing_state is not null from app.cases where id = %s", (case_id,))
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
+async def checked_by_eye(conn: AsyncConnection, case_id: uuid.UUID) -> set[uuid.UUID]:
+    """The failed pages the named expert has checked by eye, the whole page: for a progressive case this stands in
+    for typing the page in (ADR 0050). Nobody else's check does."""
+    if not await progressive(conn, case_id):
+        return set()
+    failed = {p.page_id for p in await page_states.page_states(conn, case_id) if p.state == "failed"}
+    return {
+        r.page_id
+        for r in await page_reviews.page_reviews(conn, case_id)
+        if r.page_id in failed and any(o.by_named_expert and o.scope == "page" for o in r.own_eyes)
+    }
 
 
 async def named_reading(
@@ -108,17 +148,19 @@ async def named_reading(
     read = await reads.read_page_ids(conn, case_id, expert) & set(numbers)
     via_entry = await entry_read_page_ids(conn, case_id, expert) & read
     # a page read through an entry and later read page by page (or in the transcript) was read in full
-    by_number_ = {no: pid for pid, no in numbers.items()}
+    id_of_number = {no: pid for pid, no in numbers.items()}
     whole = {
-        by_number_[r.page_no]
+        id_of_number[r.page_no]
         for r in await page_read_log(conn, case_id)
-        if r.person_id == expert and r.counts_for_citing and r.via != "entry" and r.page_no in by_number_
+        if r.person_id == expert and r.counts_for_citing and r.via != "entry" and r.page_no in id_of_number
     }
     return read, via_entry - whole, await opened_pages(conn, case_id, expert)
 
 
-async def _relied(conn: AsyncConnection, case_id: uuid.UUID, version_id: uuid.UUID | None) -> set[uuid.UUID]:
-    """The pages `version_id` (else the newest draft) cites a fact from or prints a picture of."""
+async def _relied(
+    conn: AsyncConnection, case_id: uuid.UUID, version_id: uuid.UUID | None
+) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
+    """The pages `version_id` (else the newest draft) cites a fact from, and those it prints a picture of."""
     if version_id is None:
         cur = await conn.execute(
             "select id from app.report_versions where case_id = %s and status = 'draft' and type <> all(%s)"
@@ -127,14 +169,14 @@ async def _relied(conn: AsyncConnection, case_id: uuid.UUID, version_id: uuid.UU
         )
         row = await cur.fetchone()
         if row is None:
-            return set()
+            return set(), set()
         version_id = row[0]
     cur = await conn.execute("select page_id from app.citations where report_version_id = %s", (version_id,))
-    found = {r[0] for r in await cur.fetchall()}
+    cited = {r[0] for r in await cur.fetchall()}
     cur = await conn.execute("select clips from app.report_builds where report_version_id = %s", (version_id,))
     built = await cur.fetchone()
     figures = ((built[0] if built else None) or {}).get("figures", [])
-    return found | {uuid.UUID(f["page_id"]) for f in figures}
+    return cited, {uuid.UUID(f["page_id"]) for f in figures}
 
 
 async def build_manifest(
@@ -161,7 +203,7 @@ async def build_manifest(
     if pack is None:
         pack = default_library().combine(*(str(c) for c in codes))
     pages = await page_states.page_states(conn, case_id)
-    records = await records_pages(conn, case_id)
+    records = await page_usability(conn, case_id)
     numbers = {p.page_id: p.page_no for p in pages}
     read, via_entry, opened = await named_reading(conn, case_id, expert, reads, numbers, opened_pages)
 
@@ -177,7 +219,11 @@ async def build_manifest(
             others[role] |= await reads.own_read_page_ids(conn, case_id, member)
 
     reviews = {r.page_id: r for r in await page_reviews.page_reviews(conn, case_id)}
-    relied = await _relied(conn, case_id, version_id)
+    cited, pictured = await _relied(conn, case_id, version_id)
+    relied = cited | pictured
+    regions: dict[uuid.UUID, list[uuid.UUID]] = {}  # live ones only: a later run replaces a region
+    for region in await page_states.page_regions_for(conn, [p.page_id for p in pages]):
+        regions.setdefault(region.page_id, []).append(region.id)
     found = await citable_facts(conn, case_id, reads, crypto) if facts else []
     citable = Counter(f.page_id for f in found)
 
@@ -187,9 +233,11 @@ async def build_manifest(
         record = records[pid]
         review = reviews.get(pid)
         decided = {d.region_id: d.disposition for d in review.region_dispositions} if review else {}
-        live = await page_states.page_regions(conn, pid) if pid in relied else []
+        on_page = regions.get(pid, [])
+        decided = {rid: what for rid, what in decided.items() if rid in on_page}
+        live = on_page if pid in relied else []
         eyes = [
-            Eye(scope=o.scope, outcome=o.outcome, by_named_expert=o.by_named_expert)
+            Eye(scope=o.scope, outcome=o.outcome, by_named_expert=o.by_named_expert, at=o.at)
             for o in (review.own_eyes if review else [])
         ]
         status = "unread"
@@ -206,6 +254,7 @@ async def build_manifest(
                 excluded=record.set_aside,
                 untyped=record.untyped,
                 suggested_copy=record.suggested_copy,
+                cited=pid in cited,
                 relied=pid in relied,
                 limitation=not record.set_aside
                 and (
@@ -221,7 +270,7 @@ async def build_manifest(
                 possible_duplicates=len(review.possible_duplicates) if review else 0,
                 incomplete=len(review.incomplete) if review else 0,
                 regions=len(live),
-                regions_open=sum(1 for r in live if r.id not in decided),
+                regions_open=sum(1 for rid in live if rid not in decided),
                 dispositions=dispositions,
                 own_eyes=eyes,
             )
@@ -234,7 +283,7 @@ def signable(manifest: Manifest) -> list[SigningItem]:
     rows = [r for r in manifest.rows if not r.excluded]
     items: list[SigningItem] = []
 
-    def add(code: str, found: list[tuple[int, int]]) -> None:
+    def add(code: SigningCode, found: list[tuple[int, int]]) -> None:
         if found:
             items.append(SigningItem(code=code, count=sum(n for _, n in found), pages=[p for p, _ in found]))
 
@@ -250,6 +299,7 @@ def signable(manifest: Manifest) -> list[SigningItem]:
             and not any(e.scope == "page" and (e.by_named_expert or not r.relied) for e in r.own_eyes)
         ],
     )
+    add("failed_page_cited", [(r.page_no, 1) for r in rows if r.state == "failed" and r.cited])
     relied = [r for r in rows if r.relied]
     add("open_conflict", [(r.page_no, r.conflicts) for r in relied if r.conflicts])
     add("open_duplicate", [(r.page_no, r.possible_duplicates) for r in relied if r.possible_duplicates])
@@ -266,26 +316,26 @@ def signable(manifest: Manifest) -> list[SigningItem]:
     return items
 
 
-def statement(manifest: Manifest, language: str) -> tuple[list[str], list[str]]:
-    """Decision 0039's statement from the manifest alone: the opening lines, and the lists of page numbers that
-    close the appendix. Counts and page numbers; no opinion."""
-    every = manifest.rows
-    rows = [r for r in every if not r.excluded]
-    status = {r.page_no: r.reads[NAMED] for r in rows}
-    read = [n for n, s in status.items() if s in READ]
-    via_entry = [n for n, s in status.items() if s == "read_via_entry"]
-    unreadable = [r.page_no for r in rows if r.untyped and r.reads[NAMED] not in READ]
-    opened = [r.page_no for r in rows if not r.untyped and r.reads[NAMED] == "opened"]
-    unopened = [r.page_no for r in rows if not r.untyped and r.reads[NAMED] == "unread"]
-
-    total = counted(language, "page", len(every))
-    aside = len(every) - len(rows)
+def reading_statement(
+    language: str,
+    *,
+    total: int,
+    aside: int,
+    full: int,
+    via_entry: int,
+    opened: list[int],
+    unopened: list[int],
+    unreadable: list[int],
+    copies: int,
+) -> tuple[str, list[str]]:
+    """The statement's opening sentence on what was read, and the lists of page numbers that close the appendix.
+    `full`: pages read in full; those read only through an entry are `via_entry`."""
+    pages = counted(language, "page", total)
     set_aside = word(language, "scope_set_aside", n=counted(language, "page", aside)) if aside else ""
     if via_entry or opened or unopened or unreadable:
-        full = counted(language, "page", len(read) - len(via_entry))
-        head = word(language, "scope_records", total=total, aside=set_aside, read=full)
+        head = word(language, "scope_records", total=pages, aside=set_aside, read=counted(language, "page", full))
         if via_entry:
-            head += word(language, "scope_via_entry", via=counted(language, "page", len(via_entry)))
+            head += word(language, "scope_via_entry", via=counted(language, "page", via_entry))
         if opened:
             head += word(
                 language,
@@ -305,12 +355,49 @@ def statement(manifest: Manifest, language: str) -> tuple[list[str], list[str]]:
                 }
                 head += word(language, key, **values)
     elif aside:
-        head = word(language, "scope_all_read_aside", total=total, aside=set_aside)
+        head = word(language, "scope_all_read_aside", total=pages, aside=set_aside)
     else:
-        head = word(language, "scope_all_read", total=total)
-    copies = sum(1 for r in rows if r.suggested_copy)
+        head = word(language, "scope_all_read", total=pages)
     if copies:
         head += word(language, "scope_suggested_copies", n=copies)
+    tail = [
+        word(language, key, pages=page_ranges(found))
+        for key, found in (
+            ("scope_opened_not_read", opened),
+            ("scope_unopened", unopened),
+            ("scope_unreadable", unreadable),
+        )
+        if found
+    ]
+    return head, tail
+
+
+def _latest_whole_page(row: Row, named: bool) -> str | None:
+    """The outcome of the latest check of the whole page by the named expert (`named`) or by anyone else."""
+    found = [e for e in row.own_eyes if e.scope == "page" and e.by_named_expert is named]
+    return max(found, key=lambda e: e.at).outcome if found else None
+
+
+def statement(manifest: Manifest, language: str) -> tuple[list[str], list[str]]:
+    """Decision 0039's statement from the manifest alone: the opening lines, and the lists of page numbers that
+    close the appendix. Counts and page numbers; no opinion."""
+    every = manifest.rows
+    rows = [r for r in every if not r.excluded]
+    status = {r.page_no: r.reads[NAMED] for r in rows}
+    read = [n for n, s in status.items() if s in READ]
+    via_entry = [n for n, s in status.items() if s == "read_via_entry"]
+    full = len(read) - len(via_entry)
+    head, tail = reading_statement(
+        language,
+        total=len(every),
+        aside=len(every) - len(rows),
+        full=full,
+        via_entry=len(via_entry),
+        opened=[r.page_no for r in rows if not r.untyped and r.reads[NAMED] == "opened"],
+        unopened=[r.page_no for r in rows if not r.untyped and r.reads[NAMED] == "unread"],
+        unreadable=[r.page_no for r in rows if r.untyped and r.reads[NAMED] not in READ],
+        copies=sum(1 for r in rows if r.suggested_copy),
+    )
 
     processed = sum(1 for r in rows if r.state == "checked")
     lines = [
@@ -319,14 +406,12 @@ def statement(manifest: Manifest, language: str) -> tuple[list[str], list[str]]:
             language,
             "scope_processed",
             processed=counted(language, "page", processed),
-            read=counted(language, "page", len(read)),
+            read=counted(language, "page", full),
         ),
     ]
     for named, key in ((True, "scope_eye_expert"), (False, "scope_eye_other")):
         for outcome in OUTCOMES:
-            found = [
-                r.page_no for r in rows if any(e.by_named_expert is named and e.outcome == outcome for e in r.own_eyes)
-            ]
+            found = [r.page_no for r in rows if _latest_whole_page(r, named) == outcome]
             if found:
                 lines.append(
                     manifest_word(
@@ -347,15 +432,6 @@ def statement(manifest: Manifest, language: str) -> tuple[list[str], list[str]]:
             )
         )
 
-    tail = [
-        word(language, key, pages=page_ranges(found))
-        for key, found in (
-            ("scope_opened_not_read", opened),
-            ("scope_unopened", unopened),
-            ("scope_unreadable", unreadable),
-        )
-        if found
-    ]
     return lines, tail
 
 

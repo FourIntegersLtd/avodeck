@@ -304,6 +304,8 @@ const WORDS = {
   "check.open_title": "Still to finish before you can sign",
   "check.open.processing_incomplete": "Your records are still being processed.",
   "check.open.failed_page_unchecked": "Pages that could not be processed automatically. Please check them yourself.",
+  "check.open.failed_page_cited": "Pages you quote from that could not be processed automatically. Take those quotes out of your report.",
+  "check.open.first": "These are the first {{shown}} of {{total}} pages. Deal with these, then check your report again to see the rest.",
   "check.open.open_conflict": "Pages you rely on where two readings disagree. Please choose.",
   "check.open.open_duplicate": "Pages you rely on that may record the same thing twice. Please check.",
   "check.open.open_incomplete": "Pages you rely on with something missing from a fact. Please check.",
