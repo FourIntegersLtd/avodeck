@@ -12,8 +12,9 @@ from typing import Any
 
 import pytest
 
+from app.core.packs import default_library
 from app.evals import lanes_live
-from app.evals.extraction_live import Scratch
+from app.evals.extraction_live import CODES, Scratch
 from tests.repository.test_pipeline_support import expected, subset_numbers
 
 pytestmark = pytest.mark.anyio
@@ -48,16 +49,19 @@ async def test_the_recorded_run_fills_every_figure_and_replays_to_the_same_score
     assert not result["partial"], result["stopped"]
     found = named(result)
     for name in ("recall.blended", "precision.blended", "provenance", "source_type", "field_association",
-                 "recall.clinical_actions", "rate.first_pass", "pages_failed", "identifiers_sent",
+                 "recall.kind.prescription", "recall.kind.result", "rate.first_pass", "pages_failed", "identifiers_sent",
                  "cost_per_1000_pages", "calls.lane1", "tokens_out.lane1"):  # fmt: skip
         assert found[name]["whole"], name
-    for name in ("detector_precision", "time_to_first_use", "capacity_simulation"):
+    actions = set(default_library().combine(*CODES).extraction_rules().action_kinds)
+    assert not [f for f in expected("facts.json") if f["kind"] in actions and f["page"] in subset_numbers()]
+    for name in ("recall.clinical_actions", "detector_precision", "time_to_first_use", "capacity_simulation"):
         assert found[name]["value"] is None, name
     assert found["provenance"]["part"] == found["provenance"]["whole"]
     assert found["identifiers_sent"]["part"] == 0
     assert found["recall.blended"]["value"] > 0.5, "the recorded answers reach the stored facts"
     saved = [json.loads(line) for line in (tmp_path / "first.jsonl").read_text().splitlines()]
     assert {"header", "answer", "state", "report"} <= {x["type"] for x in saved}
+    assert saved[0]["mode"] == "recorded" and saved[0]["prices_usd"].keys() == lanes_live.PRICES.keys()
 
     again = await recorded(scratch, tmp_path / "again.jsonl", replay=tmp_path / "first.jsonl")
     assert again["unanswered"] == 0 and scores(again) == scores(result)

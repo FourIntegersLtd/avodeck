@@ -44,12 +44,16 @@ class Slow:
         self.output_tokens, self.fail = output_tokens, fail
         self.sent: list[ModelRequest] = []
         self.open = self.widest = 0
+        self.first_sent, self.release = asyncio.Event(), asyncio.Event()
+        self.release.set()
 
     async def invoke(self, sent: ModelRequest) -> ModelResponse:
         self.sent.append(sent)
         self.open += 1
         self.widest = max(self.widest, self.open)
-        await asyncio.sleep(0.01)
+        self.first_sent.set()
+        await self.release.wait()
+        await asyncio.sleep(0)
         self.open -= 1
         if self.fail is not None:
             raise self.fail
@@ -155,7 +159,7 @@ async def test_a_stop_at_the_limit_leaves_the_paid_answers_saved(tmp_path: Path)
         for n in range(1000):
             await capped.invoke(request(n, SONNET))
     saved = [x for x in lines(tmp_path / "run.jsonl") if x["type"] == "answer"]
-    assert saved and len(saved) == capped.meter.calls
+    assert saved and len(saved) == len(capped.records)
     assert saved[0]["usage"]["output"] == 1000 and saved[0]["output"] == {"pages": []}
     assert SECRET_WORD not in (tmp_path / "run.jsonl").read_text(), "requests are kept as hashes"
 
@@ -178,9 +182,13 @@ async def test_only_the_known_tasks_are_sent(tmp_path: Path) -> None:
 async def test_the_first_request_for_each_model_goes_alone(tmp_path: Path) -> None:
     inner = Slow()
     capped = client(tmp_path, inner, 100)
+    inner.release.clear()
     first = asyncio.gather(*(capped.invoke(request(n)) for n in range(5)))
-    await asyncio.sleep(0.005)
+    await inner.first_sent.wait()
+    for _ in range(20):  # every other call has had its turn to run
+        await asyncio.sleep(0)
     assert len(inner.sent) == 1
+    inner.release.set()
     await first
     assert len(inner.sent) == 5 and inner.widest == 4
 
@@ -229,8 +237,10 @@ def test_with_no_data_every_figure_says_not_measured() -> None:
     assert figures
     for figure in figures:
         assert figure["value"] is None or figure["whole"], figure["name"]
-    shown = lanes_report.render(figures)
-    assert "not measured" in shown and "%" not in shown and "nan" not in shown.lower()
+    shown = lanes_report.render(figures).splitlines()
+    for name in ("recall.blended", "precision.blended", "router.recall_from_blind_sample", "sweep.recall"):
+        assert any(line.startswith(f"{name}: not measured") for line in shown), name
+    assert "%" not in "".join(shown) and "nan" not in "".join(shown).lower()
 
 
 def test_a_figure_shows_its_count_and_gate() -> None:
