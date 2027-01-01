@@ -437,3 +437,17 @@ def test_make_loads_the_env_file_as_start_does() -> None:
 
     assert lines["bench-focus"].startswith(loads)
     assert "--task focus-benchmark $(ARGS)" in lines["bench-focus"]
+
+
+def test_the_arms_follow_the_jobs_own_sizes_and_limiter_estimate(
+    stand_in: Callable[..., Boto], tmp_path: Path
+) -> None:
+    stand_in()
+    out = tmp_path / "b.json"
+
+    assert bench(out, env={**ENV, "FOCUS_BATCH_OUTPUT_CAP_TOKENS": "4096", "FOCUS_BATCH_ISSUE_GROUP_SIZE": "3"}) == 0
+
+    for row in rows(out, "arm"):
+        assert row["max_tokens"] == 4096 and row["issues"] == 3
+        # the limiter is admitted on the job's high estimate (two characters a token, the schema included)
+        assert row["limiter_estimate_tokens"] >= 2 * row["estimated_input_tokens"]
