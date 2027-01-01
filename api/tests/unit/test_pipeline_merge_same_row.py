@@ -237,6 +237,33 @@ def test_two_faulted_readings_with_two_roles_are_both_kept() -> None:
     all_kept([first, later], fact("result", (1, 2), test=("Na", (1,)), value=("138", (2,)), answer="a2"))
 
 
+def one_answer_at_a_time(*answers: list[PointedFact]) -> tuple[PointedFact, ...]:
+    held: tuple[PointedFact, ...] = ()
+    for answer in answers:
+        held = read(held, answer).facts
+    return held
+
+
+def lone_value(value: str, word: int, answer: str) -> PointedFact:
+    return fact("result", (word,), value=(value, (word,)), incomplete=True, answer=answer)
+
+
+@pytest.mark.parametrize("order", [(0, 1, 2), (1, 0, 2), (1, 2, 0)])
+def test_faulted_values_from_later_answers_are_not_lost_in_a_run_together_record(order: tuple[int, ...]) -> None:
+    wide = fact("result", (1, 2, 3), test=("Na", (1,)), value=("138 141", (2, 3)), answer="a2")
+    given = [wide, lone_value("138", 2, "a3"), lone_value("141", 3, "a4")]
+    held = one_answer_at_a_time(*[[given[n]] for n in order])
+    assert sorted(held, key=repr) == sorted(given, key=repr)
+
+
+def test_a_name_is_not_lost_in_a_later_record_that_runs_a_row_together() -> None:
+    sodium = fact("result", (1, 3), test=("Sodium", (1,)), value=("138", (3,)))
+    potassium = replace(fact("result", (2,), test=("Potassium", (2,)), incomplete=True), field_refused=True)
+    row = fact("result", (1, 2, 3, 4), test=("Sodium Potassium", (1, 2)), value=("138 4.2", (3, 4)), answer="a2")
+    for answers in (([sodium, potassium], [row]), ([row], [sodium, potassium])):
+        assert sorted(one_answer_at_a_time(*answers), key=repr) == sorted((sodium, potassium, row), key=repr)
+
+
 # --- one date written two ways -----------------------------------------------------------------------
 
 
@@ -291,32 +318,18 @@ def test_a_date_written_two_ways_does_not_keep_a_faulted_reading_apart() -> None
 # --- in the lanes -----------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("status", ["verified", "edited"])
+@pytest.mark.parametrize("status", ["verified", "edited", "rejected"])
 def test_a_checked_faulted_fact_is_left_as_it_is(monkeypatch: pytest.MonkeyPatch, status: str) -> None:
     run = run_of(monkeypatch)
     checked = repo.HeldFact(
         "result", status, "w1", "w1", {"test": "Lymphocytes 2.7"}, {"test": ["w1", "w2"]}, ["w1", "w2"]
     )
     new = replace(sound_result(), occurrence_id="w1")
-    assert run.already_held(new, [checked], {"w1": "Lymphocytes", "w2": "2.7"}, set())
+    # A refusal stands only for exactly what was refused: another reading of those words is written beside it.
+    assert run.already_held(new, [checked], {"w1": "Lymphocytes", "w2": "2.7"}, set()) is (status != "rejected")
 
 
-def test_what_the_expert_rejected_is_not_written_again(monkeypatch: pytest.MonkeyPatch) -> None:
-    run = run_of(monkeypatch)
-    rejected = repo.HeldFact(
-        "result",
-        "rejected",
-        "w1",
-        "w1",
-        {"test": "Lymphocytes", "value": "2.7"},
-        {"test": ["w1"], "value": ["w2"]},
-        ["w1", "w2"],
-    )
-    new = replace(sound_result(), occurrence_id="w1")
-    assert run.already_held(new, [rejected], {"w1": "Lymphocytes", "w2": "2.7"}, set())
-
-
-async def test_a_second_lane_that_replaces_a_poor_reading_never_reports_a_negative_count(
+async def test_a_second_lane_that_replaces_a_poor_reading_counts_nothing_added(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     run = run_of(monkeypatch)
@@ -336,7 +349,7 @@ async def test_a_second_lane_that_replaces_a_poor_reading_never_reports_a_negati
     for lane, facts in ((1, [poor, poor]), (2, [good])):
         await run.lane_on(lane, page, {"page_no": 1, "source_type": None, "facts": facts, "entries": []})
     assert [f.fields["test"].value for f in page.facts] == ["Lymphocytes"]
-    assert all(row["added"] >= 0 and row["sweep_recovered"] >= 0 for row in page.report)
+    assert [(row["added"], row["sweep_recovered"]) for row in page.report] == [(1, 0), (0, 0)]
 
 
 def two_poor() -> tuple[PointedFact, ...]:
@@ -347,7 +360,9 @@ def two_poor() -> tuple[PointedFact, ...]:
     return poor("test", "Lymphocytes", "p1w1"), poor("value", "2.7", "p1w2")
 
 
-async def test_a_sound_reading_that_folds_two_poor_ones_is_counted_as_added(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_sound_reading_that_folds_an_earlier_lanes_poor_ones_is_not_counted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     run = run_of(monkeypatch)
     page = page_of(run, words_of("Lymphocytes 2.7"))
     monkeypatch.setattr(sweep, "candidates", lambda *a: ())
@@ -357,10 +372,17 @@ async def test_a_sound_reading_that_folds_two_poor_ones_is_counted_as_added(monk
     good = pointed("result", "p1w1", test="p1w1", value="p1w2")
     await run.lane_on(1, page, {"page_no": 1, "source_type": None, "facts": [good], "entries": []})
     assert len(page.facts) == 1
-    assert page.report[-1]["added"] == 1
+    assert (page.report[-1]["added"], page.report[-1]["sweep_recovered"]) == (0, 0)
 
 
-async def test_a_sweep_that_finds_one_fact_while_poor_ones_fold_reports_it(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("same_lane", "counted"),
+    [(True, (1, 1)), (False, (0, 0))],
+    ids=["this lane's poor readings", "an earlier lane's"],
+)
+async def test_a_sweep_is_counted_as_recovering_only_what_no_earlier_lane_had(
+    monkeypatch: pytest.MonkeyPatch, same_lane: bool, counted: tuple[int, int]
+) -> None:
     run = run_of(monkeypatch)
     page = page_of(run, words_of("Lymphocytes 2.7"))
     raised = (Candidate("c1", ("number",), ("result",), ("p1w1", "p1w2"), "p1w1"),)
@@ -379,11 +401,15 @@ async def test_a_sweep_that_finds_one_fact_while_poor_ones_fold_reports_it(monke
     monkeypatch.setattr(sweep, "candidates", lambda *a: raised)
     monkeypatch.setattr(sweep_ask, "still_open", lambda *a: ())
     monkeypatch.setattr(lanes.HashSampler, "__call__", lambda self, purpose, rate: False)
-    page.facts = two_poor()
-    page.models["a1"] = "anthropic.claude-test-v1:0"
-    await run.lane_on(1, page, {"page_no": 1, "source_type": None, "facts": [], "entries": []})
+    read: list[dict[str, Any]] = []
+    if same_lane:
+        read = [pointed("result", "p1w1", test="p1w1"), pointed("result", "p1w1", value="p1w2")]
+    else:
+        page.facts = two_poor()
+        page.models["a1"] = "anthropic.claude-test-v1:0"
+    await run.lane_on(1, page, {"page_no": 1, "source_type": None, "facts": read, "entries": []})
     assert len(page.facts) == 1
-    assert (page.report[-1]["added"], page.report[-1]["sweep_recovered"]) == (1, 1)
+    assert (page.report[-1]["added"], page.report[-1]["sweep_recovered"]) == counted
 
 
 # --- a short task inside a longer one ----------------------------------------------------------------
