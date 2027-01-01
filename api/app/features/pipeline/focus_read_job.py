@@ -253,7 +253,10 @@ async def read_focus_entries(ctx: JobContext) -> None:
                 item.entry_id: high_estimate(focus_read.request_text([], [item], _as_is))
                 for item in await _items(conn, ctx.case_id, services, rows)
             }
-        plan = focus_batches.plan(rows, issues, lambda row: counted.get(row.entry_id, 0), sizes)
+        place = {row.entry_id: at for at, row in enumerate(rows)}  # page order, as `entries_to_score` gives them
+        plan = focus_batches.plan(
+            rows, issues, lambda row: counted.get(row.entry_id, 0), sizes, key=lambda row: place[row.entry_id]
+        )
         todo = [list(batch.entries) for batch in plan.batches if batch.issues == plan.batches[0].issues]
         too_long = list(plan.too_long)
 
