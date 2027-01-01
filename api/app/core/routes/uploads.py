@@ -168,6 +168,7 @@ async def start_upload(
     body: UploadStart,
     access: Annotated[CaseAccess, Depends(require_case_access("case.upload"))],
     conn: DbConn,
+    request: Request,
 ) -> Upload:
     if body.size == 0:
         raise ApiError("file_empty", "This file is empty. Check it and add it again.", 422)
@@ -199,6 +200,9 @@ async def start_upload(
         "upload.started",
         extra={"upload_id": str(row["id"]), "case_id": str(case_id), "chunk_count": count, "size": body.size},
     )
+    waker = getattr(request.app.state, "scan_waker", None)
+    if waker is not None:
+        waker.start()  # the scanner starts waking now; this request does not wait for it
     return _upload(row)
 
 

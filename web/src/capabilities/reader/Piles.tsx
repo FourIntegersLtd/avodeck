@@ -18,6 +18,7 @@ import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-c
 import { Button, LinkButton, LoadError, Loading, Notice } from "../../foundation/ui";
 import { ApplyWords } from "./ApplyWords";
 import { count } from "./data";
+import { Unsorted, useReadingState } from "./progressive";
 import { checkLink, fromCheck, nextEntry, NOT_IN_ORDER, orderLink, PAGE_ORDER, pageLink } from "./entryLinks";
 import { GROUPS, isList, listQuery, Why, type ListKey } from "./Why";
 import { w, type WordKey } from "./words";
@@ -483,7 +484,9 @@ export function Piles() {
     setMore(null);
     setMoreProblem(null);
   }, [current]);
+  const states = useReadingState(caseId);
   const reload = () => {
+    states.reload();
     core.reload();
     if (pile !== "core") group.reload();
     setChanged((n) => n + 1);
@@ -598,6 +601,8 @@ export function Piles() {
       )}
       {!notice && startMessage && <Notice tone={startMessage.tone}>{startMessage.text}</Notice>}
       {!notice && <p className="rd-piles__lead">{w("piles.lead")}</p>}
+      {/* The server says which pages the sorting has not finished with, so that none is out of reach (ADR 0050). */}
+      <Unsorted caseId={caseId} pages={states.data?.unsorted_pages ?? []} />
       <Unticked caseId={caseId} words={data.unticked_for_you ?? 0 /* left out by the server when there are none */} />
       {notice ? (
         <>

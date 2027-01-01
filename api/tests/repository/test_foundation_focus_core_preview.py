@@ -185,7 +185,9 @@ async def test_a_page_whose_entries_could_not_be_listed_is_counted_as_the_signin
     await run(h)
     async with h.api_db.request(scope_for(h.expert)) as conn:
         states = await page_states(conn, h.case_id)
-        case = SimpleNamespace(conn=conn, case_id=h.case_id, states=states, reads=None, named_expert=h.expert)
+        case = SimpleNamespace(
+            conn=conn, case_id=h.case_id, states=states, reads=None, eyed=frozenset(), named_expert=h.expert
+        )
         result = await checks._core_read_in_full(cast(checks.Inputs, case), checks.Result("core_read_in_full", "zz"))
     demanded = {fix["item"] for fix in result.fixes}
     assert {"101", "102"} <= demanded

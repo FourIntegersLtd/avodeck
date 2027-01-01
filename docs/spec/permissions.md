@@ -89,6 +89,10 @@ The expert's choice to use focused review (decision 0039, amended): the case's o
 
 Reading an entry (`POST /cases/{case_id}/entries/{entry_id}/read`) is `page.read` and records each page of its span as read for the person, so a co-expert's or assistant's read counts for citing only where it does today (`counts_for_citing`, only the named expert's own reads).
 
+Page states (`GET /cases/{case_id}/page-states`) are `case.view_content`; the failure reason is not sent. A page's unresolved regions (`GET /cases/{case_id}/pages/{n}/regions`) use `page.read` behind the blind-read gate, exactly as its facts do. Only the worker moves a page's state and writes regions and stage results; the database refuses the API role.
+
+The reader's page reviews (ADR 0050, migration 0244; flag `PIPELINE_PROGRESSIVE_READY`, 404 while off). `GET /cases/{case_id}/reading-state` and `GET /cases/{case_id}/pages/{n}/review` are `case.view_content`; the review also needs your own read of the page (423). Acknowledging new facts (`POST .../pages/{n}/late-facts/acknowledge`), settling a fact (`POST .../facts/{fact_id}/resolve`) and settling a part of a page (`POST .../pages/{n}/regions/{region_id}/disposition`) are `fact.verify`, the same rule as checking a fact. Recording that you looked at the page picture yourself (`POST .../pages/{n}/own-eyes`) is `page.read`; the answer says whether it was the named expert's. Each answers 423 until the person has read the page, whatever their role.
+
 ## Checks the database repeats (rule 9, ADR 0013)
 
 Row-level security lets a person update a row; triggers then check each change against the action it is, for the person `app.person_id` names:

@@ -6,6 +6,8 @@ values. This module grows with the foundation steps (endpoints, model IDs, allow
 
 from __future__ import annotations
 
+import functools
+import logging
 import os
 import re
 from collections.abc import Mapping
@@ -200,6 +202,21 @@ def queue_retention_days(env: Mapping[str, str] | None = None) -> int:
     return env_int(source, "QUEUE_RETENTION_DAYS", DEFAULT_QUEUE_RETENTION_DAYS, minimum=1)
 
 
+def pipeline_progressive_ready(env: Mapping[str, str] | None = None) -> bool:
+    """`PIPELINE_PROGRESSIVE_READY`, off by default (ADR 0050): the case opens while the bundle is still read."""
+    return env_bool(os.environ if env is None else env, "PIPELINE_PROGRESSIVE_READY")
+
+
+DEFAULT_WORKER_MEMORY_MB = 2048
+
+
+def pipeline_hold_bytes(env: Mapping[str, str] | None = None) -> int:
+    """The most one worker process holds of whole uploaded files at once, across all its jobs: a quarter of
+    `WORKER_MEMORY_MB` (2048). The rest is for rendering, sealing and everything else."""
+    source = os.environ if env is None else env
+    return env_int(source, "WORKER_MEMORY_MB", DEFAULT_WORKER_MEMORY_MB, minimum=64) * 1024 * 1024 // 4
+
+
 DEFAULT_PIPELINE_BATCH_WINDOW = 2
 
 
@@ -289,16 +306,34 @@ class SandboxSettings:
 def sandbox_settings(env: Mapping[str, str] | None = None) -> SandboxSettings:
     """`SANDBOX_POOL_SIZE` (the CPU count, at least 2, at most 4), `SANDBOX_TIMEOUT_SECONDS` (120),
     `SANDBOX_MEMORY_MB` (3072), `SANDBOX_RECYCLE_AFTER` (500), `SANDBOX_LAZY` (off), `SANDBOX_IDLE_SECONDS` (0, off)."""
-    source = os.environ if env is None else env
+    return _sandbox_settings(os.environ if env is None else env, {})
+
+
+def _sandbox_settings(source: Mapping[str, str], names: Mapping[str, str]) -> SandboxSettings:
+    """`names` says which variable to read in place of a `SANDBOX_*` one, so an error names the one that was set."""
     d = SandboxSettings()
+    pool_size = names.get("POOL_SIZE", "SANDBOX_POOL_SIZE")
+    lazy = names.get("LAZY", "SANDBOX_LAZY")
+    idle_seconds = names.get("IDLE_SECONDS", "SANDBOX_IDLE_SECONDS")
     return SandboxSettings(
-        pool_size=env_int(source, "SANDBOX_POOL_SIZE", d.pool_size, minimum=1),
+        pool_size=env_int(source, pool_size, d.pool_size, minimum=1),
         timeout_seconds=env_float(source, "SANDBOX_TIMEOUT_SECONDS", d.timeout_seconds, minimum=0.1),
         memory_bytes=env_int(source, "SANDBOX_MEMORY_MB", d.memory_bytes // (1024 * 1024), minimum=64) * 1024 * 1024,
         recycle_after=env_int(source, "SANDBOX_RECYCLE_AFTER", d.recycle_after, minimum=1),
-        lazy=env_bool(source, "SANDBOX_LAZY"),
-        idle_seconds=env_float(source, "SANDBOX_IDLE_SECONDS", d.idle_seconds, minimum=0.0),
+        lazy=env_bool(source, lazy),
+        idle_seconds=env_float(source, idle_seconds, d.idle_seconds, minimum=0.0),
     )
+
+
+WORKER_SANDBOX_KEYS = ("POOL_SIZE", "LAZY", "IDLE_SECONDS")
+
+
+def worker_sandbox_settings(env: Mapping[str, str] | None = None) -> SandboxSettings:
+    """The worker's parser sandbox: `sandbox_settings` with `WORKER_SANDBOX_POOL_SIZE`, `WORKER_SANDBOX_LAZY` and
+    `WORKER_SANDBOX_IDLE_SECONDS` taking the place of the `SANDBOX_*` value when set. Unset, it is the shared value."""
+    source = os.environ if env is None else env
+    names = {k: f"WORKER_SANDBOX_{k}" for k in WORKER_SANDBOX_KEYS if source.get(f"WORKER_SANDBOX_{k}", "").strip()}
+    return _sandbox_settings(source, names)
 
 
 DEFAULT_SSE_SAFETY_POLL_SECONDS = 30.0
@@ -511,6 +546,8 @@ PROVIDERS = ("bedrock", "anthropic")
 ANTHROPIC_DIRECT_MODELS = {
     "sonnet": "claude-sonnet-4-6"
 }  # temporary, dummy data only (ADR 0036); no opus: it goes to Bedrock
+# The same for model lanes 1 and 2 (decision 0049); lane 3 has no direct model.
+ANTHROPIC_DIRECT_LANE_MODELS = {"lane1": "claude-haiku-5-5", "lane2": "claude-sonnet-4-6"}
 ANTHROPIC_ENDPOINT = "https://api.anthropic.com"  # temporary, dummy data only (ADR 0036)
 ANTHROPIC_HOST = "api.anthropic.com"  # temporary, dummy data only (ADR 0036): added to the allow-list in code
 
@@ -543,6 +580,134 @@ BEDROCK_CONCURRENCY = 3
 # flight at once): both counted across the whole account, like Bedrock's (scalability plan PR 4).
 AZURE_OCR_TPS = 12
 AZURE_OCR_CONCURRENCY = 30
+
+
+# --- model lanes (decision 0049): one quota policy per lane; no AWS limit is ever assumed --------------------------
+
+LANES = (1, 2, 3)
+# Output burndown weights from ADR 0049: how much of the token quota one output token uses when a call settles.
+LANE_OUTPUT_BURNDOWN = {1: 10, 2: 5, 3: 5}
+LANE_THINKING = ("off", "low", "medium", "high", "xhigh", "max")  # off, or the effort a lane pins
+# What a lane must have before it may be switched on; each is a `LaneConfig` field and `BEDROCK_LANE<n>_<FIELD>`.
+LANE_REQUIRED = (
+    "input_tpm",
+    "rpm",
+    "concurrency",
+    "burst",
+    "max_tokens_batch",
+    "max_tokens_sweep",
+    "max_tokens_retry",
+    "max_reservation",
+    "max_in_flight",
+)
+LANE_OPTIONAL = ("output_tpm", "tokens_per_day")
+
+
+@dataclass(frozen=True)
+class LaneConfig:
+    """One model lane. A quota the cell has not set is None: it is never invented.
+
+    `input_tpm` alone is one token quota that input and output share; with `output_tpm` set, each is counted apart.
+    `burst` is the most calls admitted within one second."""
+
+    lane: int
+    model_id: str
+    output_burndown: int
+    thinking: str = "off"
+    input_tpm: int | None = None
+    output_tpm: int | None = None
+    tokens_per_day: int | None = None
+    rpm: int | None = None
+    concurrency: int | None = None
+    burst: int | None = None
+    max_tokens_batch: int | None = None
+    max_tokens_sweep: int | None = None
+    max_tokens_retry: int | None = None
+    max_reservation: int | None = None
+    max_in_flight: int | None = None
+
+    @property
+    def missing(self) -> tuple[str, ...]:
+        """The required values still unset."""
+        return tuple(name for name in LANE_REQUIRED if getattr(self, name) is None)
+
+
+@dataclass(frozen=True)
+class LaneSettings:
+    """The lane router's settings. Off by default; a lane with no model ID is absent."""
+
+    enabled: bool = False
+    lanes: Mapping[int, LaneConfig] = field(default_factory=lambda: MappingProxyType({}))
+    max_rejected_share: float = 0.2
+    max_unresolved_regions: int = 3
+    qa_sample_rate: float = 0.02
+    sweep_batch_regions: int = 8
+
+
+def _check_lane_fits(lane: LaneConfig, prefix: str) -> None:
+    """An output allowance above what one call may reserve would refuse every call for good."""
+    limits = {"MAX_RESERVATION": lane.max_reservation, "MAX_IN_FLIGHT": lane.max_in_flight}
+    if lane.output_tpm is None:  # input and output share the one quota
+        limits["INPUT_TPM"] = lane.input_tpm
+    for purpose in ("max_tokens_batch", "max_tokens_sweep", "max_tokens_retry"):
+        for name, limit in limits.items():
+            if limit is not None and getattr(lane, purpose) > limit:
+                raise ConfigError(f"{prefix}{purpose.upper()} is above {prefix}{name}: no call could be admitted")
+
+
+def lane_settings(env: Mapping[str, str] | None = None) -> LaneSettings:
+    """`PIPELINE_LANES`, `BEDROCK_LANE<n>_…` and the router's thresholds."""
+    source = os.environ if env is None else env
+    d = LaneSettings()
+    enabled = env_bool(source, "PIPELINE_LANES")
+
+    def optional(name: str) -> int | None:
+        if not source.get(name, "").strip():
+            return None
+        return env_int(source, name, 0, minimum=1)
+
+    def share(name: str, default: float) -> float:
+        value = env_float(source, name, default)
+        if not 0 <= value <= 1:  # also false for nan
+            raise ConfigError(f"{name} must be from 0 to 1")
+        return value
+
+    found: dict[int, LaneConfig] = {}
+    for lane in LANES:
+        prefix = f"BEDROCK_LANE{lane}_"
+        model_id = source.get(f"{prefix}MODEL_ID", "").strip()
+        if not model_id:
+            continue
+        if not in_region_model_id(model_id):
+            raise ConfigError(f"{prefix}MODEL_ID is not an in-region model ID (no cross-region profiles or ARNs)")
+        thinking = source.get(f"{prefix}THINKING", "").strip().lower() or "off"
+        if thinking not in LANE_THINKING:
+            raise ConfigError(f"{prefix}THINKING must be one of {', '.join(LANE_THINKING)}")
+        numbers = {name: optional(prefix + name.upper()) for name in (*LANE_REQUIRED, *LANE_OPTIONAL)}
+        config = LaneConfig(
+            lane=lane,
+            model_id=model_id,
+            thinking=thinking,
+            output_burndown=env_int(source, f"{prefix}OUTPUT_BURNDOWN", LANE_OUTPUT_BURNDOWN[lane], minimum=1),
+            **numbers,
+        )
+        if enabled and config.missing:
+            names = ", ".join(prefix + name.upper() for name in config.missing)
+            raise ConfigError(f"lane {lane} is switched on without its quota: set {names}")
+        if enabled:
+            _check_lane_fits(config, prefix)
+        found[lane] = config
+    if enabled and not found:
+        raise ConfigError("PIPELINE_LANES is on but no lane has a model ID")
+
+    return LaneSettings(
+        enabled=enabled,
+        lanes=MappingProxyType(found),
+        max_rejected_share=share("LANE_MAX_REJECTED_SHARE", d.max_rejected_share),
+        max_unresolved_regions=env_int(source, "LANE_MAX_UNRESOLVED_REGIONS", d.max_unresolved_regions, minimum=0),
+        qa_sample_rate=share("LANE_QA_SAMPLE_RATE", d.qa_sample_rate),
+        sweep_batch_regions=env_int(source, "SWEEP_BATCH_REGIONS", d.sweep_batch_regions, minimum=1),
+    )
 
 
 @dataclass(frozen=True)
@@ -591,10 +756,18 @@ class AiSettings:
     # Temporary, dummy data only (ADR 0036). The defaults are today's behaviour: Bedrock only.
     primary_provider: str = "bedrock"
     direct_models: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    direct_lane_models: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     anthropic_endpoint: str = ""
     # Direct API only: send the strict schema with "" for an absent value, so it fits the union-type limit
     # (env AI_STRICT_FLAT_NULLS, `core/ai/strict.py`). Off: the request is as before.
     strict_flat_nulls: bool = False
+    # The model lanes (decision 0049); off by default.
+    lanes: LaneSettings = field(default_factory=LaneSettings)
+
+    @property
+    def direct_ids(self) -> frozenset[str]:
+        """Every direct-API model ID this cell may send to (none unless it is the primary provider)."""
+        return frozenset((*self.direct_models.values(), *self.direct_lane_models.values()))
 
     @property
     def cost_guard(self) -> CostGuard:
@@ -632,8 +805,11 @@ class AiSettings:
     def primary_limits(self) -> ProviderLimits:
         return self.limits[self.primary_provider]
 
-    # In-region models tried, in order, when the primary model is throttled (each has its own quota bucket).
-    overflow_models: tuple[str, ...] = ()
+
+@functools.cache
+def warn_retired_overflow() -> None:
+    """Once a process: a cell may still set the overflow models, which the model lanes replaced (decision 0049)."""
+    logging.getLogger("app.config").warning("BEDROCK_OVERFLOW_MODEL_IDS is retired and ignored: use the model lanes")
 
 
 def in_region_model_id(model_id: str) -> bool:
@@ -726,14 +902,8 @@ def ai_settings(env: Mapping[str, str] | None = None) -> AiSettings:
         return value
 
     guard = cost_guard(source)  # the same numbers the API reads: one set of defaults and one set of limits
-    listed = [m.strip() for m in source.get("BEDROCK_OVERFLOW_MODEL_IDS", "").split(",") if m.strip()]
-    if not all(in_region_model_id(m) for m in listed):
-        raise ConfigError(
-            "BEDROCK_OVERFLOW_MODEL_IDS has an ID that is not an in-region model ID (no cross-region profiles or ARNs)"
-        )
-
-    primaries = {values[name] for name in MODEL_ROLES.values()}
-    overflow = tuple(dict.fromkeys(m for m in listed if m not in primaries))
+    if source.get("BEDROCK_OVERFLOW_MODEL_IDS", "").strip():
+        warn_retired_overflow()
 
     direct = provider == "anthropic"
     return AiSettings(
@@ -755,9 +925,10 @@ def ai_settings(env: Mapping[str, str] | None = None) -> AiSettings:
         entry_coverage_floor=share("AI_ENTRY_COVERAGE_FLOOR", AiSettings.entry_coverage_floor),
         primary_provider=provider,
         direct_models=MappingProxyType(dict(ANTHROPIC_DIRECT_MODELS)) if direct else MappingProxyType({}),
+        direct_lane_models=MappingProxyType(dict(ANTHROPIC_DIRECT_LANE_MODELS) if direct else {}),
         anthropic_endpoint=ANTHROPIC_ENDPOINT if direct else "",
         strict_flat_nulls=env_bool(source, "AI_STRICT_FLAT_NULLS"),
-        overflow_models=overflow,
+        lanes=lane_settings(source),
     )
 
 

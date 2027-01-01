@@ -74,8 +74,29 @@ endpoint (plan A4).
 
 Checks (each is a configurable threshold with a code default):
 
-- provenance rejections on the page above `LANE_MAX_REJECTED_SHARE` (default 0.2);
-- coverage below the floor in `coverage.py` (unchanged);
+- provenance rejections on the page above `LANE_MAX_REJECTED_SHARE` (default 0.2). The share counts each
+  fact the lane offered once if it was refused, lost a field to a refusal or is incomplete,
+  over the facts it offered from words that are not crossed out (a fact of crossed-out words only is left
+  out); no single refusal escalates. A fact given by both the page answer and the sweep counts once:
+  they are one fact when they cite the same words, or when they share the words of a field that names the
+  fact (a mandatory one; its date only when it has no other) that was refused in neither. They are two when
+  any field that tells facts apart (the naming ones and the pack's `identity_fields`, never another date)
+  cites different words in each, unless the first was refused there and the second is not. Where either is
+  faulted, a shared word such as a unit does not make two values one: one citation must hold the other. So a
+  second value is a second fact, whatever the kind. The sweep's sound facts are counted before its faulted
+  ones, so a faulted reading never replaces a sound one, whatever order the sweep gave them in. A sweep answer with a
+  field that cites a word the page does not have is offered and faulted, and counts beside a fact the page
+  answer already had right. Known limits: a fact named only by its date, told twice with two printings of that
+  date, counts twice; a faulted fact that differs from a sound one only by its date is not counted;
+  where the page answer gave only a name and the sweep gave two values that are both faulted, one of them
+  may go uncounted; a sound second reading that lacks the value, or gives another value where the first was
+  refused, replaces a faulted first reading, which is then not counted; and two overlapping citations that
+  each run past the other count as two facts where either is faulted, which can only send more pages up;
+- coverage below the floor in `coverage.py` (unchanged). For the router, `no_facts` fails
+  only when entries cover less than half the countable words or a sweep region is open. A region the
+  sweep answered "no fact" counts as closed. So a page with no fact from the main call and every region
+  answered "no fact" passes on the lane's own word: the evaluation must count such pages separately, so
+  that the paid run can show whether that is safe;
 - the sweep (rule 3) left candidates the lane's targeted question could not resolve, more
   than `LANE_MAX_UNRESOLVED_REGIONS` (default 3);
 - refusal of a page on which the sweep found candidate regions;
@@ -234,12 +255,34 @@ on recorded answers before any live run:
    abbreviation against the full test name; a specimen date found by only one answer.)
 2. For the same record: keep each field that passes provenance; if both pass with equal
    values, keep the earlier answer's word IDs and retain the other span as alternate
-   evidence on the field; if both pass with different values, keep both as a `conflict`
+   evidence on the field (two readings of a date field are equal when each holds one full,
+   unambiguous date in the pack's order, the dates match and the other words are the same on both
+   sides: "am" and "pm" are two readings, and so, until a pack lists date labels, is a label on one
+   side only; anything else is compared as text); if both pass with different values, keep both as a `conflict`
    on the record. A conflict is shown to the expert with both provenances, is not citable
    until the expert resolves it, and the resolution is recorded as an event (ADR 0050).
    It is never silently resolved.
 3. A field that passed provenance is never dropped because a later answer lacked it.
-4. Records with different identity are both kept, even where their words overlap.
+4. Records with different identity are both kept, even where their words overlap. The one exception
+   is a faulted reading (incomplete, or with a field refused) that gives way to a sound record, in
+   either order, when all of these hold; otherwise both are kept, because a visible extra costs less
+   than a lost fact:
+   - same kind and same occurrence (the row, line or clause), and every word it cites is cited by the
+     sound record;
+   - not every one of its words is also cited by two or more other records of its kind (a heading);
+   - no field both give differs: two dates, two yes-or-no answers, words of which neither set holds
+     the other, or the same words read two ways; and the two do not give two clinician roles;
+   - no identity field has another value in only some of the words the sound record cites for it, as
+     one of two values run together would. This holds whichever answer arrived first. Nor, when the
+     faulted reading has every mandatory field, another value in more words than the sound record's;
+   - it carries no conflict, and only one sound record would take it;
+   - the faulted readings that sound record would take give no field two ways and no two roles.
+     Otherwise all of them are kept.
+   The sound record keeps all source answer IDs and any proven field it lacks, unless the field's
+   words overlap words it already shows (leaving that field out is an exception to rule 3); each
+   faulted reading is compared with the record as joined so far. Two sound records are never merged
+   by shared words, and a fact the expert has verified, edited or rejected is never changed. A reading
+   that gave way does not come back if a second sound record citing its words arrives later.
 5. Entry coverage never stands in for fact coverage. The current exception in the replace
    rule (`service.py` om:1429-1434) is removed.
 6. A refusal stands only if every answer refused the region.
