@@ -387,20 +387,20 @@ async def test_a_copy_of_a_page_removed_unread_is_listed_as_its_own_to_read(
 async def test_a_page_replaced_before_it_was_read_is_said_to_be_replaced(
     client_for: ClientFor, worker_db: Database, screen: Screen, admin: psycopg.Connection
 ) -> None:
-    screen.owe(1, "core", "period")
-    screen.version(3)
-    admin.execute("update app.pages set superseded_by_page_id = %s where id = %s", (screen.page(3), screen.page(1)))
-    replaced = "Page 1: replaced by a clearer copy, page 3"
+    screen.owe(3, "core", "period")
+    screen.version(2)  # page 2 is in the read log, with no read of this picture
+    admin.execute("update app.pages set superseded_by_page_id = %s where id = %s", (screen.page(2), screen.page(3)))
+    replaced = "Page 3: replaced by a clearer copy, page 2"
 
     assert rows_of(await lines(client_for, worker_db, screen.w)) == [
+        "Page 2: I have read it, but there is no record that I read the picture it has now.",
         f"{replaced}, which I have not read yet.",
-        "Page 3: I have not read it yet.",
     ]
 
-    at = screen.read(3)
+    at = screen.read(2)
     assert rows_of(await lines(client_for, worker_db, screen.w)) == [
+        f"Page 2: it is dated in the period I had to read in full. Read on {at}.",
         f"{replaced}.",
-        f"Page 3: it is dated in the period I had to read in full. Read on {at}.",
     ]
 
 
