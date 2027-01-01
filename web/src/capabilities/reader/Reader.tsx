@@ -305,7 +305,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
         return null; // the open row is worked out at render: the first suggestion, unless findings are checked when cited
       });
     } catch (error) {
-      if (error instanceof ApiError && error.status === 423) { setFacts(null); setCounts({ done: 0, total: 0, highlights: [] }); setReassigned(false); setNeedsCheck(false); }
+      if (error instanceof ApiError && error.status === 423) { setRead(false); setFacts(null); setCounts({ done: 0, total: 0, highlights: [] }); setReassigned(false); setNeedsCheck(false); }
       else setNotice(errorMessage(error));
     }
   }, [caseId, pageNo, factFromUrl]);

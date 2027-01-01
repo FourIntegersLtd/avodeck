@@ -4,10 +4,11 @@ import { screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { forgetPages, pageImage, peekPage } from "../../foundation/lib/pageImageCache";
+import { api } from "../../foundation/platform-client";
 import { fixturePack, launchPack } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
 import { server } from "../../test/server";
-import { CASE_ID } from "./testData";
+import { CASE_ID, pageDetail } from "./testData";
 import { mockReader, PAGE_VERSION } from "./testing";
 import "./index";
 
@@ -19,6 +20,7 @@ beforeEach(() => {
 const PATH = `/cases/${CASE_ID}/read/118`;
 const C = `/v1/cases/${CASE_ID}`;
 const OLD = "00000000-0000-4000-8000-00000000aaaa";
+const OTHER = "00000000-0000-4000-8000-00000000cccc";
 const NEW = "00000000-0000-4000-8000-00000000bbbb";
 
 /** Each full-size fetch serves the next version in `served`; each read gets the next answer in `answers`. */
@@ -135,5 +137,35 @@ describe.each([
     expect(reads).toEqual([]);
     expect(peekPage(CASE_ID, 118)).not.toBeNull();
     expect(images.filter((n) => n === "118")).toHaveLength(1);
+  });
+
+  test("the read names the picture on the screen, not a newer one another screen fetched", async () => {
+    mockReader(pack);
+    const seen = serve([OLD, OTHER, NEW], [done(true)]); // 118, 119, then 118 again from another screen
+    const { user } = renderAt(PATH);
+    await picture();
+    await user.click(await screen.findByRole("button", { name: "Page after" }));
+    await waitFor(() => expect(screen.getByRole("img", { name: "Page 119" })).toHaveAttribute("src", expect.stringMatching(/^blob:/)));
+    await api.GET("/v1/cases/{case_id}/pages/{page_no}/image", { params: { path: { case_id: CASE_ID, page_no: 118 } }, parseAs: "blob" });
+    await user.click(screen.getByRole("button", { name: "Page before" }));
+    await picture(); // the one kept from before
+    expect(seen.images).toBe(3);
+    await user.click(await screen.findByRole("button", { name: "I've read this page" }));
+    await waitFor(() => expect(seen.reads).toHaveLength(1));
+    expect(seen.reads[0]!.source_version_id).toBe(OLD);
+  });
+
+  test("a page read before whose picture changed since is locked again and can be read again", async () => {
+    mockReader(pack);
+    const seen = serve([NEW], [done(false)]);
+    server.use(
+      http.get(`${C}/pages/118`, () => HttpResponse.json(pageDetail(118, { read: true }))),
+      http.get(`${C}/pages/118/facts`, () => HttpResponse.json({ error: { code: "blind_read", message: "no" } }, { status: 423 })),
+    );
+    const { user } = renderAt(PATH);
+    await picture();
+    await user.click(await screen.findByRole("button", { name: "I've read this page" }));
+    await waitFor(() => expect(seen.reads).toHaveLength(1));
+    expect(seen.reads[0]!.source_version_id).toBe(NEW);
   });
 });
