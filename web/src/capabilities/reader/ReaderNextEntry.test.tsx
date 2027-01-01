@@ -66,6 +66,22 @@ describe("After reading an entry from the reading order", () => {
   });
 });
 
+describe("A page whose earlier read did not count", () => {
+  test("says why, and can be read again before going on", async () => {
+    const now = mockOrder([opened({ list: "to_read", sort_order: 1, read: true, read_again: true }), orderEntry(42)]);
+    now.reader.read = true;
+    const { user } = renderAt(AT);
+    const button = await screen.findByRole("button", { name: /^I've read this/ });
+    expect(screen.getByText(/Please read this page again/)).toBeVisible();
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
+    await nextButton();
+    expect(now.entries[0]?.read_again).toBe(false);
+    expect(screen.queryByText(/Please read this page again/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^I've read this/ })).toBeNull();
+  });
+});
+
 describe("The keys on an entry opened from the reading order", () => {
   test.each(["{ArrowRight}", "j"])("%s does what the button does: the next entry", async (key) => {
     const { user, router } = await openAndRead([opened(), orderEntry(42)]);
@@ -96,13 +112,13 @@ describe("The keys on an entry opened from the reading order", () => {
 describe("An entry opened from the check of those with no link found", () => {
   const spot = { drawn: true, answered: false, focus_version: 1, sample_size: 100, intended_size: 40, drawn_size: 40, answered_count: 0, waiting_words: [], next_cursor: null };
   async function openFromCheck() {
-    const now = mockOrder([opened({ band: "none" }), orderEntry(42, { band: "none" })]);
+    const now = mockOrder([opened(), orderEntry(42)]);
     server.use(
       http.get(`/v1/cases/${CASE_ID}/focus/spot-check`, () =>
         json({ ...spot, entries: [{ id: entryId(118), kind: "note", event_date: null, first_page: 118, last_page: 118, answer: null, read: now.entries[0]!.read }] }),
       ),
     );
-    const { user, router } = renderAt(`/cases/${CASE_ID}/read/reading-order?group=none&from=20`);
+    const { user, router } = renderAt(`/cases/${CASE_ID}/read/reading-order?group=check&from=20`);
     await user.click(within(await screen.findByRole("region", { name: "Check the entries with no link found" })).getByRole("link", { name: "Read page 118" }));
     const button = await screen.findByRole("button", { name: /^I've read this/ });
     await waitFor(() => expect(button).toBeEnabled());
@@ -112,7 +128,7 @@ describe("An entry opened from the check of those with no link found", () => {
     return { user, router, back };
   }
   const backThere = (router: { state: { location: { pathname: string; search: string } } }) =>
-    waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe(`/cases/${CASE_ID}/read/reading-order?group=none&from=20`));
+    waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe(`/cases/${CASE_ID}/read/reading-order?group=check&from=20`));
 
   test("goes back to the part of the check it came from, to be answered", async () => {
     const { user, router, back } = await openFromCheck();

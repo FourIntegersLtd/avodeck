@@ -13,9 +13,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.core.ai.bedrock import ModelRequest, ModelRequestRefused, ModelUnavailable
+from app.core.ai.prompt import answer_rule
 
 # Added to the system prompt when a model may not be forced to call the tool. The live client fills in its name.
-ANSWER_RULE = "Give your answer by calling the {tool} tool, and in no other way."
+ANSWER_RULE = answer_rule("{tool}")
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 _EFFORTS_4_6 = ("low", "medium", "high", "max")
@@ -71,6 +72,14 @@ def model_family(model_id: str, families: Mapping[str, str] | None = None) -> st
         return families[model_id]
     found = _ID.match(model_id)
     return "-".join(part for part in found.groups() if part) if found else None
+
+
+def plain_shape(request: ModelRequest, *, tool: str) -> RequestShape:
+    """The shape when the family is not looked up: a temperature and a forced tool, unless the model thinks."""
+    if request.thinking == "off":
+        return RequestShape({"thinking": {"type": "disabled"}}, request.temperature, {"tool": {"name": tool}}, False)
+    fields = {"thinking": {"type": "adaptive"}, "output_config": {"effort": request.thinking}}
+    return RequestShape(fields, None, {"auto": {}}, True)
 
 
 def request_shape(

@@ -12,7 +12,7 @@ import psycopg
 
 from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.words_fingerprint import WordForFingerprint
-from app.features.pipeline import page_versions, paths
+from app.features.pipeline import page_versions, paths, repo
 from tests.support.seed import Seed
 
 BOX = (0.1, 0.1, 0.2, 0.1, 0.2, 0.2, 0.1, 0.2)
@@ -42,6 +42,19 @@ class World:
         document = self.seed.document(self.case_id)
         self.admin.execute("update app.documents set split_of_page_id = %s where id = %s", (parent, document))
         return [self.seed.page(self.case_id, document, number) for number in numbers]
+
+    async def replacement(self, page: uuid.UUID, number: int) -> uuid.UUID:
+        """A clearer copy replaces `page`: its document cut into one page, linked as the replace route links it."""
+        document = self.seed.document(self.case_id)
+        new = self.seed.page(self.case_id, document, number)
+        self.admin.execute(
+            "insert into app.page_replacements (case_id, bundle_id, page_id, document_id, requested_by)"
+            " select %s, bundle_id, %s, %s, %s from app.cases where id = %s",
+            (self.case_id, page, document, self.expert, self.case_id),
+        )
+        async with self.job() as conn:
+            assert (await repo.link_replacements(conn, self.case_id))[page][0] == new
+        return new
 
     def entry(self, page: uuid.UUID, first: int = 1, last: int = 2, kind: str = "zz_kind") -> uuid.UUID:
         entry = uuid.uuid4()

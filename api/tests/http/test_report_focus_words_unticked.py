@@ -35,6 +35,7 @@ from tests.http.test_report_focus_second_pass import (  # noqa: F401
 )
 from tests.support.db import ClientFor
 from tests.support.focus import add_focus_issue, add_focus_term, add_focus_version
+from tests.support.review_rows import stamp_basis
 from tests.support.seed import Seed
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("flag")]
@@ -127,6 +128,7 @@ async def test_with_focused_review_off_the_words_are_not_used_and_do_not_stop_th
 ) -> None:
     untick_for_them(admin, ready)
     set_choice(admin, ready.case, ready.expert, False)
+    stamp_basis(admin, ready.case)  # the pipeline reconciles after the switch
     await steps["build"]()
     run = await steps["check"]()
     assert rows(run) == [] and run["passed"] is True
@@ -161,6 +163,7 @@ async def test_taking_out_the_issue_of_the_unticked_words_does_not_open_the_gate
     }
     version = add_focus_version(admin, ready.case, 2, ready.expert, {**snapshot, **PERIOD})
     record_runs(admin, ready.case, version)
+    stamp_basis(admin, ready.case)  # the pipeline reconciles after the sort
     draw_sample(admin, ready.case, version, ready.expert, [])
     admin.execute(
         "update app.focus_terms set status = 'removed', unticked_for_you = true where issue_id = %s", (second,)

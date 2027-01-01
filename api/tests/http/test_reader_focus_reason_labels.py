@@ -12,7 +12,14 @@ from typing import Any
 import psycopg
 import pytest
 
-from tests.http.test_reader_focus_piles_routes import aconn, app, base, storage, world  # noqa: F401
+from tests.http.test_reader_focus_piles_routes import (  # noqa: F401
+    BEFORE,
+    aconn,
+    app,
+    base,
+    storage,
+    world,
+)
 from tests.support.packs import FIXTURE, LAUNCH, Combo
 from tests.support.page_versions import read_body
 
@@ -48,7 +55,7 @@ async def test_a_reason_comes_with_its_packs_words_once_the_page_is_read(
         )
     client = await client_for(world["expert"])
     before = await client.get(f"{base(world)}/entries")
-    assert before.status_code == 200 and before.json()["entries"][0]["raises"] == []
+    assert before.status_code == 200 and set(before.json()["entries"][0]) == BEFORE
     assert label not in before.text and key not in before.text
     assert (await client.post(f"{base(world)}/pages/1/read", json=read_body(world["case"], 1, 9))).status_code == 200
     raises = (await client.get(f"{base(world)}/entries")).json()["entries"][0]["raises"]

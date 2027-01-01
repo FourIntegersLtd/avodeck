@@ -43,7 +43,14 @@ from app.core.ai.bedrock import (
 )
 from app.core.ai.cell import check_endpoint, check_model
 from app.core.ai.prompt import context_block, document_block, system_text
-from app.core.ai.request_shape import ANSWER_RULE, RequestShape, ShapeNotSupported, UnknownModel, request_shape
+from app.core.ai.request_shape import (
+    ANSWER_RULE,
+    RequestShape,
+    ShapeNotSupported,
+    UnknownModel,
+    plain_shape,
+    request_shape,
+)
 from app.core.config import AiSettings
 from app.core.http_retry import parse_retry_after
 
@@ -198,7 +205,7 @@ def _limit_kind(message: object) -> str:
 
 
 def _params(request: ModelRequest, shape: RequestShape | None = None) -> dict[str, Any]:
-    """The Converse call. Without a shape: thinking off, a temperature and the tool forced."""
+    """The Converse call. Without a shape: as `plain_shape` says."""
     content: list[dict[str, Any]] = [
         {"text": context_block(request.context)},
         {"text": document_block(request.text)},
@@ -206,9 +213,7 @@ def _params(request: ModelRequest, shape: RequestShape | None = None) -> dict[st
     if request.image is not None:
         content.append({"image": {"format": request.image.format, "source": {"bytes": request.image.data}}})
     if shape is None:
-        shape = RequestShape(
-            {"thinking": {"type": "disabled"}}, request.temperature, {"tool": {"name": TOOL_NAME}}, False
-        )
+        shape = plain_shape(request, tool=TOOL_NAME)
     system = system_text(request.system)
     if shape.answer_rule:
         system = f"{system}\n\n{ANSWER_RULE.format(tool=TOOL_NAME)}"

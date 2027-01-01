@@ -17,6 +17,7 @@ import asyncio
 import logging
 import os
 import struct
+import time
 from collections.abc import AsyncIterable, Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
@@ -41,7 +42,19 @@ class ScanResult:
 
 
 class VirusScanner(Protocol):
+    """What scanning a file needs."""
+
     async def scan(self, chunks: AsyncIterable[bytes]) -> ScanResult: ...
+
+
+class Pingable(Protocol):
+    """What a wake needs."""
+
+    async def ping(self) -> None: ...
+
+
+class WakeableScanner(VirusScanner, Pingable, Protocol):
+    """The scanner a process runs (`scanner_from_env`): it scans, and it can be woken."""
 
 
 class ScanUnavailable(RuntimeError):
@@ -49,6 +62,10 @@ class ScanUnavailable(RuntimeError):
 
     The file must not be accepted. The message never carries file content.
     """
+
+
+class ScanOverLimits(ScanUnavailable):
+    """clamd refused the stream as too large: the file was not inspected, and reading it again will not help."""
 
 
 class ClamdScanner:
@@ -118,6 +135,8 @@ class ClamdScanner:
             return ScanResult(clean=True)
         if reply.startswith("stream: ") and reply.endswith(" FOUND"):
             return ScanResult(clean=False, signature=reply[len("stream: ") : -len(" FOUND")])
+        if "size limit exceeded" in reply:
+            raise ScanOverLimits("clamd's size limit was exceeded")
         raise ScanUnavailable("clamd gave no clear verdict")
 
     async def ping(self) -> None:
@@ -132,6 +151,9 @@ class ClamdScanner:
 
 
 class RecordedScanner:
+    async def ping(self) -> None:
+        """Nothing to wake."""
+
     async def scan(self, chunks: AsyncIterable[bytes]) -> ScanResult:
         tail = b""
         async for chunk in chunks:
@@ -140,6 +162,43 @@ class RecordedScanner:
                 return ScanResult(clean=False, signature=EICAR_SIGNATURE)
             tail = window[-(len(_EICAR) - 1) :]
         return ScanResult(clean=True)
+
+
+class ScannerWake:
+    """Wakes a sleeping scanner in the background when an upload starts, so its start-up overlaps the upload.
+
+    `start()` never waits and never raises; uploads that start while a wake is running share it. A wake is only a
+    connection check (`ping`, with the scanner's own wake budget): it is never a verdict, and every file is still
+    scanned in full. The log line carries an outcome label and milliseconds only (rule 6).
+    """
+
+    def __init__(self, scanner: Pingable) -> None:
+        self._scanner = scanner
+        self._task: asyncio.Task[None] | None = None
+
+    def start(self) -> None:
+        if self._task is None or self._task.done():
+            self._task = asyncio.get_running_loop().create_task(self._wake())
+
+    async def _wake(self) -> None:
+        began = time.monotonic()
+        outcome = "ready"
+        try:
+            await self._scanner.ping()
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
+        except Exception:  # noqa: BLE001 - a failed wake only means the scan waits for the scanner itself
+            outcome = "unavailable"
+        finally:
+            log.info("scanner wake: %s in %d ms", outcome, int((time.monotonic() - began) * 1000))
+
+    async def aclose(self) -> None:
+        task, self._task = self._task, None
+        if task is not None:
+            task.cancel()  # does nothing to a wake that has finished
+            with suppress(asyncio.CancelledError):
+                await task
 
 
 # A deployed cell is a Railway service (ADR 0021): Railway puts this variable in every service's environment, so nobody
@@ -155,7 +214,7 @@ def in_deployed_cell(env: Mapping[str, str] | None = None) -> bool:
     return bool(source.get(CELL_MARKER, "").strip())
 
 
-def scanner_from_env(env: Mapping[str, str] | None = None) -> VirusScanner:
+def scanner_from_env(env: Mapping[str, str] | None = None) -> WakeableScanner:
     """The scanner this process runs.
 
     In a deployed cell (Railway's own `RAILWAY_PROJECT_ID` is present) it is always ClamAV at the fixed private host;

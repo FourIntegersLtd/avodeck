@@ -10,7 +10,7 @@ import { mockOrder, orderEntry } from "./readingOrderMock";
 import { CASE_ID } from "./testData";
 import "./index";
 
-const PATH = `/cases/${CASE_ID}/read/reading-order?group=match`;
+const PATH = `/cases/${CASE_ID}/read/reading-order?group=to_read`;
 const row = (page: number) => screen.findByLabelText(`Entry on page ${page}`);
 const tab = async (name: RegExp) => within(await screen.findByRole("navigation", { name: "Groups of entries" })).getByRole("link", { name });
 
@@ -31,28 +31,28 @@ function hold(matches: (query: URLSearchParams) => boolean) {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
 
 test("after choosing another group, nothing of the last one is shown under its name while it loads", async () => {
-  mockOrder([orderEntry(11, { read: true, locked: false }), orderEntry(12, { band: "possible" })]);
-  const held = hold((q) => q.get("pile") === "possible");
+  mockOrder([orderEntry(11, { list: "to_read", sort_order: 1, read: true }), orderEntry(12)]);
+  const held = hold((q) => q.get("list") === "other");
   renderAt(PATH);
   await row(11);
-  await userEvent.click(await tab(/^Read next/));
-  expect(await tab(/^Read next/)).toHaveAttribute("aria-current", "page");
-  expect(screen.queryByRole("heading", { level: 2, name: "Read next" })).toBeNull();
-  expect(screen.queryByText("1 of 1 read")).toBeNull();
+  await userEvent.click(await tab(/^Other pages/));
+  expect(await tab(/^Other pages/)).toHaveAttribute("aria-current", "page");
+  expect(screen.queryByRole("heading", { level: 2, name: "Other pages" })).toBeNull();
+  expect(screen.queryByText("1 entry in this group")).toBeNull();
   expect(screen.queryByLabelText("Entry on page 11")).toBeNull();
   held.release();
   expect(await row(12)).toBeVisible();
-  expect(screen.getByRole("heading", { level: 2, name: "Read next" })).toBeVisible();
+  expect(screen.getByRole("heading", { level: 2, name: "Other pages" })).toBeVisible();
   expect(screen.getByText("0 of 1 read")).toBeVisible();
 });
 
 test("more entries that arrive after another group was chosen are not added to it", async () => {
-  mockOrder([...Array.from({ length: 501 }, (_, i) => orderEntry(i + 1)), orderEntry(900, { band: "possible" })]);
+  mockOrder([...Array.from({ length: 501 }, (_, i) => orderEntry(i + 1, { list: "to_read", sort_order: 1 })), orderEntry(900)]);
   const held = hold((q) => q.get("cursor") === "500");
   renderAt(PATH);
   await row(1);
   await userEvent.click(screen.getByRole("button", { name: "Show more" }));
-  await userEvent.click(await tab(/^Read next/));
+  await userEvent.click(await tab(/^Other pages/));
   await row(900);
   held.release();
   await settle();
@@ -62,31 +62,31 @@ test("more entries that arrive after another group was chosen are not added to i
 }, 20_000);
 
 test("going to another group and straight back shows the first group's own entries and count", async () => {
-  mockOrder([orderEntry(11, { read: true, locked: false }), orderEntry(12, { band: "possible" })]);
-  const held = hold((q) => q.get("pile") === "possible");
+  mockOrder([orderEntry(11, { list: "to_read", sort_order: 1, read: true }), orderEntry(12)]);
+  const held = hold((q) => q.get("list") === "other");
   renderAt(PATH);
   await row(11);
-  await userEvent.click(await tab(/^Read next/));
-  await userEvent.click(await tab(/^Read first/));
+  await userEvent.click(await tab(/^Other pages/));
+  await userEvent.click(await tab(/^To read/));
   held.release();
   await settle();
   expect(await row(11)).toBeVisible();
-  expect(screen.getByRole("heading", { level: 2, name: "Read first" })).toBeVisible();
-  expect(screen.getByText("1 of 1 read")).toBeVisible();
+  expect(screen.getByRole("heading", { level: 2, name: "To read" })).toBeVisible();
+  expect(screen.getByText("1 entry in this group")).toBeVisible();
   expect(screen.queryByLabelText("Entry on page 12")).toBeNull();
 });
 
 test("a group that cannot be loaded says so with a way to try again, not the last group's entries", async () => {
-  mockOrder([orderEntry(11), orderEntry(12, { band: "possible" })]);
+  mockOrder([orderEntry(11, { list: "to_read", sort_order: 1 }), orderEntry(12)]);
   let broken = true;
   server.use(
     http.get(`/v1/cases/${CASE_ID}/entries`, ({ request }) => {
-      if (broken && new URL(request.url).searchParams.get("pile") === "possible") return apiError(400, "invalid");
+      if (broken && new URL(request.url).searchParams.get("list") === "other") return apiError(400, "invalid");
     }),
   );
   renderAt(PATH);
   await row(11);
-  await userEvent.click(await tab(/^Read next/));
+  await userEvent.click(await tab(/^Other pages/));
   const again = await screen.findByRole("button", { name: "Try again" });
   expect(screen.queryByLabelText("Entry on page 11")).toBeNull();
   broken = false;
@@ -95,7 +95,7 @@ test("a group that cannot be loaded says so with a way to try again, not the las
 });
 
 test("a failure to show more that arrives after another group was chosen is not said there", async () => {
-  mockOrder([...Array.from({ length: 501 }, (_, i) => orderEntry(i + 1)), orderEntry(900, { band: "possible" })]);
+  mockOrder([...Array.from({ length: 501 }, (_, i) => orderEntry(i + 1, { list: "to_read", sort_order: 1 })), orderEntry(900)]);
   let release = () => {};
   const gate = new Promise<void>((resolve) => (release = resolve));
   let answered = 0;
@@ -110,7 +110,7 @@ test("a failure to show more that arrives after another group was chosen is not 
   renderAt(PATH);
   await row(1);
   await userEvent.click(screen.getByRole("button", { name: "Show more" }));
-  await userEvent.click(await tab(/^Read next/));
+  await userEvent.click(await tab(/^Other pages/));
   await row(900);
   release();
   await settle();
@@ -144,7 +144,7 @@ describe("Crossing the width where the groups have a column of their own", () =>
     server.use(
       http.get(`/v1/cases/${CASE_ID}/focus/searches`, () => {
         asked.count += 1;
-        return json({ focus_version: 1, searches: ["words", "codes", "meaning", "rules", "ai_read"].map((route) => ({ route, status, considered: 1, raised: 0, not_covered: 0 })) });
+        return json({ focus_version: 1, searches: ["words", "codes", "meaning", "rules", "ai_read"].map((route) => ({ route, status })) });
       }),
     );
     return asked;

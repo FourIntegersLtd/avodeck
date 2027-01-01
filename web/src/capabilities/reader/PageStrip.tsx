@@ -20,6 +20,8 @@ interface Props {
   /** Whether the page open now was read (it may have been read after the list arrived). */
   currentRead: boolean;
   onOpen: (pageNo: number) => void;
+  /** Each page's state in words (ADR 0050), said with its label. */
+  notes?: Map<number, string | null>;
 }
 
 function Small({ caseId, pageNo }: { caseId: string; pageNo: number }) {
@@ -40,7 +42,7 @@ function Small({ caseId, pageNo }: { caseId: string; pageNo: number }) {
   return src ? <img className="rd-strip__image" src={src} alt="" /> : <span className="rd-strip__image rd-strip__image--empty" />;
 }
 
-export function PageStrip({ caseId, pages, current, currentRead, onOpen }: Props) {
+export function PageStrip({ caseId, pages, current, currentRead, onOpen, notes }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const view = () => ref.current?.clientHeight || FALLBACK_VIEW;
   const at = Math.max(0, pages.findIndex((p) => p.page_no === current));
@@ -121,7 +123,8 @@ export function PageStrip({ caseId, pages, current, currentRead, onOpen }: Props
               aria-selected={p.page_no === current}
               aria-setsize={pages.length}
               aria-posinset={start + i + 1}
-              aria-label={w(read ? "read.strip_read" : "read.strip_unread", { page: p.page_no })}
+              aria-label={[w(read ? "read.strip_read" : "read.strip_unread", { page: p.page_no }), notes?.get(p.page_no)].filter(Boolean).join(". ")}
+              title={notes?.get(p.page_no) ?? undefined}
               className={classes}
               style={{ top: (start + i) * ITEM }}
               onClick={() => onOpen(p.page_no)}

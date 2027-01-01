@@ -60,6 +60,7 @@ CORE = [
     "facts_unchanged_since_cited",
     "quotes_verbatim",
     "all_pages_read",
+    "obligations_read",
     "findings_decided",
     "dates_cited",
     "no_provisional_opinions",

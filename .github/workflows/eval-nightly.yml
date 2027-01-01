@@ -51,3 +51,8 @@ jobs:
         env:
           RUN_SLOW: "1"
         run: cd api && poetry run pytest -q tests/repository/test_pipeline_acceptance.py
+      - name: The lanes evaluation over recorded answers
+        if: always()
+        env:
+          RUN_SLOW: "1"
+        run: cd api && poetry run pytest -q tests/repository/test_foundation_eval_lanes_run.py tests/repository/test_foundation_eval_lanes_fourth_run.py

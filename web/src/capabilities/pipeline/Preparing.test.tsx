@@ -277,7 +277,7 @@ describe.each([
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
-  test.each(["service_busy", "model_unavailable", "cost_guard", "key_service_unreachable"])(
+  test.each(["service_busy", "model_unavailable", "key_service_unreachable"])(
     "a paused job (%s) says Avodeck is looking into it and gives a reference to read out",
     async (reason) => {
       mockCase(pack, { job: processingJob({ status: "paused", error_code: reason }) });
@@ -291,6 +291,57 @@ describe.each([
       expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     },
   );
+
+  test("a job stopped before it finished says so, and starts again only when the person asks", async () => {
+    mockCase(pack, { job: processingJob({ status: "paused", error_code: "cancelled" }) });
+    let started = 0;
+    server.use(
+      http.post(`/v1/cases/${CASE_ID}/process`, () => {
+        started += 1;
+        return json({ job_id: NEXT_JOB }, 202);
+      }),
+    );
+    const { container, user } = renderAt(PATH);
+    expect(await screen.findByText("Preparing has stopped. Your files are kept.")).toBeVisible();
+    expect(screen.queryByText("Avodeck is looking into this. You don't need to do anything.")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Steps" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop preparing" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(await axeViolations(container)).toEqual([]);
+    expect(started).toBe(0);
+    await user.click(screen.getByRole("button", { name: "Start preparing" }));
+    expect(started).toBe(1);
+    expect(await screen.findByText(/Waiting to start/)).toBeVisible();
+    expect(screen.queryByText("Preparing has stopped. Your files are kept.")).toBeNull();
+  });
+
+  test("a stop that arrives on the job's stream is shown, with Start preparing", async () => {
+    mockCase(pack);
+    renderAt(PATH);
+    await waitFor(() => expect(FakeEventSource.all.length).toBe(1));
+    act(() => latest().emit({ status: "paused", error_code: "cancelled" }));
+    expect(await screen.findByText("Preparing has stopped. Your files are kept.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Start preparing" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Stop preparing" })).toBeNull();
+  });
+
+  test("a case at its processing limit says preparing stopped and that support must start it", async () => {
+    mockCase(pack, { job: processingJob({ status: "paused", error_code: "cost_guard" }) });
+    const { container } = renderAt(PATH);
+    expect(
+      await screen.findByText("Preparing has stopped because this case has reached its processing limit. Your files are kept."),
+    ).toBeVisible();
+    expect(screen.getByText("Please contact support. They need to start it again.")).toBeVisible();
+    expect(screen.getByText("Case 4444 4444")).toBeVisible();
+    expect(screen.getByText("Job 7777 7777")).toBeVisible();
+    expect(screen.queryByText("cost_guard")).toBeNull();
+    expect(screen.queryByText("Avodeck is looking into this. You don't need to do anything.")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Steps" })).toBeNull();
+    for (const name of ["Try again", "Start preparing", "Stop preparing"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    expect(await axeViolations(container)).toEqual([]);
+  });
 
   test("files Avodeck cannot read are listed, and the questions screen is offered when it exists", async () => {
     registerScreen("questions", ({ caseId }) => `/cases/${caseId}/questions`);
