@@ -171,7 +171,7 @@ The run was stopped part way, so it does not settle B9's gates. **The lanes stay
 3. Settle the source types that are confused, mainly letter and hospital.
 4. Pass the free rehearsal. On recorded answers it still misses field association (0.953) and sweep recall (0.249).
 
-The founder approved one paid comparison on 1 January 2027: the old pipeline and v4 on the same 150 pages. Items 3 and 4 were still open when it was approved.
+The founder approved one paid comparison on 1 January 2027: the old pipeline and v4 on the same 150 pages. Items 3 and 4 were still open when it was approved. It ran once that day; the result is in `docs/spikes/pipeline-v4-comparison.md`. v4 did not win, so both switches stay off. Any further paid run needs a new yes.
 
 ## Before and after the merge to main
 
