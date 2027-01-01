@@ -652,9 +652,16 @@ class CommittedClient:
             parts = _PAGE.split(request.text)
             output = {"pages": [self.page(int(parts[i]), parts[i + 1]) for i in range(1, len(parts), 2)]}
         tokens = math.ceil(len(json.dumps(output)) / 4)
+        # Everything that would be sent, at 4 characters a token and none of it cached, so that a recorded run's
+        # cost is the estimate for a paid one.
+        sent = [
+            request.system,
+            request.text,
+            *(json.dumps(dict(m), default=str) for m in (request.context, request.schema)),
+        ]
         return ModelResponse(
             output=output,
-            input_tokens=math.ceil(len(request.text) / 4),
+            input_tokens=math.ceil(sum(len(t) for t in sent) / 4),
             output_tokens=tokens,
             model_id=request.model_id,
         )
