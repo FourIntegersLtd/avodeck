@@ -65,7 +65,7 @@ def new_words(admin: psycopg.Connection, case_id: uuid.UUID, page: uuid.UUID, ev
         (case_id, page, os.urandom(32), event, page),
     ).fetchone()
     assert made is not None
-    return made[0]
+    return uuid.UUID(str(made[0]))
 
 
 async def seeded(admin: psycopg.Connection, seed: Seed, h: Any, count: int) -> dict[uuid.UUID, uuid.UUID]:
