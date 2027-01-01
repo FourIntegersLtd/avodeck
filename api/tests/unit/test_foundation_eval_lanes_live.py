@@ -238,3 +238,12 @@ def test_a_figure_shows_its_count_and_gate() -> None:
     assert "9 of 10" in line and "0.90" in line and "ok" in line
     assert "FAIL" in lanes_report.render([lanes_report.figure("recall", 8, 10, gate=0.90)])
     assert "not measured" in lanes_report.render([lanes_report.figure("recall", 0, 0, gate=0.90)])
+
+
+def test_a_date_as_printed_is_the_same_field_as_the_gold_date() -> None:
+    wanted = {"page": 1, "kind": "result", "value": "made up", "quote": "made up", "fields": {"date": "2010-11-13"}}
+    found = {**wanted, "fields": {"date": "13.11.2010"}, "word_ids": ["p1w1"], "lane": "lane1"}
+    state = {"pages": {"1": {"words": [], "source_type": "x"}}, "facts": [found]}
+    truth = {"facts": [wanted], "read_date": lambda text: "2010-11-13" if text == "13.11.2010" else None}
+    association = next(f for f in lanes_report.figures(state, [], truth) if f["name"] == "field_association")
+    assert (association["part"], association["whole"]) == (1, 1)
