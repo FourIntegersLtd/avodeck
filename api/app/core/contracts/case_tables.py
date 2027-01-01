@@ -123,7 +123,6 @@ CASE_TABLES: frozenset[str] = frozenset(
         "ai_request_slots",
         "focus_settings",
         "focus_case_choices",
-        "page_pictures_served",
         "page_review_obligation_transfers",
         "page_review_dispositions",
         "page_review_obligations",
@@ -268,8 +267,7 @@ PURGE_ORDER: tuple[str, ...] = (
     "document_scans",
     "exhibits",
     # Focused review's page versions, obligations and AI runs (9030): foreign keys are restrict, so each row goes
-    # before the one it points at (a receipt names a version; an obligation names its run and versions).
-    "page_pictures_served",
+    # before the one it points at (an obligation names its run and versions).
     "page_review_obligation_transfers",
     "page_review_dispositions",
     "page_review_obligations",
