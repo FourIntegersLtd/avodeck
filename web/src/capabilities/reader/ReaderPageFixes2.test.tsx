@@ -47,6 +47,17 @@ describe("what the expert is told", () => {
     expect(screen.getByText(/This page changed while you were looking at it/)).toBeInTheDocument();
   });
 
+  test("a refusal is still said when the fact now only waits for the new information to be checked", async () => {
+    const review: Partial<Schemas["PageReviewOut"]> = { items: [{ fact_id: f.id, needs: ["incomplete"], conflicts: [], duplicates: [] }] };
+    mockReader(launchPack, { alreadyRead: true, readingState: reading(), review, facts: [f], reviewRefused: { status: 409, code: "changed" } });
+    const { user } = renderAt(PATH);
+    const button = await screen.findByRole("button", { name: "Keep it as it is" });
+    Object.assign(review, { items: [], new_information: true, late_facts: [f.id] });
+    await user.click(button);
+    await screen.findByText(/This is new since you read the page/);
+    expect(screen.getByText(/This page changed while you were looking at it/)).toBeInTheDocument();
+  });
+
   test("a possible repeat with no other fact named can still be answered", async () => {
     const api = mockReader(launchPack, { alreadyRead: true, readingState: reading(), facts: [f], review: { items: [{ fact_id: f.id, needs: ["possible_duplicate"], conflicts: [], duplicates: [] }] } });
     const { user } = renderAt(PATH);
