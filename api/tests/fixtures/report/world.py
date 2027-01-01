@@ -29,6 +29,7 @@ from app.core.storage import CaseFileStorage
 from tests.support.contracts import add_fact, add_question
 from tests.support.packs import Combo
 from tests.support.seed import Seed
+from tests.support.review_rows import stamp_basis
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "setup" / "template.docx"
 PLAN = "review 3/52 if no better"
@@ -278,6 +279,7 @@ async def make_ready(
         " pages_reconciled) values (%s, now(), now(), 3, 3, 3)",
         (w.case,),
     )
+    stamp_basis(admin, w.case)
     admin.execute(
         "insert into app.experts (person_id, registration_body, registration_number) values (%s, 'zz_body', 'ZZ123')"
         " on conflict (person_id) do update set registration_body = 'zz_body', registration_number = 'ZZ123'",

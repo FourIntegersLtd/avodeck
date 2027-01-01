@@ -33,6 +33,7 @@ from tests.http.test_report_focus_second_pass import (  # noqa: F401
     world,
 )
 from tests.support.db import ClientFor
+from tests.support.review_rows import stamp_basis
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -65,6 +66,7 @@ def ledger(admin: psycopg.Connection, w: World, *, reconciled: bool = True, done
         " pages_reconciled = excluded.pages_reconciled",
         (w.case, reconciled, done),
     )
+    stamp_basis(admin, w.case)
 
 
 def version(admin: psycopg.Connection, w: World, page: uuid.UUID) -> uuid.UUID:

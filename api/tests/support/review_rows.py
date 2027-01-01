@@ -6,6 +6,7 @@ import uuid
 
 import psycopg
 
+from app.core.packs import default_library
 
 def _one(admin: psycopg.Connection, query: str, *params: object) -> uuid.UUID:
     row = admin.execute(query, params).fetchone()
@@ -82,4 +83,36 @@ def owe(
         version,
         origin,
         label_key,
+    )
+
+
+def basis_now(admin: psycopg.Connection, case: uuid.UUID) -> str:
+    """What `case_review_ledgers.core_basis` (migration 0188) holds for a case reconciled as it stands now, for a test
+    that writes the ledger itself. Reads the cell and global `focus_filter` flags only."""
+    row = admin.execute(
+        "select coalesce((select bool_or(enabled) from app.feature_flags where key = 'focus_filter'"
+        " and scope in ('global', 'cell')), false)"
+        " and coalesce((select enabled from app.focus_case_choices where case_id = c.id),"
+        " (select focus_review_default from app.people where id = c.named_expert_id), false),"
+        " c.jurisdiction, c.case_type, c.specialty from app.cases c where c.id = %s",
+        (case,),
+    ).fetchone()
+    assert row is not None
+    on, *codes = row
+    if not on:
+        return "off"
+    version = admin.execute(
+        "select id, snapshot from app.focus_versions where case_id = %s order by version desc limit 1", (case,)
+    ).fetchone()
+    if version is None or "period_start" not in version[1]:
+        return f"unset:{version[0] if version else ''}:"
+    from app.core.contracts.focus import core_rules
+
+    return f"on:{version[0]}:{core_rules(default_library().combine(*codes))}"
+
+
+def stamp_basis(admin: psycopg.Connection, case: uuid.UUID) -> None:
+    """The case's ledger, if it has one, as the pipeline would leave it after reconciling now."""
+    admin.execute(
+        "update app.case_review_ledgers set core_basis = %s where case_id = %s", (basis_now(admin, case), case)
     )

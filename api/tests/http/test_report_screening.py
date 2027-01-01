@@ -44,6 +44,7 @@ from tests.http.test_report_focus_scope import (
 from tests.support.db import ClientFor
 from tests.support.focus import add_focus_issue, add_focus_version
 from tests.support.seed import Seed
+from tests.support.review_rows import stamp_basis
 
 pytestmark = pytest.mark.anyio
 
@@ -198,6 +199,7 @@ class Screen:
             " pages_reconciled = excluded.pages_reconciled",
             (self.w.case, dt.datetime.now(dt.UTC) if reconciled else None, 3 if reconciled else 0),
         )
+        stamp_basis(self.admin, self.w.case)
 
 
 @pytest.fixture
