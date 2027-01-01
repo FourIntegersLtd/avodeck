@@ -83,3 +83,39 @@ def owe(
         origin,
         label_key,
     )
+
+
+def give_to_copy(
+    admin: psycopg.Connection, case: uuid.UUID, old: uuid.UUID, page: uuid.UUID, version: uuid.UUID
+) -> uuid.UUID:
+    """`old` moved to the page kept, as the pipeline leaves a confirmed copy's obligation."""
+    made = owe(admin, case, page, version)
+    admin.execute(
+        "insert into app.page_review_obligation_transfers (case_id, from_obligation_id, to_obligation_id, kind)"
+        " values (%s, %s, %s, 'transferred_to_duplicate')",
+        (case, old, made),
+    )
+    admin.execute(
+        "insert into app.page_review_dispositions (obligation_id, case_id, kind) values (%s, %s, 'transferred')",
+        (old, case),
+    )
+    return made
+
+
+def set_copy(admin: psycopg.Connection, page: uuid.UUID, of: uuid.UUID, status: str = "confirmed") -> None:
+    """The page as a copy of `of`, as duplicate review leaves it (`suggested` until the expert confirms it)."""
+    admin.execute("update app.pages set duplicate_of_page_id = %s where id = %s", (of, page))
+    admin.execute(
+        "insert into app.page_analysis (page_id, bundle_id, duplicate_status)"
+        " select id, bundle_id, %s from app.pages where id = %s"
+        " on conflict (page_id) do update set duplicate_status = excluded.duplicate_status",
+        (status, page),
+    )
+
+
+def set_quarantine(admin: psycopg.Connection, page: uuid.UUID, on: bool = True) -> None:
+    """The page held as "not this person's record", or let back, as the quarantine writers leave `app.pages`."""
+    admin.execute(
+        "update app.pages set quarantined = %s, quarantined_at = case when %s then now() end where id = %s",
+        (on, on, page),
+    )

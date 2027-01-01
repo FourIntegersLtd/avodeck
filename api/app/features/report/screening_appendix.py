@@ -179,13 +179,20 @@ def _row(
 ) -> str:
     language = pack.language
     page = page_nos.get(o.page_id, 0)
-    if o.disposition == "page_removed" and o.disposed_at is not None:
-        return word(language, "screening_removed", page=page, date=_date(pack, o.disposed_at))
-    if o.disposition == "transferred":
+    # removed for good, or quarantined before the expert read it: either way it is gone from the records, not read
+    owes = o.disposition is None or o.came_back  # a copy whose page kept was removed unread owes it itself
+    unread_quarantined_at = o.quarantined_at if owes and o.read_at is None else None
+    removed = o.disposed_at if o.disposition == "page_removed" else unread_quarantined_at
+    if removed is not None:
+        return word(language, "screening_removed", page=page, date=_date(pack, removed))
+    if o.disposition == "transferred" and not o.came_back:
         to = sorted({page_nos.get(p, 0) for p in o.moved_to})
         if to == [page]:
             return word(language, "screening_new_picture", page=page)
         return word(language, "screening_moved", page=page, numbers=page_ranges(to))
+    if o.read_at is None and o.replaced_by:  # each page of the clearer copy has its own line, saying what of it
+        numbers = page_ranges(sorted({page_nos.get(p, 0) for p in o.replaced_by}))
+        return word(language, "screening_replaced", page=page, numbers=numbers)
     if o.read_at is None:  # why a page not yet read is on the list is not said before it is read
         return word(language, "screening_other_picture" if o.page_id in read else "screening_open", page=page)
     if o.origin == "ai_positive":

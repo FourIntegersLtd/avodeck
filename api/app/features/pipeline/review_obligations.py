@@ -1,19 +1,20 @@
 """The ledger of what the named expert has to read (migration 0181, ninth review 2). Append-only; ids and keys only.
 
-An obligation is open while it has no disposition and the named expert has no read of its picture. When the picture is
-replaced, cut in two or set aside as a confirmed copy, the open ones are copied to where the words now are, one
-transfer row each, and the old ones are disposed `transferred`.
+An obligation has ended once it has a disposition or the named expert has a read of its picture. When the picture is
+replaced, cut in two or set aside as a confirmed copy, the ones not ended (a quarantined page's too, since a quarantine
+can be undone) are copied to where the words now are, one transfer row each, and the old ones are disposed
+`transferred`.
 """
 
 from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from psycopg import AsyncConnection
 
-from app.core.contracts.review_obligations import OPEN
+from app.core.contracts.review_obligations import UNENDED, GivenAway, given_away
 
 PROCESSING = "processing_exception"
 AI_POSITIVE = "ai_positive"
@@ -32,6 +33,39 @@ class _Open:
     entry_first_n: int | None
     entry_last_n: int | None
     text_version_id: uuid.UUID | None
+
+
+class Given:
+    """The readings the case's pages gave to pages kept, for one run: the whole ledger is loaded at most once, and only
+    when a page asked about gave one."""
+
+    def __init__(self, conn: AsyncConnection, case_id: uuid.UUID) -> None:
+        self._conn, self._case_id = conn, case_id
+        self._pages: set[uuid.UUID] | None = None
+        self._away: GivenAway | None = None
+
+    async def handed_on(self, page_id: uuid.UUID) -> list[uuid.UUID]:
+        away = await self._of(page_id)
+        return [] if away is None else away.handed_on.get(page_id, [])
+
+    async def came_back(self, page_id: uuid.UUID) -> list[uuid.UUID]:
+        away = await self._of(page_id)
+        return [] if away is None else away.came_back.get(page_id, [])
+
+    async def _of(self, page_id: uuid.UUID) -> GivenAway | None:
+        if self._pages is None:
+            cur = await self._conn.execute(
+                "select distinct o.page_id from app.page_review_obligations o"
+                " join app.page_review_obligation_transfers t on t.from_obligation_id = o.id"
+                " and t.kind = 'transferred_to_duplicate' where o.case_id = %s",
+                (self._case_id,),
+            )
+            self._pages = {r[0] for r in await cur.fetchall()}
+        if page_id not in self._pages:
+            return None
+        if self._away is None:
+            self._away = await given_away(self._conn, self._case_id)
+        return self._away
 
 
 async def add(
@@ -88,11 +122,13 @@ async def open_on_version(conn: AsyncConnection, case_id: uuid.UUID, source_vers
     return [o.id for o in await _open(conn, case_id, "o.source_version_id = %s", source_version_id)]
 
 
-async def _open(conn: AsyncConnection, case_id: uuid.UUID, where: str, value: uuid.UUID) -> list[_Open]:
+async def _open(
+    conn: AsyncConnection, case_id: uuid.UUID, where: str, value: uuid.UUID | list[uuid.UUID], which: str = UNENDED
+) -> list[_Open]:
     cur = await conn.execute(
         "select o.id, o.origin, o.label_key, o.issue_id, o.run_id, o.entry_id, o.entry_kind, o.entry_first_n,"  # noqa: S608
         " o.entry_last_n, o.text_version_id from app.page_review_obligations o"
-        f" where o.case_id = %s and {where} and {OPEN} order by o.created_at, o.id",
+        f" where o.case_id = %s and {where} and {which} order by o.created_at, o.id",
         (case_id, value),
     )
     return [_Open(*r) for r in await cur.fetchall()]
@@ -109,7 +145,14 @@ async def _copy(
     text_version_id: uuid.UUID | None,
 ) -> bool:
     """Copies `old` to the version, with its transfer row. False when it could not be given one: the same obligation
-    is there with a parent already, or has ended, and one that has ended cannot stand for this one."""
+    is there with a parent already, or has ended, and one that has ended cannot stand for this one.
+
+    Two on a split page that differ only by the words they were judged on are equal on a half, and a row takes one
+    transfer. The second is given a row of its own there, under a made-up entry id derived from it and the half, so that
+    it can leave the split page. A half that has a copy of `old` on any of its pictures has it already: its own new
+    pictures carry it on."""
+    if kind == "carried_to_split" and await _copied_to_page(conn, old.id, page_id):
+        return False
     fields = {
         "case_id": case_id,
         "page_id": page_id,
@@ -144,6 +187,21 @@ async def _copy(
         " values (%s, %s, %s, %s) on conflict (to_obligation_id) do nothing returning id",
         (case_id, old.id, made, kind),
     )
+    if await cur.fetchone() is not None:
+        return True
+    if kind != "carried_to_split":
+        return False
+    own = replace(old, entry_id=uuid.uuid5(old.id, str(page_id)))
+    return await _copy(conn, case_id, own, page_id, version_id, kind, text_version_id=text_version_id)
+
+
+async def _copied_to_page(conn: AsyncConnection, from_id: uuid.UUID, page_id: uuid.UUID) -> bool:
+    cur = await conn.execute(
+        "select 1 from app.page_review_obligation_transfers t"
+        " join app.page_review_obligations o on o.id = t.to_obligation_id"
+        " where t.from_obligation_id = %s and o.page_id = %s limit 1",
+        (from_id, page_id),
+    )
     return await cur.fetchone() is not None
 
 
@@ -174,7 +232,11 @@ async def carry_to_new_version(
 
 
 async def carry_to_split(
-    conn: AsyncConnection, case_id: uuid.UUID, parent_page_id: uuid.UUID, child_page_ids: Sequence[uuid.UUID]
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    parent_page_id: uuid.UUID,
+    child_page_ids: Sequence[uuid.UUID],
+    given_by: Given | None = None,
 ) -> None:
     """Copies the split page's open obligations to every half and retires its versions. Does nothing until every half
     has a version of its own."""
@@ -187,7 +249,12 @@ async def carry_to_split(
     halves: dict[uuid.UUID, uuid.UUID] = {page: version for page, version in await cur.fetchall()}
     if not child_page_ids or len(halves) < len(set(child_page_ids)):
         return
-    for old in await _open(conn, case_id, "o.page_id = %s", parent_page_id):
+    # those it gave to a page kept go too while unread there: they come back to the halves, not to a page that is gone
+    given = await (given_by or Given(conn, case_id)).handed_on(parent_page_id)
+    owed = await _open(conn, case_id, "o.page_id = %s", parent_page_id)
+    if given:
+        owed += await _open(conn, case_id, "o.id = any(%s)", given, "true")
+    for old in owed:
         moved = [
             await _copy(conn, case_id, old, page, halves[page], "carried_to_split", text_version_id=None)
             for page in child_page_ids
@@ -203,10 +270,15 @@ async def carry_to_split(
 
 
 async def transfer_duplicate(
-    conn: AsyncConnection, case_id: uuid.UUID, set_aside_page_id: uuid.UUID, kept_page_id: uuid.UUID
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    set_aside_page_id: uuid.UUID,
+    kept_page_id: uuid.UUID,
+    given_by: Given | None = None,
 ) -> bool:
-    """A confirmed copy's open obligations move to the page that is kept only when both the picture and the words are
-    the same. Anything weaker leaves them where they are. True when any moved."""
+    """A confirmed copy's open obligations, those that came back to it included, move to the page that is kept only
+    when both the picture and the words are the same. Anything weaker leaves them where they are. True when any
+    moved."""
     cur = await conn.execute(
         "select t.id, t.source_version_id from app.page_source_versions a"
         " join app.page_source_versions b on b.picture_sha256 = a.picture_sha256"
@@ -221,8 +293,12 @@ async def transfer_duplicate(
     if same is None:
         return False
     text_version, source_version = same
+    owed = await _open(conn, case_id, "o.page_id = %s", set_aside_page_id)
+    back = await (given_by or Given(conn, case_id)).came_back(set_aside_page_id)
+    if back:
+        owed += await _open(conn, case_id, "o.id = any(%s)", back, "true")
     any_moved = False
-    for old in await _open(conn, case_id, "o.page_id = %s", set_aside_page_id):
+    for old in owed:
         moved = await _copy(
             conn,
             case_id,
