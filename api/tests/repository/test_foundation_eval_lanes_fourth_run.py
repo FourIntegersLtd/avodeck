@@ -3,17 +3,25 @@ can itself be resumed, and one that was only half copied is not. Recorded answer
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from app.evals import lanes_live
-from app.evals.extraction_live import Scratch
+from app.evals.extraction_live import BUNDLE, Scratch
 from tests.repository.test_foundation_eval_lanes_run import answers, asked, recorded, scores
 from tests.unit.test_foundation_eval_lanes_live import lines
 
-pytestmark = pytest.mark.anyio
+# The bundle is generated (`make eval-data`), never committed. Without it these run in the weekly job, which builds it
+# and sets RUN_SLOW, so there a missing bundle fails.
+pytestmark = [
+    pytest.mark.anyio,
+    pytest.mark.skipif(
+        not os.environ.get("RUN_SLOW") and not (BUNDLE / "records.pdf").exists(), reason="needs `make eval-data`"
+    ),
+]
 
 
 @pytest.fixture

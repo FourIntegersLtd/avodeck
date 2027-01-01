@@ -8,6 +8,7 @@ from __future__ import annotations
 import collections
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
@@ -15,10 +16,17 @@ import pytest
 
 from app.core.packs import default_library
 from app.evals import lanes_live
-from app.evals.extraction_live import CODES, Scratch
+from app.evals.extraction_live import BUNDLE, CODES, Scratch
 from tests.repository.test_pipeline_support import expected, subset_numbers
 
-pytestmark = pytest.mark.anyio
+# The bundle is generated (`make eval-data`), never committed. Without it these run in the weekly job, which builds it
+# and sets RUN_SLOW, so there a missing bundle fails.
+pytestmark = [
+    pytest.mark.anyio,
+    pytest.mark.skipif(
+        not os.environ.get("RUN_SLOW") and not (BUNDLE / "records.pdf").exists(), reason="needs `make eval-data`"
+    ),
+]
 
 
 @pytest.fixture
