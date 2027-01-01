@@ -426,8 +426,8 @@ async def _spot_view(
             drawn=False, answered=False, focus_version=version, entries=[], sample_size=focus_spot_check.SAMPLE_SIZE
         )
     answers: dict[str, str] = draw["answers"]
-    rows = await focus_spot_check.entries(conn, case_id, draw["entry_ids"], person_id)
-    # What an entry is and when shows only for a page whose current picture this person has read (rule 3).
+    rows = await focus_spot_check.entries(conn, case_id, draw["entry_ids"])
+    # Read is of the page's current picture: what an entry is and when shows only then (rule 3).
     opened = await _read_pages(request, conn, case_id, person_id)
     entries = [
         SpotEntry(
@@ -438,7 +438,7 @@ async def _spot_view(
             first_page=r["page"],
             last_page=r["page"],
             answer=answers.get(str(r["id"])),  # type: ignore[arg-type]
-            read=r["read"],
+            read=r["page_id"] in opened,
         )
         for r in rows[cursor : cursor + limit]
     ]
@@ -546,8 +546,10 @@ async def answer_spot_check(
         raise _not_found()
     given = draw["answers"].get(str(entry_id))
     if given is None:
-        drawn = await focus_spot_check.entries(conn, case_id, [entry_id], scope.person_id)
-        if not drawn or not drawn[0]["read"]:  # an entry is judged only by someone who has read its page
+        drawn = await focus_spot_check.entries(conn, case_id, [entry_id])
+        if not drawn or drawn[0]["page_id"] not in await _read_pages(
+            request, conn, case_id, scope.person_id
+        ):  # an entry is judged only by someone who has read its page
             raise ApiError("not_read", "Please read the page before answering.", 409)
         try:
             await focus_spot_check.record_answer(conn, draw["id"], entry_id, body.answer)

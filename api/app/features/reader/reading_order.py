@@ -71,9 +71,22 @@ class ReadingOrder:
         return [e for e in self.entries if e.to_read == (name == "to_read")]
 
     def going_on_from(self, after: uuid.UUID | None) -> list[PlacedEntry]:
-        """Every entry once, from the one after `after`, itself last; from the start when there is no such entry."""
-        at = next((i for i, e in enumerate(self.entries) if after is not None and e.entry_id == after), None)
-        return list(self.entries) if at is None else [*self.entries[at + 1 :], *self.entries[: at + 1]]
+        """Every entry once, going on from `after`, itself last: what is still to be read first, from the one standing
+        after it, then the rest in order from after it. Reading a page moves it out of "to read", so the walk goes by
+        where pages stand and never starts from the list `after` has just left. From the start when there is no such
+        entry."""
+        at = next((e for e in self.entries if after is not None and e.entry_id == after), None)
+        if at is None:
+            return list(self.entries)
+        here = (at.page_no, at.first_n)
+        owed = sorted(
+            (e for e in self.entries if e.to_read and e is not at), key=lambda e: (e.page_no, e.first_n) < here
+        )
+        rest = [e for e in self.entries if not e.to_read]
+        if at in rest:
+            n = rest.index(at)
+            rest = [*rest[n + 1 :], *rest[:n]]
+        return [*owed, *rest, at]
 
 
 async def _pages_of(
