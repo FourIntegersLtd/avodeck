@@ -1,6 +1,7 @@
 """Slice A, P2c: the `read_focus_entries` job answers every confirmed issue for every entry, and no failure is taken for
 "no link" (ninth review 6.4, 6.5 and 7.4 (y); seventh review D.4). The model is the stand-in of the read-job tests."""
 
+# ruff: noqa: F811  (the fixtures imported by name are asked for by name)
 from __future__ import annotations
 
 import logging
@@ -132,9 +133,7 @@ async def test_a_structural_failure_fails_the_batch_after_one_retry(
     )
 
 
-async def test_a_cut_off_batch_is_split_in_two(
-    h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
-) -> None:
+async def test_a_cut_off_batch_is_split_in_two(h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader) -> None:
     rows = Dated(admin, seed, h)
     for _ in range(4):
         await rows.entry("zz zz")

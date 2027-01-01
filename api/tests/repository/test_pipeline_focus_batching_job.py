@@ -1,6 +1,7 @@
 """Slice A, P2c: the read job sizes its calls with the batch sizer and holds them to the limiter (ninth review 6;
 seventh review D). The sizer's own bounds are tested in `test_pipeline_focus_batches.py`."""
 
+# ruff: noqa: F811  (the fixtures imported by name are asked for by name)
 from __future__ import annotations
 
 import asyncio
