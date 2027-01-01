@@ -1560,9 +1560,9 @@ Switching it off deletes nothing: confirmed focus versions, scores and spot chec
 | Field | In plain words |
 |---|---|
 | page_id / source_version_id | The picture that has to be read |
-| origin | core, processing_exception or ai_positive (later) |
+| origin | core, processing_exception or ai_positive (a grade of the AI screening that needs a read) |
 | label_key | A short key saying why |
-| issue_id / run_id | The issue and screening run, later |
+| issue_id / run_id | The issue, for ai_positive, and the screening run that wrote it; empty otherwise |
 | entry_id, entry_kind, entry_first_n, entry_last_n | What the record entry was at the time; the entry itself may be gone |
 | text_version_id | The words it was judged on, where any |
 | created_at | When it was written |

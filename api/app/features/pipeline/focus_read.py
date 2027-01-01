@@ -49,7 +49,6 @@ WORD_ID = r"^p[1-9][0-9]{0,4}w[1-9][0-9]{0,4}$"
 Grade = Literal["clear", "may", "none", "cannot_assess"]
 RAISING: tuple[Grade, ...] = ("clear", "may")
 UNRAISED: tuple[Grade, ...] = ("none", "cannot_assess")
-GRADES: tuple[Grade, ...] = (*RAISING, *UNRAISED)
 _STRENGTH: tuple[Grade, ...] = ("clear", "may", "cannot_assess", "none")  # an entry's grade is its strongest
 
 

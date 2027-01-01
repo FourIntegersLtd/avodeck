@@ -13,7 +13,9 @@ any call is not asked about and its page is owed a read. Each call waits for the
 
 It can only raise. An entry without a usable answer is stored as `not_read` and counted as not covered: the run is then
 `partial` or `failed`, never taken for "no link". It is asked about in at most `focus_read_repo.MOST_SORTS` sorts of the
-version, because every decision about a page sorts again and each call costs money. The try is counted, and the entry
+version, because every decision about a page sorts again and each call costs money. One answered wrongly twice, or cut
+off on its own, is final at once. Every entry with no answer and no try left owes its page a read, and so does one the
+model could not assess. The try is counted, and the entry
 marked as being asked about, in a transaction that ends before the call: a second job that runs beside this one leaves
 those entries alone and asks about the others, and a job that dies has used the tries it may have paid for. Only a
 request that cannot have reached the model gives its try back: a busy service, a timeout and a refusal do not. When the
