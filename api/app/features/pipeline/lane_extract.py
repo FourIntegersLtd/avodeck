@@ -153,6 +153,11 @@ class _Page:
         return bool(self.loaded.read_failure) or not (self.loaded.stored or self.empty)
 
     @property
+    def unanswered(self) -> bool:
+        """It has words, and neither a model's answer nor an earlier stored result accounts for them."""
+        return bool(self.loaded.stored) and not (self.answers or self.empty or self.held)
+
+    @property
     def order(self) -> dict[str, int]:
         return {w.word_id: n for n, w in enumerate(self.words)}
 
@@ -748,7 +753,7 @@ class _Run:
     async def write(self, conn: Any, page: _Page) -> None:
         """One page's rows, inside the group's transaction."""
         answered = bool(page.answers)
-        failed = bool(page.report) and not answered
+        failed = (bool(page.report) or page.unanswered) and not answered
         stage = FAILED_STAGE if failed else STAGE
         if await repo.has_stage_result(conn, page.page_id, STAGE, STAGE_VERSION):
             await repo.mark_extracted(conn, page.page_id)
@@ -850,8 +855,8 @@ class _Run:
                             changed = await repo.replace_regions(conn, page.page_id, self.regions(page))
                             await page_states.record_region_changes(conn, changed)
                         await self.write(conn, page)
-                    if pipeline_progressive_ready():
-                        await self.finish(conn, page)
+                        if pipeline_progressive_ready():
+                            await self.finish(conn, page)
                     written.append(page.page_no)
                 except Exception as exc:  # noqa: BLE001 - raised once the other pages are kept
                     error = error or exc
@@ -864,7 +869,7 @@ class _Run:
 
     async def finish(self, conn: Any, page: _Page) -> None:
         """Lanes and sweep are done and the rows are stored: the page is `checked`, unless no lane could read it."""
-        if page.loaded.read_failure or (page.report and not page.answers):
+        if page.loaded.read_failure or page.unanswered or (page.report and not page.answers):
             return  # already `failed`
         await page_states_repo.walk(conn, {page.page_id: ("checked", None)})
 
@@ -887,7 +892,7 @@ class _Run:
             state = states.get(page.page_id)
             if page.loaded.read_failure or state is None:
                 continue  # its reading of words, not its extraction, says where this page is
-            if page.report and not page.answers:
+            if page.unanswered or (page.report and not page.answers):
                 if state != "failed":
                     moves.append(page_states.PageMove(page.page_id, "failed", "extraction_failed"))
                 continue

@@ -805,9 +805,12 @@ def _region(services: PipelineServices) -> str:
     return region
 
 
-async def _read_words(ctx: JobContext, services: PipelineServices, scope: BatchScope | None = None) -> None:
+async def _read_words(
+    ctx: JobContext, services: PipelineServices, scope: BatchScope | None = None, halted: asyncio.Event | None = None
+) -> None:
     """Reads the words of every page without them. A page-batch child passes its `scope`: only its page range is
-    read, every page write goes through the write guard, and the case-wide language pass is left to the parent."""
+    read, every page write goes through the write guard, and the case-wide language pass is left to the parent.
+    Once `halted` is set (page events: extraction stopped), no further page is read."""
     first, last = (None, None) if scope is None else (scope.first_page_no, scope.last_page_no)
     async with ctx.transaction() as conn:
         waiting = await repo.pages_without_words(conn, ctx.case_id, first=first, last=last)
@@ -900,7 +903,8 @@ async def _read_words(ctx: JobContext, services: PipelineServices, scope: BatchS
             ):
                 await services.storage.put(path, blob)  # S3 with no connection held
         async with ctx.transaction() as conn:
-            if before or pipeline_progressive_ready() or services.kit is not None and services.kit.settings.lanes.enabled:
+            lanes_on = services.kit is not None and services.kit.settings.lanes.enabled
+            if before or lanes_on or pipeline_progressive_ready():
                 # Lock order: before `store_words` or the settling of facts touches a row.
                 await page_states.lock_bundle_revisions(conn)
             if scope is not None and not await _may_write(conn, scope, page_id):
@@ -950,10 +954,14 @@ async def _read_words(ctx: JobContext, services: PipelineServices, scope: BatchS
                     conn, {page_id: ("failed", "ocr_failed") if failure else ("words_available", None)}
                 )
 
+    async def read_unless_halted(page_id: uuid.UUID) -> None:
+        if halted is None or not halted.is_set():
+            await read(page_id)
+
     try:
         await bounded(
             waiting,
-            read,
+            read_unless_halted,
             _width(ocr_concurrency(services)),
             _stop(ctx, scope),
             label=lambda page_id: numbers.get(page_id),
@@ -1244,9 +1252,7 @@ async def _extract(
     if services.kit.settings.lanes.enabled:
         from app.features.pipeline import lane_extract  # it builds on this module
 
-        return await lane_extract.extract_by_lanes(
-            ctx, services, scope, waiting, pack, who, received, quiet=only is not None
-        )
+        return await lane_extract.extract_by_lanes(ctx, services, scope, waiting, pack, who, received, only is not None)
     limits = services.kit.primary_limits  # the first-choice provider's own ceilings
     task = extract.task_for(pack, limits.max_output_tokens)
     bedrock_task = extract.task_for(pack)  # a re-split call goes to Bedrock, whose answer limit is the default
@@ -1501,7 +1507,6 @@ async def _extract(
                     elif stored and output is None:
                         failure = "extraction_failed"
                     await page_states_repo.walk(conn, {page_id: ("failed" if failure else "checked", failure)})
-                    await page_states.record_revision(conn, ctx.case_id)
             done += 1
 
         async def finish_alone(item: tuple[uuid.UUID, int]) -> None:
@@ -1531,6 +1536,11 @@ async def _extract(
             await bounded(batches, heard(one_batch), _width(_extract_concurrency(ctx, services)), _stop(ctx, scope))
     except BatchRunClosed:
         return 0
+    finally:
+        if done and pipeline_progressive_ready():  # one full revision a round; each page's move chains its own
+            async with ctx.transaction() as conn:
+                await page_states.lock_bundle_revisions(conn)
+                await page_states.record_revision(conn, ctx.case_id)
     if scope is None and only is None:
         await ctx.progress(55, step="sort", step_done=len(waiting), step_total=len(waiting))
     return len(waiting)
@@ -2113,7 +2123,7 @@ async def _sort_again(ctx: JobContext, services: PipelineServices) -> None:
     from app.features.pipeline import progressive  # it builds on this module
 
     await progressive.reopen(ctx)
-    await _sort(ctx, services)
+    await progressive.sort(ctx, services)
     await _missing_step(ctx, services)
     await progressive.close(ctx)
 

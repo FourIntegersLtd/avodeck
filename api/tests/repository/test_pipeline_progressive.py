@@ -25,6 +25,7 @@ from app.features.pipeline import repo, service
 from tests.repository import test_pipeline_lane_wiring as lanes_world
 from tests.repository import test_pipeline_support as support
 from tests.repository.test_pipeline_support import Harness, facts_of, harness, text_pdf
+from tests.support.ai import response
 from tests.support.files import local_storage
 from tests.support.packs import LAUNCH
 from tests.support.seed import Seed
@@ -53,7 +54,7 @@ def scanned_pdf(count: int) -> bytes:
 class PageOcr:
     """Answers each scanned page from `texts`, after `before(n)`; `fail` pages are refused."""
 
-    endpoint = support.cell().ocr_endpoint if hasattr(support.cell(), "ocr_endpoint") else "https://ocr.test"
+    endpoint = "https://ocr.test"
 
     def __init__(self, texts: dict[int, str]) -> None:
         self.texts = texts
@@ -92,14 +93,14 @@ class Model(lanes_world.Model):
             await self.before(request)
         if request.task_id == "T-07b" and any(tag in request.text for tag in self.unreadable):
             self.requests.append(request)
-            return lanes_world.response({"nonsense": True})
+            return response({"nonsense": True})
         if request.task_id == "T-07b":
             self.requests.append(request)
             pages = lanes_world.pages_in(request.text)
             legacy = [_legacy(p, self.source) for p in pages]
             if request.model_id in lanes_world.LANE_IDS.values():
                 legacy = [lanes_world.answer(p, [lanes_world.result_fact(p)], self.source) for p in pages]
-            return lanes_world.response({"pages": legacy})
+            return response({"pages": legacy})
         return await super().invoke(request)
 
     def asked(self, page_no: int) -> int:
@@ -138,7 +139,7 @@ class World:
     def case_state(self) -> str | None:
         row = self.h.admin.execute("select processing_state from app.cases where id = %s", (self.h.case_id,)).fetchone()
         assert row is not None
-        return row[0]
+        return None if row[0] is None else str(row[0])
 
     def facts(self) -> list[tuple[int, str, str]]:
         return sorted((f["bundle_page_no"], f["kind"], f["value"]) for f in facts_of(self.h))

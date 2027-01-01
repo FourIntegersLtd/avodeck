@@ -47,7 +47,7 @@ async def test_a_pause_while_reading_sends_no_page_past_the_unread_one(world: Op
         async def busy(n: int) -> None:
             if n == 1:
                 await until(lambda: _has_words(w, 3))
-                raise ServiceBusy("synthetic")
+                raise ServiceBusy()
 
         w.ocr.before = busy
         await w.run(scanned_pdf(3))
@@ -210,7 +210,7 @@ async def test_a_long_round_renews_its_claim(world: Opener, monkeypatch: pytest.
                         "select count(*) from app.pages where extract_claimed_at > now() - interval '5 minutes'"
                         " and id = any(%s)",
                         ([p["id"] for p in w.h.pages()],),
-                    ).fetchone()[0]  # type: ignore[index]
+                    ).fetchone()[0]
                     > 0
                 ),
                 seconds=5,

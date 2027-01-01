@@ -3347,6 +3347,37 @@ async def release_pages(conn: AsyncConnection, page_ids: Sequence[uuid.UUID], jo
     )
 
 
+async def renew_pages(conn: AsyncConnection, page_ids: Sequence[uuid.UUID], job_id: uuid.UUID) -> None:
+    await conn.execute(
+        "update app.pages set extract_claimed_at = now() where id = any(%s) and extract_job = %s",
+        (list(page_ids), job_id),
+    )
+
+
+async def set_date_anchor(conn: AsyncConnection, case_id: uuid.UUID, anchor: dt.date | None) -> None:
+    """The latest date printed in the bundle (the page-batch run keeps the same on its own row)."""
+    await conn.execute(
+        "insert into app.case_processing (case_id, date_anchor) values (%s, %s)"
+        " on conflict (case_id) do update set date_anchor = excluded.date_anchor, updated_at = now()",
+        (case_id, anchor),
+    )
+
+
+async def page_event_times(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[int, int]:
+    """Milliseconds from the first file's upload to the first page cut and to the last page checked."""
+    cur = await conn.execute(
+        "with f as (select c.bundle_id, min(d.created_at) as began from app.cases c"
+        "  join app.documents d on d.bundle_id = c.bundle_id where c.id = %s group by c.bundle_id)"
+        " select coalesce(extract(epoch from min(p.created_at) - f.began) * 1000, 0)::bigint,"
+        " coalesce(extract(epoch from max(p.state_changed_at) filter (where p.state = 'checked') - f.began)"
+        "  * 1000, 0)::bigint"
+        " from f join app.pages p on p.bundle_id = f.bundle_id group by f.began",
+        (case_id,),
+    )
+    row = await cur.fetchone()
+    return (int(row[0]), int(row[1])) if row else (0, 0)
+
+
 @dataclass(frozen=True)
 class StreamPage:
     id: uuid.UUID
@@ -3359,6 +3390,7 @@ class StreamPage:
     original_state: str | None  # of the page it follows; None when there is none, or that page is set aside
     to_compare: bool  # read, and not yet compared with the pages before it
     failure: str | None  # what an extracted page failed with
+    drawn: bool  # it has its picture
 
 
 async def stream_pages(conn: AsyncConnection, case_id: uuid.UUID) -> list[StreamPage]:
@@ -3370,7 +3402,8 @@ async def stream_pages(conn: AsyncConnection, case_id: uuid.UUID) -> list[Stream
         " orig.state,"
         " a.word_count is not null and a.duplicate_checked_at is null and not p.quarantined and " + stored_by() + ","
         " case when a.read_failure is not null then 'ocr_failed'"
-        "  when a.extraction is null and a.reason = 'invalid_output' then 'extraction_failed' end"
+        "  when a.extraction is null and a.reason = 'invalid_output' then 'extraction_failed' end,"
+        " p.image_path is not null"
         " from app.pages p left join app.page_analysis a on a.page_id = p.id"
         " left join app.pages orig on orig.id = coalesce(p.superseded_by_page_id, p.duplicate_of_page_id)"
         "  and not orig.quarantined"
