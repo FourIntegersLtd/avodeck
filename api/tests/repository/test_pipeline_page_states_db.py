@@ -88,9 +88,7 @@ def test_a_new_page_is_cut(admin: psycopg.Connection, world: dict[str, uuid.UUID
 
 
 @pytest.mark.parametrize(("start", "target"), sorted(ALLOWED))
-def test_each_allowed_move(
-    admin: psycopg.Connection, world: dict[str, uuid.UUID], start: str, target: str
-) -> None:
+def test_each_allowed_move(admin: psycopg.Connection, world: dict[str, uuid.UUID], start: str, target: str) -> None:
     for step in PATH[start]:
         move(admin, world["page"], step)
     before = admin.execute("select state_changed_at from app.pages where id = %s", (world["page"],)).fetchone()
@@ -135,9 +133,7 @@ def test_only_the_worker_moves_a_page(
         move(conn, world["page"], "words_available")
 
 
-def test_existing_pages_get_a_state(
-    admin: psycopg.Connection, seed: Seed, world: dict[str, uuid.UUID]
-) -> None:
+def test_existing_pages_get_a_state(admin: psycopg.Connection, seed: Seed, world: dict[str, uuid.UUID]) -> None:
     """The function the migration filled existing rows with."""
     case, doc = world["case"], world["doc"]
     analysis = (
@@ -213,9 +209,7 @@ def test_revisions_are_numbered_in_turn_and_append_only(
             conn.execute("delete from app.processing_revisions")
 
 
-def test_a_stage_result_is_kept_once_for_a_page_stage_and_version(
-    worker_dsn: str, world: dict[str, uuid.UUID]
-) -> None:
+def test_a_stage_result_is_kept_once_for_a_page_stage_and_version(worker_dsn: str, world: dict[str, uuid.UUID]) -> None:
     insert = (
         "insert into app.page_stage_results (page_id, stage, stage_version, answer_ids) values (%s, 'zz_lane', 1, %s)"
     )
@@ -273,7 +267,7 @@ def test_no_new_column_holds_page_text(admin: psycopg.Connection, world: dict[st
         ("update app.facts set field_word_ids = %s::jsonb where id = %s", (f'{{"{words}": ["w1"]}}', fact)),
         ("update app.facts set field_word_ids = %s::jsonb where id = %s", (f'{{"drug": "{words}"}}', fact)),
         ("update app.facts set alternate_word_ids = %s::jsonb where id = %s", (f'{{"drug": [["{words}"]]}}', fact)),
-        ("update app.facts set conflict_word_ids = %s::jsonb where id = %s", (f'{{"drug": [{{"v": 1}}]}}', fact)),
+        ("update app.facts set conflict_word_ids = %s::jsonb where id = %s", ('{"drug": [{"v": 1}]}', fact)),
         ("update app.facts set needs_resolution = array[%s] where id = %s", (words, fact)),
         ("update app.cases set processing_state = %s where id = %s", (words, case)),
         ("update app.pages set state_reason = %s where id = %s", (words, page)),
@@ -415,7 +409,7 @@ def test_another_persons_read_does_not_make_a_fact_late(
 def test_nothing_changes_with_the_flag_off(
     admin: psycopg.Connection, worker_dsn: str, world: dict[str, uuid.UUID]
 ) -> None:
-    """The progressive pipeline alone sets `processing_state`; without it the existing pipeline's facts are as before."""
+    """Only the progressive pipeline sets `processing_state`; without it the existing pipeline's facts are as before."""
     case, page = world["case"], world["page"]
     add_word(admin, case, page)
     _read(admin, case, page, world["expert"])
@@ -446,9 +440,7 @@ def test_deleting_a_case_removes_every_new_row(
         "insert into app.fact_possible_duplicates (case_id, fact_id, other_fact_id) values (%s, %s, %s)",
         (case, first, second),
     )
-    admin.execute(
-        "insert into app.processing_revisions (case_id, number, hash) values (%s, 1, %s)", (case, "a" * 64)
-    )
+    admin.execute("insert into app.processing_revisions (case_id, number, hash) values (%s, 1, %s)", (case, "a" * 64))
     admin.execute("insert into app.page_stage_results (page_id, stage, stage_version) values (%s, 'zz', 1)", (page,))
     admin.execute("insert into app.page_regions (page_id, word_ids, reason) values (%s, '{w1}', 'no_fact')", (page,))
     with worker(worker_dsn, case) as conn:

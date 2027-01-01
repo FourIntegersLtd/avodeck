@@ -50,9 +50,7 @@ async def test_page_states_lists_each_page_and_counts(client_for: ClientFor, wor
     }
 
 
-async def test_the_failure_reason_is_not_in_the_response(
-    client_for: ClientFor, world: dict[str, uuid.UUID]
-) -> None:
+async def test_the_failure_reason_is_not_in_the_response(client_for: ClientFor, world: dict[str, uuid.UUID]) -> None:
     client = await client_for(world["expert"])
     response = await client.get(f"/v1/cases/{world['case']}/page-states")
     assert response.status_code == 200

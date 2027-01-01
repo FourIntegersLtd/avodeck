@@ -49,9 +49,7 @@ async def person(dsn: str, who: uuid.UUID) -> AsyncIterator[AsyncConnection]:
 
 
 @pytest.mark.anyio
-async def test_advancing_a_page_moves_it_and_raises_the_revision(
-    worker_dsn: str, world: dict[str, uuid.UUID]
-) -> None:
+async def test_advancing_a_page_moves_it_and_raises_the_revision(worker_dsn: str, world: dict[str, uuid.UUID]) -> None:
     from app.core.contracts import page_states as contract
 
     case, page = world["case"], world["page"]
@@ -103,9 +101,7 @@ async def test_the_processing_state_is_set_without_touching_the_status(
 
 
 @pytest.mark.anyio
-async def test_two_changes_at_once_get_two_revision_numbers(
-    worker_dsn: str, world: dict[str, uuid.UUID]
-) -> None:
+async def test_two_changes_at_once_get_two_revision_numbers(worker_dsn: str, world: dict[str, uuid.UUID]) -> None:
     from app.core.contracts import page_states as contract
 
     case = world["case"]
@@ -121,9 +117,7 @@ async def test_two_changes_at_once_get_two_revision_numbers(
 
 
 @pytest.mark.anyio
-async def test_a_locked_revision_cannot_move(
-    api_dsn: str, worker_dsn: str, world: dict[str, uuid.UUID]
-) -> None:
+async def test_a_locked_revision_cannot_move(api_dsn: str, worker_dsn: str, world: dict[str, uuid.UUID]) -> None:
     from app.core.contracts import page_states as contract
 
     case = world["case"]
