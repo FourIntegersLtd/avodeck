@@ -21,6 +21,7 @@ from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.db import Database
 from app.features.pipeline.paths import word_purpose
 from tests.fixtures.stub_facts import LEFT, PAGE_HEIGHT, PAGE_WIDTH, TOP, expected_facts, load_stub_facts
+from tests.support.page_versions import read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -76,7 +77,7 @@ async def test_someone_without_access_gets_404(client_for: Any, world: dict[str,
 async def test_after_the_read_every_word_comes_back_with_its_box(client_for: Any, world: dict[str, Any]) -> None:
     client = await client_for(world["expert"])
     assert (
-        await client.post(f"/v1/cases/{world['case']}/pages/118/read", json={"dwell_seconds": 9})
+        await client.post(f"/v1/cases/{world['case']}/pages/118/read", json=read_body(world["case"], 118, 9))
     ).status_code == 200
     response = await client.get(words_url(world))
     assert response.status_code == 200, response.text
@@ -104,6 +105,6 @@ async def test_a_typed_out_word_has_no_box(
         (page_id, world["case"], sealed),
     )
     client = await client_for(world["expert"])
-    await client.post(f"/v1/cases/{world['case']}/pages/118/read", json={"dwell_seconds": 9})
+    await client.post(f"/v1/cases/{world['case']}/pages/118/read", json=read_body(world["case"], 118, 9))
     words = (await client.get(words_url(world))).json()["words"]
     assert words[-1] == {"word_id": "t1", "text": "Typed", "box": None}

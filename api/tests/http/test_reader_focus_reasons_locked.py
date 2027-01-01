@@ -15,6 +15,7 @@ import psycopg
 import pytest
 
 from tests.http.test_reader_focus_piles_routes import aconn, app, base, serve, storage, world  # noqa: F401
+from tests.support.page_versions import read_body
 
 pytestmark = pytest.mark.anyio
 
@@ -70,7 +71,7 @@ async def test_the_reasons_open_for_that_page_and_person_once_the_read_is_record
     client_for: Any, raised: dict[str, Any]
 ) -> None:
     client = await client_for(raised["expert"])
-    assert (await client.post(f"{base(raised)}/pages/1/read", json={"dwell_seconds": 9})).status_code == 200
+    assert (await client.post(f"{base(raised)}/pages/1/read", json=read_body(raised["case"], 1, 9))).status_code == 200
     entries = await listed(client, raised)
     first = entries[1]
     term = str(raised["term"])
@@ -122,7 +123,7 @@ async def test_reading_through_the_entry_opens_them_too(
 
 async def test_one_persons_read_opens_nothing_for_another(client_for: Any, raised: dict[str, Any]) -> None:
     expert = await client_for(raised["expert"])
-    assert (await expert.post(f"{base(raised)}/pages/1/read", json={"dwell_seconds": 9})).status_code == 200
+    assert (await expert.post(f"{base(raised)}/pages/1/read", json=read_body(raised["case"], 1, 9))).status_code == 200
     for who in ("assistant", "viewer"):
         got = await (await client_for(raised[who])).get(f"{base(raised)}/entries")
         assert got.status_code == 200, who

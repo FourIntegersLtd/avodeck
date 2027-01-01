@@ -23,6 +23,7 @@ import httpx
 import psycopg
 import pytest
 
+from tests.support import page_versions
 from tests.support.auth import APP_ORIGIN, CSRF_HEADER, AuthAdmin, add_csrf, cookie_header
 from tests.support.db import ClientFor
 from tests.support.local_supabase import (
@@ -104,7 +105,9 @@ def anyio_backend() -> str:
 @pytest.fixture(scope="session")
 def test_database_dsns() -> dict[str, str]:
     """TEST_DATABASE_* from the environment, else this checkout's own local Supabase (`supabase status`)."""
-    return _dsns()
+    dsns = _dsns()
+    page_versions.ADMIN_DSN = dsns["TEST_DATABASE_ADMIN_URL"]
+    return dsns
 
 
 @pytest.fixture(scope="session")
