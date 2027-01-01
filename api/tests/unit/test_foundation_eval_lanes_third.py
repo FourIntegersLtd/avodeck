@@ -28,7 +28,7 @@ def paid(tmp_path: Path, name: str, inner: Any, carried: float = 0.0, saved: str
 
 
 def charged(capped: Any) -> float:
-    return sum(x["pounds"] for x in [*capped.records, *capped.failed])
+    return float(sum(x["pounds"] for x in [*capped.records, *capped.failed]))
 
 
 # --- 1: a resume that stops at once loses nothing -------------------------------------------------------
