@@ -43,7 +43,7 @@ Statuses: not started, running, in review, merged, blocked.
 | P1a page versions and obligation tables | `slice/a-page-versions` | pipeline-owner, foundation-owner for the named files | none | running (cloud session started 2027-01-01) |
 | P2a screening measurement | `slice/a-focus-marks` | pipeline-owner | none | merged (PR #504, `21875331`) |
 | P1b version-bound reads | `slice/b-version-reads` | reader-owner | P1a (stacked) | running (cloud session started 2027-01-01) |
-| P1c obligations contract and blind-read gate | `slice/0-obligations-contract` | foundation-owner | P1b | not started |
+| P1c obligations contract and blind-read gate | `slice/0-obligations-contract` | foundation-owner | P1b | running (cloud session started 2027-01-01) |
 | P1d report check behind the flag | `slice/f-obligations-check` | report-owner | P1c | not started |
 | P2b run identity | `slice/a-focus-runs` | pipeline-owner | P1a (stacked) | in review (PR #507, merges after P1a) |
 | P2c per-issue contract and `ai_positive` writer | `slice/a-issue-contract` | pipeline-owner | P1c, P2a, P2b, P4a, P4b | not started |
