@@ -222,6 +222,7 @@ async def process(ctx: JobContext, services: PipelineServices) -> None:
     async with ctx.transaction() as conn:
         if (await repo.case_progress(conn, ctx.case_id))[0] is not None:
             await ingest._advance(conn, ctx.case_id, "checking")
+    await service._link_pages(ctx, services)  # a run that stopped before linking left nothing to extract
     if extracted:
         await service._suggest_quarantine(ctx, services)
     await service._run_steps(ctx, services, service.STEPS[3:])  # copies left over, gaps, missing documents

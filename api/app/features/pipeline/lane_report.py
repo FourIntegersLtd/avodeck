@@ -4,7 +4,9 @@ Nothing in the app calls `summarise`: the evaluation does (work package P1h).
 
 A page's report is `{"failed", "lane_reached", "lanes": [{"lane", "action", "reasons", "groups", "facts", "added",
 "regions_raised", "regions_open", "sweep_recovered", "sweep_answer_ids", "flagged"}]}`; `from_rows` builds it from
-the page's rows. Sweep recall against gold misses needs the gold set: `flagged` (word ids the sweep raised) and
+the page's rows. Only the rows of each page's current reading count
+(`repo.lane_result_rows`). Sweep recall against gold misses needs the gold set: `flagged` (word ids the sweep raised)
+and
 `sweep_answer_ids` (which facts the sweep's question produced, by `facts.answer_ids`) are what it is worked out
 from."""
 
@@ -17,7 +19,7 @@ from typing import Any
 _GROUPS = {"check_failure": ("check_failure",), "qa_risk": ("qa", "risk"), "sweep": ("sweep",)}
 
 
-_NO_ANSWER = {"provider_error", "schema", "truncated"}
+_NO_ANSWER = {"provider_error", "schema", "truncated", "refused", "refused_with_candidates"}
 _LANE = (
     "lane",
     "action",
@@ -33,7 +35,12 @@ _LANE = (
 
 def from_rows(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """One report for each page row (`extract`, `extract_failed`) of `page_stage_results`, in the rows' order, with
-    the lane rows of the same page and stage version. The enum arrays may be read as `text[]`."""
+    the lane rows of the same page and stage version. The enum arrays may be read as `text[]`. Rows of an earlier
+    reading of a page are left out."""
+    current: dict[Any, int] = {}
+    for r in rows:
+        current[r["page_id"]] = max(current.get(r["page_id"], 1), r.get("reading", 1))
+    rows = [r for r in rows if r.get("reading", 1) == current[r["page_id"]]]
     read = {(r["page_id"], r["stage_version"]) for r in rows if r["lane"] is None and not r["failed"]}
     rows = [r for r in rows if not (r["stage"].endswith("_failed") and (r["page_id"], r["stage_version"]) in read)]
     lanes: dict[tuple[Any, int, bool], list[Mapping[str, Any]]] = {}
