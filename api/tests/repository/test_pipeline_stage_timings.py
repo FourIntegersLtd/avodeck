@@ -25,7 +25,8 @@ from tests.repository.test_pipeline_batches_job import (
     recordings,  # noqa: F401
     storage,  # noqa: F401
 )
-from tests.repository.test_pipeline_fanout_support import World, world as run_world
+from tests.repository.test_pipeline_fanout_support import PAGES as WORLD_PAGES
+from tests.repository.test_pipeline_fanout_support import world as run_world
 from tests.repository.test_pipeline_focus_scores_table import world
 from tests.support.seed import Seed
 
@@ -45,7 +46,12 @@ def row(w: dict[str, uuid.UUID], **extra: Any) -> dict[str, Any]:
 
 
 async def test_a_finished_stage_writes_one_row_with_its_counts(
-    admin: psycopg.Connection, api_db: Database, worker_dsn: str, auth_env: dict[str, str], seed: Seed, storage: Any
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: Any,  # noqa: F811
 ) -> None:
     async with run_world(
         admin=admin, api_db=api_db, worker_dsn=worker_dsn, auth_env=auth_env, seed=seed, storage=storage
@@ -59,12 +65,17 @@ async def test_a_finished_stage_writes_one_row_with_its_counts(
         ).fetchall()
     assert [r[0] for r in rows] == ["split", "ocr"]
     ocr = rows[1]
-    assert (ocr[1], ocr[4], ocr[5]) == (PAGES, "ok", w.ctx.attempt)
+    assert (ocr[1], ocr[4], ocr[5]) == (WORLD_PAGES, "ok", w.ctx.attempt)
     assert ocr[2] >= 0 and ocr[3] is not None
 
 
 async def test_a_failed_stage_is_recorded_with_its_outcome(
-    admin: psycopg.Connection, api_db: Database, worker_dsn: str, auth_env: dict[str, str], seed: Seed, storage: Any
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: Any,  # noqa: F811
 ) -> None:
     errors: dict[int, Exception] = {3: OcrFailed("http_422")}
     async with run_world(
@@ -76,7 +87,7 @@ async def test_a_failed_stage_is_recorded_with_its_outcome(
         pages, outcome = admin.execute(
             "select pages, outcome from app.stage_timings where job_id = %s and stage = 'ocr'", (w.ctx.job_id,)
         ).fetchone() or (None, None)
-    assert pages == PAGES and outcome in {"ok", "failed"}
+    assert pages == WORLD_PAGES and outcome in {"ok", "failed"}
     assert admin.execute("select count(*) from app.stage_timings where job_id = %s", (w.ctx.job_id,)).fetchone() == (2,)
 
 
@@ -102,9 +113,10 @@ async def test_batch_children_add_up_to_the_run(
             ).fetchall()
         )
         assert got["ocr"] == got["sort"] == PAGES
-        assert admin.execute(
+        (written,) = admin.execute(
             "select count(*) from app.stage_timings where job_id = any(%s)", (kids,)
-        ).fetchone()[0] >= len(kids)  # type: ignore[index]
+        ).fetchone() or (0,)
+        assert written >= len(kids)
         tail = {r[0] for r in admin.execute("select stage from app.stage_timings where job_id = %s", (parent_of(h),))}
         assert {"duplicates", "missing"} <= tail
         sort_calls = admin.execute(
