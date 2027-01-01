@@ -829,6 +829,8 @@ order by max(t.finished_at);
 | created_at | When |
 
 ### page_stage_results
+What the model readers did with each reading of a page. When a page's words are read again, or the expert asks for it to be extracted again, its rows are removed and the page is read afresh.
+
 | Field | In plain words |
 |---|---|
 | page_id | The page |
