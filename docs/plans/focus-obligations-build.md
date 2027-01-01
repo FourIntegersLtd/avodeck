@@ -3,7 +3,7 @@
 The single source of truth for building the review-obligation model agreed in `docs/focus-filter-ninth-review.md` (the corrected PR 1 plan) and the later stages agreed in the fifth to seventh rounds (`docs/focus-filter-fifth-review.md` section E, `docs/focus-filter-sixth-review.md` sections A, B and D, `docs/focus-filter-seventh-review.md` sections B to E). Update it after every merge. If you have lost the context, read this file and carry on from the status lines.
 
 - The parent session (Opus 5.6, on the founder's laptop) plans, dispatches, reviews, fixes small findings and merges. It writes no slice code.
-- Each package is one cloud session on Sonnet 5.6 (`claude-sonnet-5-6`; the parent checks the model the session reports) on its own branch, created from the build branch `build/focus-obligations`. At most four at once.
+- Each package is one cloud session on Sonnet 5.6 (`claude-sonnet-5-6`; the parent checks the model the session reports) on its own branch, created from the build branch `build/focus-obligations`. Five to seven at once (founder, 2027-01-01). Each PR gets its own review parent, a cloud session on Opus 5.6 that follows `focus-obligations-briefs/REVIEW.md`; only the main parent edits this file.
 - Packages merge into `build/focus-obligations` with merge commits. Full CI runs once, on the final PR from the build branch to `main`.
 - Everything new sits behind `FOCUS_OBLIGATIONS` (cell config, default off) until stage 6 removes the old path.
 - Full briefs are in `docs/plans/focus-obligations-briefs/`. A later package's brief is written by the parent when the package is unblocked, because it depends on what was merged before it.
@@ -26,11 +26,13 @@ The single source of truth for building the review-obligation model agreed in `d
 4. **Served receipt is in the request transaction** (ninth review 3.1): no receipt, no read (409). `POST .../read` needs `source_version_id` (422 if not this page's).
 5. **The AI writes no obligation in stage 1.** The `ai_positive` writer arrives in stage 2 with the per-issue contract and run identity. Stale results (claim text version differs from current) are `stale`, not `read`, and re-queued (ninth review 5).
 6. **No cap on issues per case.** Issues are screened in groups of at most ten (ninth review 6.4). Batch sizes are token-counted, never a constant (6.1, 6.2). Production limiter and cap values are set after the benchmark, not before.
-7. **Migration numbers.** Pipeline `0168`, `0169`, `0170`; reader `0244`; foundation purge order `9024` (`9023` is taken). Report takes the next free number in its range. Setup's range is full above `0399`; P3a takes `0386` (free, and after every migration that shaped `focus_terms`; `--include-all` applies it on a database that already ran `0390` to `0399`). Check `ls supabase/migrations` before writing one.
+7. **Migration numbers** (changed 2027-01-01: `build/pipeline-v4` holds `0168` to `0174`, `0244`, `0245`, `0623` and `9024` to `9027`). P1a `0180`, `0181`, `0182`; P2a `0183`; P2b `0184`; P2c `0185` if needed; P1b `0250`; P1c `9030`. Report takes `0630` if it needs one. P3a keeps `0386`: setup's range is full above `0399`, and it runs after every migration that shaped `focus_terms`. P1a and P2a were written with the old numbers and are renumbered in review. Where a section below gives an older number, this list wins. Check `ls supabase/migrations` and the v4 branch before writing one.
 8. **Foundation paths.** `api/app/core/**` (contracts, config, crypto, ai), `packs/**`, `evals/**`, `scripts/**`, `90??` migrations and `api/tests/{guards,fixtures,support}/**` belong to foundation-owner. A slice package that needs a foundation file lists that file by name in its brief and acts as foundation-owner for that file only.
 9. **Pre-read neutrality** (seventh review C.1). Before the named expert's read the API returns, and the screen shows, only the band ("to read" or "other pages") and the page number: never the issue, origin or grade. Every string uses an i18n key; copy follows `docs/spec/glossary.md`.
 
-10. **P3a keeps the snapshot to one entry per distinct word per issue** (parent decision, 2027-01-01). `focus_terms` rows are per topic; `focus_versions.snapshot.terms` still lists each ticked word once per issue, taking the row first in pack order with its attributes, so the word search and every raise are unchanged. Per-row raises come with P3b and P5a.
+10. **P3a keeps the snapshot to one entry per distinct word per issue** (parent decision, 2027-01-01). `focus_terms` rows are per topic; `focus_versions.snapshot.terms` still lists each ticked word once per issue, taking the row first in pack order with its attributes, so the word search and every raise are unchanged. Per-row raises come with P3b and P5b.
+11. **Stacking and splits** (parent decisions, 2027-01-01). P1b and P2b start from P1a's branch before it merges. P4a is split: P4a is the request shape and limiter, P4b the pure batch sizer; P2c wires both. P5a is split: P5a is the pack settings, P5b the appendix rows.
+12. **`ai_screening` defaults** (parent decision, 2027-01-01). A pack without the block gets the defaults; a block that is present and wrong fails to load with a clear error. This replaces "a pack without the settings fails" in P5a below.
 
 ## Stages and packages
 
@@ -39,21 +41,23 @@ Statuses: not started, running, in review, merged, blocked.
 | Package | Branch | Owner | Needs | Status |
 |---|---|---|---|---|
 | P1a page versions and obligation tables | `slice/a-page-versions` | pipeline-owner, foundation-owner for the named files | none | running (cloud session started 2027-01-01) |
-| P2a screening measurement | `slice/a-focus-marks` | pipeline-owner | none (migration `0171` if needed) | running (cloud session started 2027-01-01) |
-| P1b version-bound reads | `slice/b-version-reads` | reader-owner | P1a | not started |
+| P2a screening measurement | `slice/a-focus-marks` | pipeline-owner | none | running (cloud session started 2027-01-01) |
+| P1b version-bound reads | `slice/b-version-reads` | reader-owner | P1a (stacked) | running (cloud session started 2027-01-01) |
 | P1c obligations contract and blind-read gate | `slice/0-obligations-contract` | foundation-owner | P1b | not started |
 | P1d report check behind the flag | `slice/f-obligations-check` | report-owner | P1c | not started |
-| P2b run identity | `slice/a-focus-runs` | pipeline-owner | P1a | not started |
-| P2c per-issue contract and `ai_positive` writer | `slice/a-issue-contract` | pipeline-owner | P1c, P2a, P2b | not started |
+| P2b run identity | `slice/a-focus-runs` | pipeline-owner | P1a (stacked) | running (cloud session started 2027-01-01) |
+| P2c per-issue contract and `ai_positive` writer | `slice/a-issue-contract` | pipeline-owner | P1c, P2a, P2b, P4a, P4b | not started |
 | P3a term model | `slice/c-term-model` | setup-owner, foundation-owner for packs | none | running (cloud session started 2027-01-01) |
 | P3b status model and pre-read bands | `slice/0-status-bands` | foundation-owner (contract), reader-owner (screen) | P1d, P3a | not started |
-| P4a request shape, limiter and batch sizer | `slice/0-batch-sizer` | foundation-owner (`core/ai`), pipeline-owner (batches) | P2a, P2c | not started |
-| P5a pack settings and appendix rows | `slice/0-screening-pack` | foundation-owner (packs), report-owner (appendix) | P2c, P3b | not started |
-| P6a remove the old coverage path and flag | `slice/f-remove-coverage` | report-owner, foundation-owner for the flag | P1d, P3b, P5a | not started |
+| P4a request shape and limiter | `slice/0-request-shape` | foundation-owner | none | running (cloud session started 2027-01-01) |
+| P4b batch sizer | `slice/a-batch-sizer` | pipeline-owner | none | running (cloud session started 2027-01-01) |
+| P5a pack settings | `slice/0-screening-pack` | foundation-owner | none | running (cloud session started 2027-01-01) |
+| P5b appendix rows | `slice/f-screening-appendix` | report-owner | P2c, P3b, P5a | not started |
+| P6a remove the old coverage path and flag | `slice/f-remove-coverage` | report-owner, foundation-owner for the flag | P1d, P3b, P5b | not started |
 | P7a spot check on recorded answers | `slice/0-spot-check` | foundation-owner | P2c | not started |
-| Benchmark (founder gate) | none | parent | P4a | not started |
+| Benchmark (founder gate) | none | parent | P2c, P4a, P4b | not started |
 
-P1a and P2a start first and in parallel. P3a is independent and may start as a third session. P1b to P1d run one after another because each changes a table or contract the next reads.
+P1c and P1d follow P1b in order, because each changes a table or contract the next reads; each may be stacked on the one before once its code is pushed.
 
 ### Stage 1: obligations foundation (ninth review, sections 1 to 5 and 7)
 
