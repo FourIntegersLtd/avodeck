@@ -301,7 +301,7 @@ def _spent_over(state: Mapping[str, Any]) -> tuple[int, int]:
     not finish; one still waiting for the second lane has cost it nothing."""
     if state.get("read") is None:
         return len(state.get("pages") or {}), len(state.get("pages") or {})
-    paid = set(state.get("paid_for", state["read"]))
+    paid = set(state.get("asked", state.get("paid_for", state["read"])))
     return len(paid), len(paid - set(state.get("not_finished") or ()))
 
 
