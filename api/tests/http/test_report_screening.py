@@ -41,7 +41,7 @@ from tests.http.test_report_focus_scope import (
     world,
 )
 from tests.support.db import ClientFor
-from tests.support.focus import add_focus_issue
+from tests.support.focus import add_focus_issue, add_focus_version
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -392,15 +392,21 @@ def grade_issues(screen: Screen, run: uuid.UUID, no: int, grades: dict[uuid.UUID
 
 
 def second_issue(screen: Screen) -> uuid.UUID:
-    return add_focus_issue(screen.admin, screen.w.case, number=2, text="Whether the referral was late")
+    first = screen.issue()
+    second = add_focus_issue(
+        screen.admin, screen.w.case, number=2, text="Whether the referral was late", status="confirmed"
+    )
+    issues = [{"id": str(i), "number": n, "text": "zz"} for n, i in enumerate((first, second), start=1)]
+    add_focus_version(screen.admin, screen.w.case, 2, screen.w.expert, {"issues": issues, "terms": []})
+    return second
 
 
 @pytest.mark.usefixtures("obligations_on")
 async def test_the_served_appendix_groups_unopened_may_pages_by_issue_and_counts_each_once(
     client_for: ClientFor, worker_db: Database, screen: Screen, reads: Reads, app: FastAPI
 ) -> None:
-    run = screen.run()
     first, second = screen.issue(), second_issue(screen)
+    run = screen.run()
     grade_issues(screen, run, 3, {first: "may", second: "may"})
     grade_issues(screen, run, 2, {first: "none", second: "may"})  # page 2 was read
     async with worker_db.job(screen.w.case) as conn:
