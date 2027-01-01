@@ -13,7 +13,7 @@ import pytest
 
 from app.core.config import LaneConfig, LaneSettings
 from app.core.packs import default_library
-from app.features.pipeline import lanes, merge, repo, steplog, sweep, sweep_ask
+from app.features.pipeline import lane_rules, lanes, merge, repo, steplog, sweep, sweep_ask
 from app.features.pipeline.lane_types import Candidate, FieldValue, PointedFact
 from tests.support.packs import LAUNCH
 from tests.unit.test_pipeline_lane_router_fixes_unit import pointed, words_of
@@ -384,3 +384,19 @@ async def test_a_sweep_that_finds_one_fact_while_poor_ones_fold_reports_it(monke
     await run.lane_on(1, page, {"page_no": 1, "source_type": None, "facts": [], "entries": []})
     assert len(page.facts) == 1
     assert (page.report[-1]["added"], page.report[-1]["sweep_recovered"]) == (1, 1)
+
+
+# --- a short task inside a longer one ----------------------------------------------------------------
+
+
+def test_one_instruction_of_a_task_that_spans_several_is_kept() -> None:
+    pack = default_library().combine(*LAUNCH.codes)
+    rules, date_of = lane_rules.adapt(pack.extraction_rules()), merge.date_reader(pack)
+    wide = fact("task", (1, 2, 3, 4), description=("Book bloods and send referral", (1, 2, 3, 4)))
+    swept = replace(
+        fact("task", (3, 4), description=("send referral", (3, 4)), answer="a2"), field_refused=True
+    )  # its done_on was refused
+    for answers in (([wide], [swept]), ([swept], [wide])):
+        assert sorted(merge.merge_page(answers, rules, ORDER, date_of).facts, key=repr) == sorted(
+            (wide, swept), key=repr
+        )
