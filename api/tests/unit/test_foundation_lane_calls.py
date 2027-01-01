@@ -110,6 +110,10 @@ class NoDatabase:
         raise AssertionError("the database was used")
 
 
+def no_database() -> Any:
+    return NoDatabase()
+
+
 def pack() -> Any:
     return default_library().combine(*LAUNCH.codes)
 
@@ -117,14 +121,13 @@ def pack() -> Any:
 async def test_lane_3_without_a_picture_sends_nothing() -> None:
     model = ScriptedBedrock([response({})])
     kit = AiKit(cell(**lanes(3)), model)
+    raw: Any = b"raw"
     with pytest.raises(TypeError):
-        await kit.run_detached(NoDatabase(), uuid.uuid4(), task("lane3"), pack=pack(), text="x", job_id=uuid.uuid4())
+        await kit.run_detached(no_database(), uuid.uuid4(), task("lane3"), pack=pack(), text="x", job_id=uuid.uuid4())
     with pytest.raises(TypeError):
-        await kit.run(NoDatabase(), task("lane3"), pack=pack(), text="x", case_id=uuid.uuid4())
+        await kit.run(no_database(), task("lane3"), pack=pack(), text="x", case_id=uuid.uuid4())
     with pytest.raises(TypeError):
-        await kit.run_image_detached(
-            NoDatabase(), uuid.uuid4(), task("lane3"), b"raw", pack=pack(), job_id=uuid.uuid4()
-        )
+        await kit.run_image_detached(no_database(), uuid.uuid4(), task("lane3"), raw, pack=pack(), job_id=uuid.uuid4())
     assert model.requests == []
 
 
@@ -134,7 +137,7 @@ async def test_lane_3_with_a_picture_changed_after_masking_sends_nothing() -> No
     object.__setattr__(picture, "data", picture.data + b"x")
     with pytest.raises(TypeError):
         await AiKit(cell(**lanes(3)), model).run_image_detached(
-            NoDatabase(), uuid.uuid4(), task("lane3"), picture, pack=pack(), job_id=uuid.uuid4()
+            no_database(), uuid.uuid4(), task("lane3"), picture, pack=pack(), job_id=uuid.uuid4()
         )
     assert model.requests == []
 
@@ -144,7 +147,7 @@ async def test_a_lane_task_is_not_run_on_a_held_connection(method: str) -> None:
     """The reservation must commit before the call, or no other process sees it."""
     model = ScriptedBedrock([response({})])
     kit = AiKit(cell(**lanes(1)), model)
-    args: tuple[Any, ...] = (NoDatabase(), task("lane1"))
+    args: tuple[Any, ...] = (no_database(), task("lane1"))
     if method == "run_image":
         args = (*args, masked_image())
     extra: dict[str, Any] = {} if method == "run_image" else {"text": "x"}
@@ -157,7 +160,7 @@ async def test_a_lane_task_is_not_run_on_a_held_connection(method: str) -> None:
 
 
 def request(thinking: str | None = None) -> ModelRequest:
-    extra = {} if thinking is None else {"thinking": thinking}
+    extra: dict[str, Any] = {} if thinking is None else {"thinking": thinking}
     return ModelRequest(model_id="anthropic.claude-x", system="s", context={}, text="t", schema=SCHEMA, **extra)
 
 
