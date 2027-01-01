@@ -117,6 +117,20 @@ async def test_try_again_on_a_stopped_reconcile_puts_back_that_job_alone(
     assert (row(h, job)[0], row(h, old)[0]) == ("queued", "failed")
 
 
+async def test_try_again_pressed_twice_never_puts_back_an_older_job_that_reads_pages(
+    h: Harness,  # noqa: F811
+    focus_on: None,  # noqa: F811
+) -> None:
+    """A second press, or a second tab: the compare is queued by then, and the bundle job shown is done."""
+    await stale_basis(h)
+    old = await failed_job(h, "process_bundle", "job_error")
+    h.admin.execute("update app.jobs set created_at = created_at - interval '1 day' where id = %s", (old,))
+    job = await failed_job(h, "compare_copies", "job_error")
+    assert await retry(h) == {"requeued": 1}
+    assert await retry(h) == {"requeued": 0}
+    assert (row(h, job)[0], row(h, old)[0]) == ("queued", "failed")
+
+
 async def test_try_again_on_a_failed_bundle_job_still_puts_back_every_failed_job(
     h: Harness,  # noqa: F811
     focus_on: None,  # noqa: F811
