@@ -11,6 +11,7 @@ drop function if exists app.record_page_moves(uuid[]);
 drop function if exists app.record_region_changes(uuid[]);
 drop trigger if exists facts_revision_lock on app.facts;
 drop function if exists app.facts_revision_lock();
+drop function if exists app.lock_bundle_revisions();
 drop trigger if exists facts_resolution_guard on app.facts;
 drop function if exists app.facts_resolution_guard();
 drop function if exists app.fact_resolution_settled(uuid, text);
