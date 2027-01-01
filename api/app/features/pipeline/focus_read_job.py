@@ -26,8 +26,9 @@ Logs hold ids and the kind of error only (rule 6).
 from __future__ import annotations
 
 import logging
+import time
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
@@ -42,13 +43,14 @@ from app.core.contracts.focus import (
     focus_issues,
     on_for_case,
     queue_focus_reading,
+    route_runs,
     version_settings,
 )
 from app.core.errors import ProcessingPaused
 from app.core.jobs import JobContext, checkout_cap
-from app.features.pipeline import extract, focus_raises_repo, focus_read, focus_read_repo, focus_repo, repo
+from app.features.pipeline import extract, focus_raises_repo, focus_read, focus_read_repo, focus_repo, repo, steplog
 from app.features.pipeline.focus_read import BatchRead, Item
-from app.features.pipeline.focus_read_repo import Claim
+from app.features.pipeline.focus_read_repo import BatchCost, Claim
 from app.features.pipeline.focus_repo import EntryRow
 from app.features.pipeline.focus_text import open_words, words_of
 from app.features.pipeline.service import bounded
@@ -67,6 +69,26 @@ def _note_model(event: UsageEvent) -> None:
     """The kit calls this in the task that asked, so batches asked at the same time do not mix."""
     if event.task_id == focus_read.TASK_ID:
         _answered_by.set(event.model_id)
+
+
+async def _measure(ctx: JobContext, write: Callable[[AsyncConnection], Awaitable[object]]) -> None:
+    """Writes a measurement in a transaction of its own. One that cannot be written never fails the job."""
+    try:
+        async with ctx.transaction() as conn:
+            await write(conn)
+    except Exception as exc:
+        log.warning("a focus measurement was not written for case %s: %s", ctx.case_id, type(exc).__name__)
+
+
+async def _mark_sorted(ctx: JobContext, version: int) -> None:
+    """`sorted_at`: when the sort this read follows finished, from the records of the searches it ran."""
+
+    async def write(conn: AsyncConnection) -> None:
+        runs = await route_runs(conn, ctx.case_id, version)
+        if done := [run.finished_at for run in runs if run.route != "ai_read" and run.finished_at is not None]:
+            await focus_read_repo.mark(conn, ctx.job_id, "sorted_at", max(done))
+
+    await _measure(ctx, write)
 
 
 class _Stop:
@@ -103,6 +125,8 @@ async def read_focus_entries(ctx: JobContext) -> None:
         waiting = await focus_read_repo.to_ask(conn, ctx.case_id, version.id, ctx.job_id) if asked else set()
         rows = [r for r in await focus_repo.entries_to_score(conn, ctx.case_id) if r.entry_id in waiting]
 
+    await _mark_sorted(ctx, version.version)
+    wordless: set[uuid.UUID] = set()
     kit = services.kit
     if kit is None and rows:
         log.warning("no AI read for case %s: no model in this cell", ctx.case_id)
@@ -115,11 +139,17 @@ async def read_focus_entries(ctx: JobContext) -> None:
         return pii.strip(text, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth).text
 
     async def ask(
-        model: AiKit, items: Sequence[Item], models: dict[uuid.UUID, str], sent: set[uuid.UUID], billed: set[uuid.UUID]
+        model: AiKit,
+        items: Sequence[Item],
+        models: dict[uuid.UUID, str],
+        sent: set[uuid.UUID],
+        billed: set[uuid.UUID],
+        estimates: list[int],
     ) -> Mapping[str, Any]:
         _answered_by.set(None)
         ids = [item.entry_id for item in items]
         text = focus_read.request_text(issues, items, strip)
+        estimates.append((len(task.system) + len(text)) // 4)  # seventh review D.2: a rough count, no tokeniser
         sent.update(ids)
         try:
             answer = await model.run_detached(
@@ -152,6 +182,8 @@ async def read_focus_entries(ctx: JobContext) -> None:
             async with ctx.transaction() as conn:
                 stop.now = stop.now or not await _wanted(conn, ctx.case_id, version.id)
                 items = [] if stop.now else await _items(conn, ctx.case_id, services, batch)
+                if not stop.now:
+                    wordless.update({row.entry_id for row in batch} - {item.entry_id for item in items})
                 if with_words := {item.entry_id for item in items}:
                     claim = await focus_read_repo.claim(
                         conn,
@@ -164,7 +196,26 @@ async def read_focus_entries(ctx: JobContext) -> None:
                     claims.append(claim.batch_id)
                     items = [item for item in items if item.entry_id in claim.entry_ids]
             if items:
-                done = await focus_read.read_batch(lambda some: ask(kit, some, models, sent, billed), items, reasons)
+                estimates: list[int] = []
+                started = time.monotonic()
+                with steplog.batch_usage(()) as used, steplog.call_cost() as cost:
+                    done = await focus_read.read_batch(
+                        lambda some: ask(kit, some, models, sent, billed, estimates), items, reasons
+                    )
+                spent = BatchCost(
+                    batch_id=claim.batch_id,
+                    entries=len(items),
+                    issues=len(issues),
+                    calls=used.calls,
+                    input_tokens=used.input_tokens if used.calls else None,
+                    output_tokens=used.output_tokens if used.calls else None,
+                    thinking_tokens=None,  # no model client reports them; thinking is switched off
+                    estimated_input_tokens=sum(estimates),
+                    limiter_wait_ms=int(cost.wait_s * 1000),
+                    rate_limited=cost.rate_limited,
+                    wall_ms=int((time.monotonic() - started) * 1000),
+                )
+                await _measure(ctx, lambda conn: focus_read_repo.store_usage(conn, ctx.job_id, spent))
                 stop.after(done)
         if done.paused is not None:
             log.warning("a batch of entries has no AI read for case %s: %s", ctx.case_id, done.paused)
@@ -183,6 +234,8 @@ async def read_focus_entries(ctx: JobContext) -> None:
             )
             await focus_raises_repo.lock_run(conn, version.id, "ai_read")  # batches stored together count each other
             await record(conn)
+        if done.reads:
+            await _measure(ctx, lambda conn: focus_read_repo.mark(conn, ctx.job_id, "first_ai_answer_at"))
         finished += 1
         await ctx.progress(min(99, 100 * finished // len(todo)), step="focus")
 
@@ -201,14 +254,24 @@ async def read_focus_entries(ctx: JobContext) -> None:
     ctx.limit_checkouts(cap)
     if kit is not None:
         kit.usage_hooks.append(_note_model)
+        steplog.tap_usage(kit)
+        steplog.tap_limiter(kit)
     try:
         await bounded(todo, one, min(AT_ONCE, cap, kit.primary_limits.concurrency if kit else 1))
         async with ctx.transaction() as conn:
             latest = await current_focus_version(conn, ctx.case_id)
-            if latest is not None and latest.id == version.id:  # else the newer version has its own sort and read
+            current_version = latest is not None and latest.id == version.id
+            if current_version:  # else the newer version has its own sort and read
                 await focus_read_repo.lift(conn, ctx.case_id, version.id)
                 await follow_up(conn)  # before the run row is locked, as a sort does it
                 await record(conn)
+
+        async def mark_screened(conn: AsyncConnection) -> None:
+            if await focus_read_repo.screened(conn, ctx.case_id, version.id, wordless):
+                await focus_read_repo.mark(conn, ctx.job_id, "screened_at")
+
+        if current_version and asked:
+            await _measure(ctx, mark_screened)
     except ProcessingPaused:
         raise  # the same job goes on later
     except Exception:
