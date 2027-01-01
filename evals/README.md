@@ -12,9 +12,19 @@ Bundles of single entries with planted hard cases for the focused review searche
 
 **The story.** A woman in her 50s sees her GP several times between February and August 2024 with tiredness and change in bowel habit. She is later diagnosed with colorectal cancer. The questions concern whether an urgent suspected-cancer referral should have been made earlier.
 
-**Bundle:** 900 pages, 4,272 expected facts. Regenerate with `make eval-data`. The PDFs are not committed.
+**Bundle:** 900 pages, 5,893 expected facts. Regenerate with `make eval-data`. The PDFs are not committed.
 
 The generator is deterministic: every random choice is seeded, and handwriting is seeded by the font's file name, not its path, so a checkout in any folder gives the same bundle. The committed `expected/` files and the recorded fixtures in `api/tests/fixtures/ai/pipeline` and `api/tests/fixtures/setup` must come from one full `make eval-data`, never from editing them in place: a small change to how handwritten lines wrap moves later pages, and a half-updated set drifts. Run `make eval-check` on a clean tree whenever the generator or this data changes: it rebuilds everything and fails if the committed files differ. `expected/links.json` and `letters.json` are written by hand, so after a regeneration check their page numbers against `pages.json` (`doc_id` and `page_in_doc` identify the same page across runs).
+
+**What counts as an expected fact.** Every clinical fact a page prints is in the key, each citing its own printing, so a fact repeated on three pages is three expected facts:
+
+- **letter:** one for each letter page or form: its title or main diagnosis.
+- **result:** every printed result row, and every reading on a chart.
+- **consultation:** one for each dated entry where a clinician saw the patient (phone and home visits have their own kinds).
+- **examination:** each finding or measurement taken by examining the patient, even when it is printed inside a consultation.
+- **task:** each action somebody is asked to do, even when it is printed inside another record.
+
+Left out on purpose, so reading one counts as an extra fact: running volumes on fluid charts, drugs given on an anaesthetic record, partogram notes, medicines on checklist forms, and over-the-counter supplies on pharmacy letters. A GP must review `facts.json` before its figures are used as evidence of accuracy.
 
 Page numbers are positions in `records.pdf` (upload order), which are also Avodeck's permanent bundle page numbers.
 

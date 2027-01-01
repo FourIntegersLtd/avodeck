@@ -34,15 +34,14 @@ def _call_cap(value: str) -> int:
 
 
 def _links(env: Mapping[str, str] | None) -> int:
-    """T-11 recall@10 with the cell's embedder (and reranker, if configured) against `links.FLOOR`."""
+    """T-11 recall@10 with the cell's embedder against `links.FLOOR`."""
     from app.core.ai.embed import embedder_from_env
-    from app.core.ai.rerank import reranker_from_env
     from app.core.packs import REPO
     from app.evals import links
 
     expected = REPO / "evals" / "gb-eaw" / "clin-neg-breach" / "general-practice" / "expected"
     source = os.environ if env is None else env
-    folders = {"EMBEDDER": "bge-small-en-v1.5-int8", "RERANKER": "ms-marco-minilm-l6-int8"}
+    folders = {"EMBEDDER": "bge-small-en-v1.5-int8"}
     models_dir = Path(source.get("MODELS_DIR", "/opt/models"))
     absent = [
         f"{folder}/{name}"
@@ -58,7 +57,7 @@ def _links(env: Mapping[str, str] | None) -> int:
         )
         return NEEDS_CLOUD
     try:
-        result = links.evaluate(embedder_from_env(env), expected, reranker=reranker_from_env(env))
+        result = links.evaluate(embedder_from_env(env), expected)
     except ConfigError as problem:
         print(f"make eval --task links needs EMBEDDER (recorded or onnx): {problem}", file=sys.stderr)
         return NEEDS_CLOUD
@@ -153,6 +152,8 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     lane = parser.add_argument_group("lanes-live (paid, or --recorded); also --confirm-paid, --out, --scratch-dir")
     lane.add_argument("--recorded", action="store_true", help="answer from recordings; never reaches the network")
     lane.add_argument("--max-pounds", type=float, help="no request is sent that could take the spend past this")
+    lane.add_argument("--pipeline", choices=["v4", "old"], default="v4", help="old: both pipeline switches off")
+    lane.add_argument("--sample-pages", type=int, help="the fixed sample of this many pages (default: every page)")
     lane.add_argument("--replay", type=Path, help="with --recorded: answer from this saved run, e.g. to tune")
     lane.add_argument("--resume", type=Path, help="a stopped run to carry on: only what it never got is paid for")
     rec = parser.add_argument_group("extraction-recorded (free, offline)")

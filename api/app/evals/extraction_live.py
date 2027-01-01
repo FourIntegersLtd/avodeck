@@ -50,6 +50,7 @@ from app.features.pipeline import extract
 TASK = "T-07b"
 NEEDS_CLOUD = 2
 SCRATCH_PORT = 57322
+SPARE_SCRATCH_PORT = 57422  # a second scratch project, for when the first port is taken
 CODES = ("gb-eaw", "clin-neg-breach", "general-practice")
 EVAL = REPO / "evals" / CODES[0] / CODES[1] / CODES[2]
 BUNDLE = EVAL / "bundles" / "synthetic-mrs-a"
@@ -76,8 +77,10 @@ class Scratch:
 def check_scratch_dsn(dsn: str) -> None:
     """Only the scratch database: never the app's or the founder's."""
     parts = urlsplit(dsn)
-    if parts.hostname not in {"127.0.0.1", "localhost"} or parts.port != SCRATCH_PORT:
-        raise ValueError(f"the live check runs only on the scratch database, port {SCRATCH_PORT}")
+    if parts.hostname not in {"127.0.0.1", "localhost"} or parts.port not in {SCRATCH_PORT, SPARE_SCRATCH_PORT}:
+        raise ValueError(
+            f"the live check runs only on the scratch database, port {SCRATCH_PORT} or {SPARE_SCRATCH_PORT}"
+        )
 
 
 @dataclass
@@ -555,8 +558,8 @@ def _scratch_from(folder: Path) -> Scratch:
         raise ConfigError("`supabase status` failed in --scratch-dir; is the scratch project running?")
     admin = values["DB_URL"]
     check_scratch_dsn(admin)
-    database = urlsplit(admin).path
-    at = f"127.0.0.1:{SCRATCH_PORT}{database}?sslmode=disable"
+    parts = urlsplit(admin)
+    at = f"127.0.0.1:{parts.port}{parts.path}?sslmode=disable"
     return Scratch(
         admin_dsn=admin,
         api_dsn=f"postgresql://app_api:app_api_local@{at}",

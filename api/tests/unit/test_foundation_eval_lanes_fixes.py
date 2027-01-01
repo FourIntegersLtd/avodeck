@@ -292,6 +292,46 @@ async def test_a_refused_first_paid_call_stops_the_run_with_one_request(tmp_path
     assert len(seen) == 1 and capped.meter.spent == 0 and capped.meter.stopped == "first_call_refused"
 
 
+def refusing_strict(seen: list[bool]) -> Any:
+    """The API as it treats a schema over strict mode's limits: a 400, then an answer to the plain request."""
+
+    def handle(sent: httpx2.Request) -> httpx2.Response:
+        strict = bool(json.loads(sent.content)["tools"][0].get("strict"))
+        seen.append(strict)
+        if strict:
+            return httpx2.Response(400, json={"type": "error", "error": {"type": "invalid_request_error"}})
+        return streamed()
+
+    return handle
+
+
+async def test_the_old_pipelines_first_call_may_be_sent_again_without_strict(tmp_path: Path) -> None:
+    seen: list[bool] = []
+    saver = lanes_live.Saver(tmp_path / "run.jsonl")
+    inner = live(refusing_strict(seen))
+    capped = lanes_live.MeteredClient(inner, lanes_live.Meter(100), saver, plain_resend=True)
+    await capped.invoke(strict_request(1))
+    await capped.invoke(strict_request(2))
+    assert seen == [True, False, False]  # refused once, then remembered
+    usage = lanes_live.Usage(input=100, output=200, cache_write=90, cache_read=700)
+    assert capped.meter.stopped is None
+    assert capped.meter.spent == pytest.approx(2 * lanes_live.cost_usd(SONNET, usage))
+
+
+async def test_the_old_pipeline_still_stops_when_the_plain_request_is_refused_too(tmp_path: Path) -> None:
+    seen: list[int] = []
+
+    def refuse(_: httpx2.Request) -> httpx2.Response:
+        seen.append(1)
+        return httpx2.Response(400, json={"type": "error", "error": {"type": "invalid_request_error"}})
+
+    saver = lanes_live.Saver(tmp_path / "run.jsonl")
+    capped = lanes_live.MeteredClient(live(refuse), lanes_live.Meter(100), saver, plain_resend=True)
+    with pytest.raises(ProcessingPaused):
+        await capped.invoke(strict_request(1))
+    assert len(seen) == 2 and capped.meter.spent == 0 and capped.meter.stopped == "first_call_refused"
+
+
 async def test_a_broken_stream_with_no_usage_is_charged_its_reservation(tmp_path: Path) -> None:
     broken = {"type": "overloaded_error", "message": "zz"}
     capped = client(tmp_path, live(lambda _: streamed(fail_with=broken)), 100)

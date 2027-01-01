@@ -15,6 +15,7 @@ from typing import Any
 
 import yaml
 
+from tests.support.generator import generator_module
 from tests.support.packs import REPO
 
 EVAL = REPO / "evals" / "gb-eaw" / "clin-neg-breach" / "general-practice"
@@ -60,22 +61,6 @@ def test_every_entry_in_the_gap_series_has_its_printed_date() -> None:
     assert entries, "the planted gap names no fact kind in the bundle"
     undated = sorted({int(f["page"]) for f in entries if not f["event_date"]})
     assert not undated, f"entries without a date on pages {undated}"
-
-
-def generator_module(name: str) -> Any:
-    import importlib.util
-    import sys
-
-    generator = REPO / "evals" / "generator"
-    sys.path.insert(0, str(generator))
-    try:
-        spec = importlib.util.spec_from_file_location(f"eval_{name}", generator / f"{name}.py")
-        assert spec and spec.loader
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-    finally:
-        sys.path.remove(str(generator))
-    return module
 
 
 def test_the_recorded_answer_for_a_page_of_the_gap_series_dates_every_entry() -> None:

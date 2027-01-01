@@ -42,6 +42,13 @@
             },
             {
               "author_role": null,
+              "first_word_id": "p1w51",
+              "kind": "result",
+              "last_word_id": "p1w52",
+              "specialty": null
+            },
+            {
+              "author_role": null,
               "first_word_id": "p1w57",
               "kind": "result",
               "last_word_id": "p1w57",
@@ -115,8 +122,8 @@
               "kind": "result",
               "value": "1.5 mmol/L",
               "word_ids": [
-                "p1w34",
-                "p1w35"
+                "p1w51",
+                "p1w52"
               ]
             },
             {
@@ -140,7 +147,7 @@
           "references_out": [],
           "source_type": "results"
         },
-        "output_tokens": 441
+        "output_tokens": 468
       }
     ]
   }
