@@ -147,11 +147,11 @@ async def test_the_staff_flag_switching_on_leaves_it_not_reconciled(
     switch(admin, case, True)
     ledger(admin, case)  # the flag is off
     assert await reconciled(api_db, case, expert) is True
-    admin.execute("insert into app.feature_flags (key, scope, enabled) values ('focus_filter', 'global', true)")
+    admin.execute("insert into app.feature_flags (key, scope, enabled) values ('focus_filter', 'cell', true)")
     try:
         assert await reconciled(api_db, case, expert) is False
     finally:
-        admin.execute("delete from app.feature_flags where key = 'focus_filter' and scope = 'global'")
+        admin.execute("delete from app.feature_flags where key = 'focus_filter' and scope = 'cell'")
 
 
 async def test_a_ledger_from_before_the_column_is_not_trusted(
