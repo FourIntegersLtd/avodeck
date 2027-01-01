@@ -9537,7 +9537,7 @@ export interface components {
             status: string;
             /**
              * Strength
-             * @description How much the word counts on its own, as its pack topic says; the pack's meaning.
+             * @description How much the word counts on its own, as its pack topic says.
              */
             strength: string;
             /** Term */

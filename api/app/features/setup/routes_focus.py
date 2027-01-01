@@ -80,9 +80,7 @@ class IssueTermOut(BaseModel):
     status: str
     topic_key: str | None = Field(default=None, description="The pack topic a pack word came from.")
     ticked: bool = Field(description="Whether the word will be used: the expert typed it or ticked it.")
-    strength: str = Field(
-        description="How much the word counts on its own, as its pack topic says; the pack's meaning."
-    )
+    strength: str = Field(description="How much the word counts on its own, as its pack topic says.")
     auto: bool = Field(description="The pack marks the word as searched without a tick. Nothing acts on it yet.")
     enabled_by_expert: bool = Field(description="The expert typed or ticked the word.")
     version: int
