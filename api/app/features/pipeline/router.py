@@ -857,8 +857,8 @@ async def retry_processing(
 ) -> ProcessingRetried:
     """Try again: puts the case's failed processing jobs back on the queue (failed to queued). Finished
     pages are never read again. Nothing failed is not an error: the answer is a count of 0. When the job screen 07
-    shows is a stopped compare or reconcile, only that job goes back: an older failed one it never showed may read
-    pages again and cost money."""
+    shows is a stopped compare or reconcile, only that job goes back, and when that job is done, none does: an older
+    failed one the screen never showed may read pages again and cost money."""
     registry = wiring.registry()
     kinds = (SCAN_DOCUMENT, PROCESS_BUNDLE, PROCESS_PAGES, REPROCESS_CASE, COMPARE_COPIES, RECONCILE_REVIEW)
     requeued = 0
@@ -867,7 +867,9 @@ async def retry_processing(
     limited = False
     failed = await repo.failed_job_ids(conn, case_id, kinds)
     shown = await _followed_job(conn, case_id)
-    if shown is not None and shown["kind"] in (COMPARE_COPIES, RECONCILE_REVIEW):
+    if shown is not None and shown["status"] == "done":
+        failed = []  # a second press, or a screen left open: the one job it was about is back on the queue, or done
+    elif shown is not None and shown["kind"] in (COMPARE_COPIES, RECONCILE_REVIEW):
         failed = [(job_id, name) for job_id, name in failed if job_id == shown["id"]]
     for job_id, name in failed:
         kind = registry.kinds[name]
