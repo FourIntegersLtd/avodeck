@@ -30,7 +30,7 @@ from app.core.contracts.reading import (
 from app.core.contracts.reports import AFTER_SERVING_TYPES
 from app.core.packs import MergedPack, default_library
 from app.features.report.provenance import page_states as records_pages
-from app.features.report.words import by_number, counted, page_ranges, word
+from app.features.report.words import by_number, counted, manifest_word, page_ranges, word
 
 NAMED = "named_expert"
 READ = ("read", "read_via_entry")  # the named expert's statuses that count as read
@@ -315,7 +315,7 @@ def statement(manifest: Manifest, language: str) -> tuple[list[str], list[str]]:
     processed = sum(1 for r in rows if r.state == "checked")
     lines = [
         head,
-        word(
+        manifest_word(
             language,
             "scope_processed",
             processed=counted(language, "page", processed),
@@ -329,15 +329,17 @@ def statement(manifest: Manifest, language: str) -> tuple[list[str], list[str]]:
             ]
             if found:
                 lines.append(
-                    word(language, key, outcome=word(language, f"outcome_{outcome}"), pages=page_ranges(found))
+                    manifest_word(
+                        language, key, outcome=manifest_word(language, f"outcome_{outcome}"), pages=page_ranges(found)
+                    )
                 )
     failed = [r.page_no for r in rows if r.state == "failed"]
     if failed:
-        lines.append(word(language, "scope_failed", pages=page_ranges(failed)))
+        lines.append(manifest_word(language, "scope_failed", pages=page_ranges(failed)))
     disclosed = {r.page_no: r.dispositions.get("unresolved_disclosed", 0) for r in rows}
     if any(disclosed.values()):
         lines.append(
-            word(
+            manifest_word(
                 language,
                 "scope_regions",
                 n=sum(disclosed.values()),
