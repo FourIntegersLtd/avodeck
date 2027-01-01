@@ -895,7 +895,7 @@ class _Run:
         now = await repo.words_of(conn, page.page_id)
         if [(w.word_id, w.sealed) for w in now] != [(w.word_id, w.sealed) for w in page.loaded.stored]:
             return False
-        return bool(await repo.read_failure(conn, page.page_id) == page.loaded.read_failure
+        return bool(await repo.read_failure(conn, page.page_id) == page.loaded.read_failure)
 
     async def mark_unwritten(self, conn: Any, page_ids: Sequence[uuid.UUID]) -> None:
         """A page moved on in this transaction whose write was rolled back is not left looking extracted."""
