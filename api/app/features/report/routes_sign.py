@@ -8,6 +8,9 @@ signature, name and date to both files, stores each file's SHA-256 and the froze
 version under the pack's document name ("Report 1"), records the acknowledged declaration and writes to
 the audit log. Downloads stream with `no-store`, are audited, and a locked version's file must match its
 stored hash (409 `hash_mismatch`).
+
+With `PIPELINE_PROGRESSIVE_READY` on, signing also needs the processing revision the final check ran on and a page
+manifest with nothing open (409 `processing_changed` / `not_signable`), and stores the manifest with the version.
 """
 
 from __future__ import annotations
@@ -19,12 +22,13 @@ from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import Request, Response
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict
 
 from app.core import audit
 from app.core.auth.session import current_session
 from app.core.auth.step_up import check_step_up
-from app.core.contracts import profile
+from app.core.contracts import page_states, profile
 from app.core.contracts.citations import citation_problems
 from app.core.contracts.clips import ClipUnavailable, clip_image
 from app.core.contracts.email_address import is_email
@@ -33,6 +37,8 @@ from app.core.contracts.instructing_parties import instructing_party_contacts
 from app.core.contracts.wording_lock import try_hold_for_signing
 from app.core.errors import ApiError
 from app.core.http import DbConn
+from app.features.report import manifest as manifests
+from app.features.report.assemble import opened_page_ids, served_screening_appendix
 from app.features.report.checks import (
     checks_moved_on,
     declaration_version,
@@ -40,6 +46,7 @@ from app.features.report.checks import (
     named_expert,
     scope_problems,
     standing_problems,
+    statement_moved_on,
     wording_help_unsaid,
 )
 from app.features.report.common import Crypto, Pack, Reads, Sign, Storage, View, hold_versions, is_served, not_found
@@ -151,6 +158,52 @@ async def _scope_unchanged(
         raise conflict("final_check_needed", "What you reviewed has changed since the final check. Run it again.")
 
 
+async def _open_nothing(
+    conn: Any, case_id: uuid.UUID, pack: Any, crypto: Any, reads: Any, version_id: uuid.UUID
+) -> manifests.Manifest:
+    """The manifest as it is now, with nothing open (409 `not_signable`)."""
+    manifest = await manifests.build_manifest(
+        conn,
+        case_id,
+        version_id=version_id,
+        pack=pack,
+        reads=reads,
+        crypto=crypto,
+        opened_pages=opened_page_ids,
+    )
+    if manifests.signable(manifest):
+        raise conflict("not_signable", "There are pages still to finish. Check my report again to see them.")
+    return manifest
+
+
+def _changed() -> ApiError:
+    return conflict("processing_changed", "The records changed since the final check. Check my report again.")
+
+
+async def _manifest_gate(
+    conn: Any, case_id: uuid.UUID, pack: Any, crypto: Any, reads: Any, version_id: uuid.UUID
+) -> manifests.Manifest:
+    """ADR 0050: under the case's revision lock (shared, held to the end of the signature), the revision must be the
+    one the final check ran on, nothing may be open, and the pages must be as they were then."""
+    revision = await page_states.current_revision(conn, case_id, lock=True)
+    cur = await conn.execute(
+        "select processing_revision, manifest_hash from app.final_check_runs where case_id = %s"
+        " order by at desc, created_at desc limit 1",
+        (case_id,),
+    )
+    run = await cur.fetchone()
+    if run is None or run[0] != revision.number:
+        raise _changed()
+    manifest = await _open_nothing(conn, case_id, pack, crypto, reads, version_id)
+    if run[1] != manifest.hash or await statement_moved_on(conn, case_id, pack, crypto, reads, version_id, manifest):
+        raise _changed()
+    return manifest
+
+
+# Shown only once the version is served: it names the issue of pages the expert had not read when they signed.
+SCREENING_SNAPSHOT = "screening_appendix"
+
+
 async def _findings_decided(conn: Any, case_id: uuid.UUID) -> None:
     """The extra checks can run again after the final check passed: nothing they found since is sealed over."""
     if await undecided_finding_ids(conn, case_id):
@@ -214,6 +267,10 @@ async def sign_report(
     if ack is not None and ack[0] is not None and ack[0] != current:
         raise conflict("declaration_not_acknowledged", "Read the corrected declaration first.")
 
+    manifest = None
+    if await manifests.progressive(conn, case_id):
+        manifest = await _manifest_gate(conn, case_id, pack, crypto, reads, version_id)
+
     # The connection is deliberately kept while the pictures are read and decrypted: signing holds `for update` and
     # `pg_advisory_xact_lock` locks, and releasing the connection COMMITs, which would drop them and let a second
     # sign or a rebuild slip in between the check and the seal. A report has few pictures, so the hold is short.
@@ -256,30 +313,49 @@ async def sign_report(
     attempt = uuid.uuid4().hex  # each attempt writes its own files; the row records the ones that won
     paths = {fmt: file_path(case_id, version_id, f"signed-{attempt}.{fmt}") for fmt in FILE_KINDS}
     hashes = {fmt: sha256(files[fmt]) for fmt in FILE_KINDS}
-    for fmt in FILE_KINDS:
-        await storage.put(paths[fmt], await crypto.encrypt(conn, case_id, files[fmt], purpose=paths[fmt]))
-        await conn.execute(
-            "insert into app.report_snapshots (case_id, report_version_id, kind, content_ref, sha256)"
-            " values (%s, %s, %s, %s, %s)",
-            (case_id, version_id, fmt, paths[fmt], hashes[fmt]),
+    try:
+        for fmt in FILE_KINDS:
+            await storage.put(paths[fmt], await crypto.encrypt(conn, case_id, files[fmt], purpose=paths[fmt]))
+            await conn.execute(
+                "insert into app.report_snapshots (case_id, report_version_id, kind, content_ref, sha256)"
+                " values (%s, %s, %s, %s, %s)",
+                (case_id, version_id, fmt, paths[fmt], hashes[fmt]),
+            )
+        sealed_with = await frozen(conn, case_id, pack, signature, figures)
+        screening = await served_screening_appendix(conn, case_id, reads, pack, opened_page_ids)
+        if screening is not None:
+            sealed_with[SCREENING_SNAPSHOT] = {"lines": screening}
+        for snap_kind, content in sealed_with.items():
+            plain = canonical(content)
+            sealed = await crypto.encrypt(conn, case_id, plain, purpose=snapshot_purpose(snap_kind))
+            await conn.execute(
+                "insert into app.report_snapshots (case_id, report_version_id, kind, content, sha256)"
+                " values (%s, %s, %s, %s, %s)",
+                (case_id, version_id, snap_kind, sealed, sha256(plain)),
+            )
+        name = await _signed_name(conn, case_id, kind, pack.language)
+        # After the slow steps, next to the seal. The revision lock stops neither a change of state, a page read nor
+        # another person's own-eyes check.
+        if manifest is not None:
+            if (await _open_nothing(conn, case_id, pack, crypto, reads, version_id)).hash != manifest.hash:
+                raise _changed()
+        await _scope_unchanged(conn, case_id, pack, crypto, reads, version_id)
+        await _findings_decided(conn, case_id)
+        await _wording_help_said(conn, case_id, pack, crypto, version_id)  # the opinion screen takes no lock of ours
+        if manifest is not None:  # what was signed over, kept with the version (rule 8)
+            await conn.execute(
+                "insert into app.report_page_manifests (report_version_id, case_id, revision_number, manifest_hash,"
+                " manifest_rows) values (%s, %s, %s, %s, %s)",
+                (version_id, case_id, manifest.revision, manifest.hash, Jsonb(manifests.rows_json(manifest.rows))),
+            )
+        cur = await conn.execute(
+            "update app.report_versions set status = 'locked', display_name = %s, docx_path = %s, pdf_path = %s,"
+            " sha256 = %s where id = %s returning locked_at, sha256",
+            (name, paths["docx"], paths["pdf"], version_hash(hashes["docx"], hashes["pdf"]), version_id),
         )
-    for snap_kind, content in (await frozen(conn, case_id, pack, signature, figures)).items():
-        plain = canonical(content)
-        sealed = await crypto.encrypt(conn, case_id, plain, purpose=snapshot_purpose(snap_kind))
-        await conn.execute(
-            "insert into app.report_snapshots (case_id, report_version_id, kind, content, sha256)"
-            " values (%s, %s, %s, %s, %s)",
-            (case_id, version_id, snap_kind, sealed, sha256(plain)),
-        )
-    name = await _signed_name(conn, case_id, kind, pack.language)
-    await _scope_unchanged(conn, case_id, pack, crypto, reads, version_id)  # after the slow steps, next to the seal
-    await _findings_decided(conn, case_id)
-    await _wording_help_said(conn, case_id, pack, crypto, version_id)  # the opinion screen takes no lock of ours
-    cur = await conn.execute(
-        "update app.report_versions set status = 'locked', display_name = %s, docx_path = %s, pdf_path = %s,"
-        " sha256 = %s where id = %s returning locked_at, sha256",
-        (name, paths["docx"], paths["pdf"], version_hash(hashes["docx"], hashes["pdf"]), version_id),
-    )
+    except Exception:
+        await storage.delete(list(paths.values()))  # the rows roll back with the request; the files do not
+        raise
     locked = await cur.fetchone()
     assert locked is not None
     await conn.execute(
@@ -352,8 +428,10 @@ async def version_snapshots(
     if await cur.fetchone() is None:
         raise not_found()
     cur = await conn.execute(
-        "select kind, content, sha256, created_at from app.report_snapshots where report_version_id = %s order by kind",
-        (version_id,),
+        "select kind, content, sha256, created_at from app.report_snapshots s where report_version_id = %s"
+        " and (kind <> %s or exists (select 1 from app.report_servings v where v.report_version_id ="
+        " s.report_version_id)) order by kind",
+        (version_id, SCREENING_SNAPSHOT),
     )
     out: list[SnapshotOut] = []
     for kind, content, digest, at in await cur.fetchall():

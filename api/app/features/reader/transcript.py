@@ -551,7 +551,10 @@ async def record_seen(
             "insert into app.transcript_views (case_id, page_id, person_id, picture_opened) values (%s, %s, %s, true)",
             (case_id, page_id, person_id),
         )
-    if await repo.has_read(conn, case_id, number, person_id):
+    shown = await repo.version_shown(conn, case_id, page_id, person_id)  # None when read from the words alone
+    if await repo.has_read(conn, case_id, number, person_id) and not (
+        shown and await repo.owed(conn, case_id, person_id, shown)
+    ):
         return []
     cur = await conn.execute(
         "select count(*) filter (where coalesce(v.total, 0) < %(seen)s), count(*)"
@@ -580,6 +583,5 @@ async def record_seen(
         (page_id, person_id),
     )
     total = int((await cur.fetchone() or (0,))[0])
-    shown = await repo.version_shown(conn, case_id, page_id, person_id)  # None when read from the words alone
     await repo.record_read(conn, case_id, page_id, person_id, round(total / 1000), via="transcript", version=shown)
     return [int(number)]

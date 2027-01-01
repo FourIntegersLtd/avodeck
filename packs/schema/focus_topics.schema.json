@@ -4,6 +4,25 @@
   "description": "Topics that sort a case's records against the issues the expert confirms (decision 0039). An index of where words appear, never a judgement.",
   "type": "object",
   "properties": {
+    "priority_levels": {
+      "type": "array",
+      "description": "The five levels an entry is ordered by before its page is read, the first level first. Each lists what puts an entry on it; an entry takes the first level any of its evidence matches, and the last when none does.",
+      "minItems": 5,
+      "maxItems": 5,
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "route": {"enum": ["words", "codes", "meaning", "rules", "ai_read"]},
+            "strength": {"enum": ["strong", "moderate", "weak"]},
+            "grade": {"enum": ["clear", "may"]}
+          },
+          "minProperties": 1,
+          "additionalProperties": false
+        }
+      }
+    },
     "topics": {
       "type": "array",
       "items": {

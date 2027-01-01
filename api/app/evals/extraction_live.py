@@ -31,6 +31,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, NoReturn
 from urllib.parse import urlsplit
@@ -52,7 +53,7 @@ SCRATCH_PORT = 57322
 CODES = ("gb-eaw", "clin-neg-breach", "general-practice")
 EVAL = REPO / "evals" / CODES[0] / CODES[1] / CODES[2]
 BUNDLE = EVAL / "bundles" / "synthetic-mrs-a"
-_PAGE = re.compile(r"^=== PAGE (\d+) ===$", re.MULTILINE)
+PAGE_LINE = re.compile(r"^=== PAGE (\d+) ===$", re.MULTILINE)
 _FALLBACK = re.compile(r"strict schema fallback: task=T-07b reason=(\w+)")
 _MENDED = re.compile(r"task T-07b answer had off-list labels count=(\d+)")
 
@@ -139,7 +140,7 @@ class CappedClient:
                 raise ProcessingPaused("model_unavailable")
             self.sent += 1
 
-        call = Call(pages=tuple(int(n) for n in _PAGE.findall(request.text)))
+        call = Call(pages=tuple(int(n) for n in PAGE_LINE.findall(request.text)))
         self.calls.append(call)
         self.over_limits |= not strict_limits(strict_schema(request.schema)).within_limits
         self._running += 1
@@ -401,6 +402,12 @@ def likeness(
     return sum((whole & stored).values()), sum((kinds & stored_kinds).values()), -sorted_.refused
 
 
+def most_like(answers: Sequence[Mapping[str, Any]], like: Callable[[Mapping[str, Any]], Any]) -> int:
+    """The index of the answer most like what was stored (`like`), the earlier one of two as like; 0 for none."""
+    scores = [like(answer) for answer in answers]
+    return max(range(len(scores)), key=lambda i: (scores[i], -i)) if scores else 0
+
+
 def standing(
     calls: Sequence[Call], run_pages: Sequence[int], like: Callable[[int, Mapping[str, Any]], Any]
 ) -> dict[int, Mapping[str, Any]]:
@@ -408,17 +415,13 @@ def standing(
     better, so the one that stands is the one most like what was stored for the page (`like`), and the earlier
     one when they are as like as each other. An answer for a page its call did not ask about is never looked up
     by the job, so it is not scored."""
-    found: dict[int, Mapping[str, Any]] = {}
-    best: dict[int, Any] = {}
+    asked: dict[int, list[Mapping[str, Any]]] = collections.defaultdict(list)
     for call in calls:
         for number, answer in extract.pages_of(call.answer).items():
             if number not in call.pages or not 1 <= number <= len(run_pages):
                 continue
-            page = run_pages[number - 1]
-            score = like(page, answer)
-            if page not in found or score > best[page]:
-                found[page], best[page] = answer, score
-    return found
+            asked[run_pages[number - 1]].append(answer)
+    return {page: given[most_like(given, partial(like, page))] for page, given in asked.items()}
 
 
 def _report(client: CappedClient, lines: _Lines, read: _Read, run_pages: Sequence[int]) -> dict[str, Any]:

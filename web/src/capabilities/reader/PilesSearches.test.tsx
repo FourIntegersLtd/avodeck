@@ -10,7 +10,7 @@ import "./index";
 
 test("all five searches are listed in one order, those not recorded as switched off", async () => {
   mockOrder([orderEntry(11)]);
-  const ran = { status: "ran", considered: 1, raised: 0, not_covered: 0 };
+  const ran = { status: "ran" };
   server.use(http.get(`/v1/cases/${CASE_ID}/focus/searches`, () => json({ focus_version: 1, searches: [{ route: "rules", ...ran }, { route: "words", ...ran }, { route: "meaning", ...ran }] })));
   renderAt(`/cases/${CASE_ID}/read/reading-order`);
   const list = await screen.findByRole("list", { name: "How the searches went" });

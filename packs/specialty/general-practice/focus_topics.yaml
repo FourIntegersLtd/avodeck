@@ -308,3 +308,12 @@ always_show:
 
 unreadable:
   min_ocr_confidence: 0.6
+
+# The levels the reading order uses before a page is read (seventh review C.1), the first level first. The screen shows
+# only the number. An entry takes the first level any of its evidence matches, and the last when none does.
+priority_levels:
+  - [{strength: strong}, {route: rules}]
+  - [{grade: clear}, {route: ai_read}]
+  - [{strength: moderate}, {route: codes}]
+  - [{grade: may}]
+  - [{strength: weak}, {route: meaning}]

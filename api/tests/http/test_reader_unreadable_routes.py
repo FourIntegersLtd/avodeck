@@ -34,7 +34,7 @@ from app.core.contracts.pipeline import (
 )
 from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.db import Database
-from tests.support.page_versions import read_body
+from tests.support.page_versions import backfilled, read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -76,6 +76,7 @@ async def world(seed: Seed, admin: psycopg.Connection, client_for: Any) -> dict[
     seed.case_member(case, assistant, "assistant", added_by=expert)
     doc = seed.document(case)
     pages = {n: seed.page(case, doc, n) for n in [1, 2, *UNREADABLE]}
+    backfilled(admin, list(pages.values()))
     admin.execute(
         "update app.pages set unreadable = true, handwriting = true where id = any(%s)",
         ([pages[n] for n in UNREADABLE],),

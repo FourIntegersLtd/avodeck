@@ -2,7 +2,7 @@
 // the suggestions (blind read, rule 3: the page asks for them after the read and shows none on a 423).
 // Every action sends the version it loaded (If-Match). The server decides; this screen shows.
 import { createPortal } from "react-dom";
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, Fragment } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { forgetPage, pageImage } from "../../foundation/lib/pageImageCache";
@@ -30,6 +30,7 @@ import { ClipsTray } from "./ClipsTray";
 import { forgetClipImages, saveClip, useClips, useLastAsked, useOnReturn, type Clip, type Rect } from "./clips";
 import { PageImage } from "./PageImage";
 import { PageStrip } from "./PageStrip";
+import { Counts, FactChoices, PagePanel, PageStatus, stateWords, usePageReview, useReadingState } from "./progressive";
 import { noteRead, useBundlePages } from "./bundlePages";
 import { loadSearch, loadTools, saveSearch, saveTools, type SearchResult, type Tools } from "./search";
 import { loadStripHidden, loadView, saveStripHidden, saveView, loadSaveKeys, setSaveKeys } from "./viewer";
@@ -51,6 +52,7 @@ type Action = "correct" | "not_right" | "edit";
 function refusal(error: unknown): string {
   const code = error instanceof ApiError ? error.code : null;
   if (code === "fact_relied_on" || code === "undo_first" || code === "nothing_to_undo") return w(`read.error.${code}`);
+  if (code === "new_information") return w("state.new_information");
   return errorMessage(error);
 }
 type EditDraft = { id: string; text: string; words: string[]; fields: Record<string, string>; eventDate: string | null; misread: boolean };
@@ -159,6 +161,7 @@ const PAGE_KEYS = new Set([...SAVING_KEYS, "j", "k", "n", "2", "3", "arrowright"
 interface CaseLists {
   queue: Resource<Schemas["UnreadableQueue"]>;
   clipList: ReturnType<typeof useClips>;
+  states: ReturnType<typeof useReadingState>;
 }
 
 /** Holds the case's lists above the page, which starts afresh at every turn. Mount it with the case as its key. */
@@ -168,6 +171,7 @@ function OpenPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const queue = useResource(() => queueAsked.note(unwrap(api.GET("/v1/cases/{case_id}/pages/unreadable", casePath(caseId)))), [caseId]);
   useOnReturn(queue.reload); // another tab may have dealt with a page
   const clipList = useClips(caseId);
+  const states = useReadingState(caseId); // page states and counts (ADR 0050); null while switched off
   useEffect(() => forgetClipImages, []); // the pictures kept for this case are let go on leaving it
   // A list whose last request failed is asked for again at the next page, even while an older answer is still shown.
   const retry = useRef(() => {});
@@ -176,10 +180,10 @@ function OpenPage({ pageNo, find }: { pageNo: number; find: Find }) {
     if (clipList.failed.current) clipList.reload();
   };
   useEffect(() => retry.current(), [pageNo]);
-  return <ReadPage key={pageNo} pageNo={pageNo} find={find} lists={{ queue, clipList }} />;
+  return <ReadPage key={pageNo} pageNo={pageNo} find={find} lists={{ queue, clipList, states }} />;
 }
 
-function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number; find: Find; lists: CaseLists }) {
+function ReadPage({ pageNo, find, lists: { queue, clipList, states } }: { pageNo: number; find: Find; lists: CaseLists }) {
   const { found } = find;
   const { item, pack } = useCaseFrame();
   const caseId = item.id;
@@ -220,14 +224,16 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
   const [clipBar, setClipBar] = useState<HTMLElement | null>(null);
   const openClip = searchParams.get("clip"); // opened from the tray: its box is outlined
   const entryId = focused ? searchParams.get("entry") : null; // opened from a group: "I've read this page" reads that entry
-  const { opened: openedEntry, settled: entryLookedFor } = useOpenedEntry(caseId, entryId, read); // why it is here, once its page is read
+  const [readRound, setReadRound] = useState(0);
+  const { opened: openedEntry, settled: entryLookedFor } = useOpenedEntry(caseId, entryId, read, readRound); // why it is here, once its page is read
+  const readAgain = read && openedEntry?.entry.read_again === true; // the earlier read did not count: the server still asks for it
   const openedFrom: unknown = useLocation().state;
   // Opened from the reading order, going forward means on in that order (or back to the check it came from), for the button
   // and the keys alike. An entry that is gone once its page is read leaves an ordinary page.
   const check = entryId ? checkPart(openedFrom) : null;
   const inOrder = entryId !== null && (check !== null || openedEntry !== null || !entryLookedFor);
   const [orderNote, setOrderNote] = useState<{ say: WordKey; ordered: boolean } | null>(null);
-  const matched = useMatchMarks(caseId, pageNo, read, openedEntry ? foundWords(openedEntry.entry) : []);
+  const matched = useMatchMarks(caseId, pageNo, read, openedEntry ? foundWords(openedEntry.entry) : [], openedEntry?.entry.matched ?? []);
   // From a group the server only accepts the read once it has sent this person the picture: wait for it (or its failure).
   const [pictureHere, setPictureHere] = useState(false);
   useEffect(() => {
@@ -290,11 +296,15 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
   const [stripHidden, setStripHidden] = useState(loadStripHidden);
   const toggleStrip = useCallback(() => setStripHidden((h) => { saveStripHidden(!h); return !h; }), []);
 
+  // The server answered that the suggestions are shut, so there is nothing more to wait for.
+  const [shut, setShut] = useState(false);
+
   const loadFacts = useCallback(async () => {
     try {
       const { facts: list, reassigned: again, done, total, highlights, needs_check: flagged } = await unwrap(api.GET("/v1/cases/{case_id}/pages/{page_no}/facts", { params: { path: { case_id: caseId, page_no: String(pageNo) } } }));
       // The server answers only once the page was read, so the page counts as read from here.
       setRead(true);
+      setShut(false);
       setFacts(list);
       setCounts({ done: done ?? 0, total: total ?? 0, highlights: highlights ?? [] });
       setReassigned(again ?? false);
@@ -305,25 +315,41 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
         return null; // the open row is worked out at render: the first suggestion, unless findings are checked when cited
       });
     } catch (error) {
-      if (error instanceof ApiError && error.status === 423) { setFacts(null); setCounts({ done: 0, total: 0, highlights: [] }); setReassigned(false); setNeedsCheck(false); return "locked"; }
+      if (error instanceof ApiError && error.status === 423) { setShut(true); setFacts(null); setCounts({ done: 0, total: 0, highlights: [] }); setReassigned(false); setNeedsCheck(false); return "locked"; }
       else setNotice(errorMessage(error));
     }
   }, [caseId, pageNo, factFromUrl]);
 
+  // Page states and the expert's record of them (ADR 0050); null and nothing drawn while switched off.
+  const pageState = states.data?.pages?.find((x) => x.page_no === pageNo);
+  const reviewing = usePageReview(caseId, pageNo, !!states.data && read, states.data?.complete === false, () => {
+    void loadFacts();
+    states.reload();
+  });
   // The words behind "we weren't sure": asked for only when a suggestion has some (the page is then read).
   const unsureIds = (facts ?? []).flatMap((f) => (f.status !== "rejected" ? (f.unsure_word_ids ?? []) : []));
-  const wantWords = unsureIds.length > 0 && pageWords === null;
+  const [wordsFailed, setWordsFailed] = useState(false);
+  const wantWords = (unsureIds.length > 0 || reviewing.needsWords) && pageWords === null;
   useEffect(() => {
     if (!wantWords) return;
     let live = true;
     unwrap(api.GET("/v1/cases/{case_id}/pages/{page_no}/words", { params: { path: { case_id: caseId, page_no: String(pageNo) } } })).then(
       ({ words }) => live && setPageWords(words),
-      () => undefined, // the card still says to check the words against the page
+      () => live && setWordsFailed(true), // a card with unsure words still says to check them against the page
     );
     return () => {
       live = false;
     };
   }, [wantWords, caseId, pageNo]);
+
+  const held = { words: pageWords, failed: wordsFailed };
+  const canSettle = (item.allowed_actions ?? []).includes("fact.verify");
+  // The system moved this page on while it was open: its suggestions may have too.
+  const stateSeen = useRef(pageState?.state);
+  useEffect(() => {
+    if (stateSeen.current && pageState && stateSeen.current !== pageState.state && read) void loadFacts();
+    stateSeen.current = pageState?.state;
+  }, [pageState, read, loadFacts]);
 
   // The page says whether it was read; suggestions are asked for only when it was.
   useEffect(() => {
@@ -343,7 +369,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
   const [moving, setMoving] = useState<MoveDraft | null>(null);
 
   async function markRead() {
-    if (busy || read || (entryId && !pictureHere)) return;
+    if (busy || (read && !readAgain) || (entryId && !pictureHere)) return;
     setBusy(true);
     setNotice(null);
     try {
@@ -373,6 +399,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
         return;
       }
       setRead(true);
+      setReadRound((n) => n + 1);
       noteRead(caseId, pageNo);
       caseProgressChanged(caseId);
       await loadFacts();
@@ -790,7 +817,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
 
   const nextPage = following.data ?? null;
   const go = (n: number) => n >= 1 && (n <= pageNo || n === nextPage) && navigate(`/cases/${caseId}/read/${n}`);
-  const loading = !detail.error && (!detail.data || flags.data === undefined || (detail.data.read && facts === null));
+  const loading = !detail.error && (!detail.data || flags.data === undefined || (detail.data.read && facts === null && !shut));
   const forwardWaits = inOrder ? busy : following.data === undefined && !following.error;
 
   /** Do what a key asks; false when the key has nothing to do here. */
@@ -883,8 +910,8 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
   const besideNo = beside ?? page.superseded_by_page_no ?? nextPage ?? (pageNo > 1 ? pageNo - 1 : null);
 
   const renderCard = (f: Fact) => (
+    <Fragment key={f.id}>
     <FactCard
-      key={f.id}
       fact={f}
       pack={pack}
       allFacts={facts ?? []}
@@ -936,6 +963,8 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
       }}
       onCancelTimelineDate={() => { setTimelineDraft(null); setFormError(null); }}
     />
+    <FactChoices factId={f.id} kind={f.kind} pack={pack} state={reviewing} held={held} canSettle={canSettle} />
+    </Fragment>
   );
   // Only while it is on this page and still checked: turning the page drops it with the page's facts.
   const checkedJustNow = tab === "page" ? facts?.find((f) => f.id === lastChecked && f.status === "verified") : undefined;
@@ -1183,7 +1212,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
                 <Button variant="secondary" className="rd-strip-col__toggle" onClick={toggleStrip}>
                   <SidebarIcon /> {w("read.strip_hide")}
                 </Button>
-                <PageStrip caseId={caseId} pages={pages} current={pageNo} currentRead={read} onOpen={openPage} />
+                <PageStrip caseId={caseId} pages={pages} current={pageNo} currentRead={read} onOpen={openPage} notes={states.data ? new Map((states.data.pages ?? []).map((x) => [x.page_no, stateWords(x)])) : undefined} />
               </div>
             )}
             {pages && stripHidden && (
@@ -1253,14 +1282,16 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
               </Button>
             </div>
           )}
+          {readAgain && <Notice tone="amber">{w("piles.read_again_why")}</Notice>}
           {matched.boxes.length > 0 && <Notice tone="info">{matched.term ? w("piles.marked", { term: matched.term }) : w("piles.marked_plain")}</Notice>}
-          {read && openedEntry && openedEntry.entry.raises.length > 0 && (
+          {read && openedEntry && ((openedEntry.entry.raises?.length ?? 0) > 0 || (openedEntry.entry.obligations?.length ?? 0) > 0) && (
             <section className="rd-opened-why">
               <h2>{w("piles.why")}</h2>
-              <Why entry={openedEntry.entry} terms={openedEntry.terms} />
+              <Why entry={openedEntry.entry} />
             </section>
           )}
           {reassigned && facts !== null && <Notice tone="info">{w("read.reassigned")}</Notice>}
+          {tab === "page" && <PageStatus page={pageState} />}
           <div className="rd-tabs">
             <SegmentedControl label={w("read.panel")} value={tab} onChange={(v) => setTab(v as PanelTab)} options={(["page", "notes", "clips"] as const).map((value) => ({ value, label: w(`read.panel.${value}`) }))} />
           </div>
@@ -1296,6 +1327,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
                   {renderCard}
                 </FactList>
               )}
+              <PagePanel state={reviewing} held={held} canSettle={canSettle} />
             </>
           )}
           {tab === "clips" && <ClipsTray caseId={caseId} clips={clipList.clips} reload={clipList.reload} onOpen={openClipFrom} loading={clipList.loading} failed={!!clipList.error} />}
@@ -1308,21 +1340,22 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
           {w("read.previous")}
         </Button>
         <div className="rd-progress">
+          {states.data && <Counts state={states.data} locale={pack.locale} />}
           {progress.data && (
             <>
               <p>
-                <strong>{w("read.read_count", { read: readCount, total: count(progress.data.total, pack.locale) })}</strong>
+                <strong>{w(states.data ? "state.read_count" : "read.read_count", { read: readCount, total: count(progress.data.total, pack.locale) })}</strong>
                 {left > 0 && <span className="rd-progress__left"> {w("read.to_go", { left: count(left, pack.locale) })}</span>}
               </p>
               <ProgressBar max={progress.data.total || 1} value={progress.data.read} label={[w("read.progress_done", { read: progress.data.read, total: progress.data.total }), left === 0 ? w("read.progress_every") : ""].join(" ").trim()} />
             </>
           )}
         </div>
-        {read && inOrder ? (
+        {read && !readAgain && inOrder ? (
           <Button arrow={check === null} disabled={busy || (check === null && !openedEntry)} onClick={() => void goOnInOrder()}>
             {w(check === null ? "piles.next_entry" : "piles.spot_back")}
           </Button>
-        ) : read ? (
+        ) : read && !readAgain ? (
           <Button arrow disabled={nextPage === null} onClick={() => nextPage !== null && go(nextPage)}>
             {w("read.next")}
           </Button>

@@ -29,7 +29,7 @@ archived ──reopen──▶ active (if not past delete_after)
 | withdrawn → archived | Expert or 30 days after | — | Read-only |
 | any → deleted | **Blocked** while an active `legal_holds` row exists | — | Deletion job skips the case and notifies the named expert |
 
-**On hold** is a flag, not a status: `on_hold` true/false on draft, active or served cases. While on hold, reminders and deadline alerts pause and processing jobs queue; nothing is deleted. A job of a held case stays `queued` with `error_code` `case_on_hold` (kinds that deal with the hold themselves, the export and the deletion run, still run), and messages about it are kept back (`notifications.held_at`). Cleared by `…/resume`, which releases them (`app.release_case_hold`, migration 0022). Setting or clearing it needs `case.hold` (named expert or assistant; the database checks the column, migration 0019).
+**On hold** is a flag, not a status: `on_hold` true/false on draft, active or served cases. While on hold, reminders and deadline alerts pause and processing jobs queue; nothing is deleted. A job of a held case stays `queued` with `error_code` `case_on_hold` (kinds that deal with the hold themselves, the export and the deletion run, still run, and so does `reconcile_review`, which only writes the case's review rows, so read pages stay open), and messages about it are kept back (`notifications.held_at`). Cleared by `…/resume`, which releases them (`app.release_case_hold`, migration 0022). Setting or clearing it needs `case.hold` (named expert or assistant; the database checks the column, migration 0019).
 | any → deleted | Daily deletion job or `delete_now` 🔒 | `delete_after ≤ today`; `delete_now` (`case.delete_now`) only on a case never served, checked by `app.cases_actor` | `app.purge_case` removes every row (served reports too) and leaves the case row as a tombstone; crypto-shred, certificate, `deletion_ledger`; terminal |
 
 ## Page (`pages`)
@@ -45,7 +45,7 @@ archived ──reopen──▶ active (if not past delete_after)
 | `split_of_page_id` | null → the page a half was cut from (set once, when the halves are numbered); never back | A |
 | `rotation` | any → any (expert); re-runs OCR, keeps verified facts (boxes re-mapped or flagged) | B |
 | `unreadable` | false → true (worker); true → false when an expert transcription is saved, or (migration 0076) for a page lost to a failed cut or picture that a later run has cut (image set) and read for the first time (text source set, words stored); a page that was already read and found unreadable needs the transcription | A, B |
-| `documents.unreadable_reason` | null → `locked`, `damaged`, `altered` (PV-07) or `too_many_pages` (worker at split, set once with no pages; a short key, never text from the file); never back. `too_many_pages` (migration 0147) is a document over `MAX_DOCUMENT_PAGES` or one that would take the bundle past `MAX_BUNDLE_PAGES` | A |
+| `documents.unreadable_reason` | null → `locked`, `damaged`, `altered` (PV-07) or `too_many_pages` (worker at split; a short key, never text from the file); never back. Set once with no pages, except that the one pass (ADR 0050) may set it after numbering: the numbers reserved for the file are then never used again. `too_many_pages` (migration 0147) is a document over `MAX_DOCUMENT_PAGES` or one that would take the bundle past `MAX_BUNDLE_PAGES` | A |
 | `duplicate_of_page_id` | null → page (worker suggestion or expert); page → null (expert undo). Only a page whose `page_analysis.duplicate_status` is `confirmed` is set aside; a `suggested` copy is still read, extracted and counted as a gap page | A, B |
 | `source_page_index` | Set once at numbering, never changes (database trigger `pages_source_index_guard`) | A |
 | `bundles.page_high_water` | Rises only (database trigger `bundles_high_water_guard`); new pages are numbered after it | A |
@@ -53,6 +53,33 @@ archived ──reopen──▶ active (if not past delete_after)
 | `relevance` | null → yes/background; any → any by the expert | B |
 | `needs_clearer_copy` | false → true → false (expert, `PATCH …/pages/{n}`); true puts the page on the instructing-party request draft (08b) | B |
 | read state | unread → read (append-only `page_reads`); never back to unread | B |
+
+### Page state (`pages.state`, ADR 0050, migration 0169)
+
+A new page is `cut`. Only the worker moves it (database trigger `pages_state_guard`); any move not listed, including to the same state, is refused. The one exception is the migration role's own session (`app_migrator`, not a request or a job, nor a function it owns that they call), which the backfill in 0173 uses. `state_reason` (`ocr_failed`, `extraction_failed`) is set exactly when the state is `failed`.
+
+| From → to | When |
+|---|---|
+| cut → words_available | Its words were found (text layer or OCR) |
+| cut → failed | OCR failed |
+| words_available → extracted | Facts found and passed the server's checks |
+| words_available → failed | Extraction failed |
+| extracted → checked | The sweep has run |
+| extracted → failed | A later step failed |
+| extracted → words_available | The page is read again |
+| checked → words_available | The page is read again |
+| failed → cut | Retry from the start |
+| failed → words_available | Retry with the words it has |
+
+Existing pages take their state from what was stored for them (migration 0173). Each move, or batch of moves, adds one processing revision to every live case on the bundle.
+
+`cases.processing_state` (`uploading`, `security_check`, `pages_available`, `reading`, `extracting`, `checking`, `ready`, `attention_needed`) is an internal progress marker set by the worker. It is not the case's status. With `PIPELINE_PROGRESSIVE_READY` on, the one pass sets `security_check` before it scans, `pages_available` when the first page is stored, and `attention_needed` if no file could be opened or no page could be drawn (a case with failed pages then opens as it does with the flag off, and lists them); it never moves the marker back, and never sets it on a case processed without it. The case then leaves `processing` for `active` by the move it always had. A page the pass cannot draw is `failed` (`ocr_failed`) and goes back to `cut` if a later run draws it. Redrawing a page changes no state of the case.
+
+Page events (`PIPELINE_PROGRESSIVE_READY`, migration 0174). Each page moves on its own: `cut` → `words_available` → `checked` or `failed`, the last in the transaction that stores its rows. A copy follows the page it copies, also when that page is read again later (`failed` → `checked` and back). `processing_state` goes `extracting` → `checking` → `ready`; `ready` is set only when every page that is not set aside is `checked` or `failed` with no words still to come, and copies, gaps and missing documents have finished. A `ready` case goes back to `extracting` before any page is read or extracted again (new records, pages read again, retry, reprocess, a copy or quarantine undone). A page being read again keeps its state until its words arrive; if it then cannot be drawn it has no words to extract, so it goes to `failed` (`ocr_failed`), through `words_available` when it was `checked`. Cases that share a bundle share its pages: when one job reads or extracts them again, every other `ready` case on the bundle goes to `extracting` and comes back to `ready` once no page is waiting (`case_processing.reopened_with_bundle`). A retry or reprocess that finds pages claimed by another job pauses `busy_processing` and is handed back by the pipeline sweep.
+
+### Facts that need resolving (`facts.needs_resolution`, migration 0170)
+
+A set drawn from `incomplete`, `conflict`, `possible_duplicate`, `late`, empty by default. While it is not empty the fact cannot move to `verified` or `edited` (nor be checked again) and is not citable; it can still be marked not right. Undoing "Not right" or a set-aside page puts back the check the fact had before; it keeps the entry and stays not citable. The worker adds `late` when it adds or changes a fact on a page the named expert has already read, for a case with a `processing_state`. An entry is removed only when `app.fact_resolution_settled(fact, entry)` finds the event that settles it; that function (0244) looks for the reader's event made against the fact's current `result_version`: an acknowledgement for `late`, a resolution for each of the others (for `conflict`, one for every conflicting field). The events are append-only and have no status.
 
 ## Fact (`facts.status`)
 
@@ -293,7 +320,7 @@ The AI read (`ai_read`), when the version froze it, is first written by the sort
 
 ## AI read of an entry (`focus_ai_reads.status`)
 
-(new) or `not_read` -> `asking` -> `read` or `not_read`; an entry with nothing to ask with (no model, no words) is stored as `not_read` directly. `asking` is an entry a job is asking about: it is stored, and the try counted, before the model is called, so no other job asks about it meanwhile and a job that dies has used the try. It counts as not covered. When that job no longer runs, the next one takes the entry over (`asking` -> `asking`) if a try is left; if none is, it stays. `not_read` is an entry the model gave no usable answer for; the next sort of the same version asks again, until two sorts have asked (`times_asked`; an invalid, cut-off or lost answer counts); after that it stays `not_read` and not covered for the version, because every decision about a page sorts again and each call costs money. The try is given back only when the request cannot have reached the model (the cost limit, no such model in this cell, the key service away, identifiers not stripped); a busy service, a timeout and a refusal keep it. Only the run that made a claim (its `batch_id`) ends it. When a sort queued no read because a running job held the entries, and that job leaves one without an answer and with a try left, the job queues one more read. An entry whose words change starts again. `read` is final for the version. Neither ever lowers an entry.
+(new) or `not_read` -> `asking` -> `read` or `not_read`; an entry with nothing to ask with (no model) is stored as `not_read` directly. `asking` is an entry a job is asking about: it is stored, and the try counted, before the model is called, so no other job asks about it meanwhile and a job that dies has used the try. It counts as not covered. When that job no longer runs, the next one takes the entry over (`asking` -> `asking`) if a try is left; if none is, it stays, and its page is owed a read. `not_read` is an entry the model gave no answer for. When the model answered about it wrongly twice, or only with an answer cut off, that is final for the version and its page is owed a read. Otherwise (a lost answer, a busy service) the next sort of the same version asks again, until two sorts have asked (`times_asked`); after that it stays `not_read` and not covered for the version and its page is owed a read, because every decision about a page sorts again and each call costs money. The try is given back only when the request cannot have reached the model (the cost limit, no such model in this cell, the key service away, identifiers not stripped); a busy service, a timeout and a refusal keep it. Only the run that made a claim (its `batch_id`) ends it. When a sort queued no read because a running job held the entries, and that job leaves one without an answer and with a try left, the job queues one more read. An entry whose words change starts again. `read` is final for the version. Neither ever lowers an entry.
 
 (new) -> `not_eligible` (`not_eligible_reason` `no_words` or `too_long`): an entry that cannot be asked about, stored with its obligation to be read, final for that entry. `asking` -> `stale`: the page's words changed while the model was asked (the claim's `text_version_id` is no longer current); the answer is kept for the history, raises nothing, the try is given back and another job asks again (`stale` -> `asking`).
 

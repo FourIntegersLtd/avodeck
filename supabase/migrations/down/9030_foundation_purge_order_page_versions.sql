@@ -5,6 +5,7 @@ do $do$
 declare
   mine text[] := array[
     'page_review_obligation_transfers', 'page_review_dispositions', 'page_review_obligations',
+    'focus_run_results', 'focus_run_events', 'focus_runs',
     'page_text_versions', 'page_source_versions', 'case_review_ledgers'
   ];
   spliced text[];

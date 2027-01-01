@@ -25,6 +25,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from app.core.config import focus_obligations_on
 from app.core.contracts import ai_calls, focus, opinions, profile, questions
 from app.core.contracts.case_identity import court_number
 from app.core.contracts.case_names import party_names
@@ -34,16 +35,18 @@ from app.core.contracts.conflict_detail import CONFLICT_DETAIL_PURPOSE
 from app.core.contracts.fact_dates import DATE_BASIS_PRINTED
 from app.core.contracts.facts import Fact, citable_facts
 from app.core.contracts.instructing_parties import instructing_party_contacts, instructing_party_requests
-from app.core.contracts.reading import PageReadLog, entry_read_page_ids, page_read_log, served_page_ids
+from app.core.contracts.reading import PageReadLog, served_page_ids
 from app.core.crypto import CaseCrypto
 from app.core.dates import read_whole_date
 from app.core.packs import MergedPack
 from app.core.storage import CaseFileStorage
+from app.features.report import manifest as manifests
 from app.features.report import method_help
 from app.features.report.provenance import Completeness, completeness, page_states, usable_pages
 from app.features.report.scope_facts import current_spot_check, fact_lines, gone_words, pile_in_sight, scope_facts
 from app.features.report.scope_unread import software_unread, unread_lines
-from app.features.report.words import by_number, counted, page_ranges, section_label, word, wording
+from app.features.report.screening_appendix import SignOff, appendix_lines, sign_off
+from app.features.report.words import counted, section_label, word, wording
 
 OPINION = "opinion"
 DECLARATIONS = "declarations"
@@ -594,6 +597,7 @@ async def review_scope(
     reads: PageReadLog | None,
     pack: MergedPack,
     opened_pages: OpenedPages = served_page_ids,
+    manifest: manifests.Manifest | None = None,  # one already built in this request, with nothing changed since
 ) -> list[Para] | None:
     """What the expert reviewed, in words: the records read in full, those read through an entry, those opened and
     not read and those not opened (page numbers only), the issues and words used, the spot check, the facts of the
@@ -601,9 +605,18 @@ async def review_scope(
     None when the appendix does not apply. It holds the expert's own issue words, which they confirmed, and no record
     text. A request passes `opened_page_ids`; the build's own job reads the table."""
     version = await review_scope_active(conn, case_id)
-    if version is None:
-        return None
+    progressive = await manifests.progressive(conn, case_id)
     language = pack.language
+    opening: list[str] = []
+    closing: list[str] = []
+    if progressive:  # made from the page manifest and nowhere else (ADR 0050)
+        if manifest is None:
+            manifest = await manifests.build_manifest(
+                conn, case_id, pack=pack, reads=reads, facts=False, opened_pages=opened_pages
+            )
+        opening, closing = manifests.statement(manifest, language)
+    if version is None:
+        return [Para(line) for line in (*opening, *closing)] if progressive else None
     states = await page_states(conn, case_id)
     pages = {pid: s for pid, s in states.items() if not s.set_aside}
     cur = await conn.execute("select named_expert_id from app.cases where id = %s", (case_id,))
@@ -611,67 +624,30 @@ async def review_scope(
     read: set[uuid.UUID] = set()
     via_entry: set[uuid.UUID] = set()
     served: set[uuid.UUID] = set()
-    if reads is not None and row is not None:
-        expert = row[0]
-        read = await reads.read_page_ids(conn, case_id, expert) & set(pages)
-        via_entry = await entry_read_page_ids(conn, case_id, expert) & read
-        # a page read through an entry and later read page by page (or in the transcript) was read in full
-        number = {s.no: pid for pid, s in pages.items()}
-        whole = {
-            number[r.page_no]
-            for r in await page_read_log(conn, case_id)
-            if r.person_id == expert and r.counts_for_citing and r.via != "entry" and r.page_no in number
-        }
-        via_entry -= whole
-        served = await opened_pages(conn, case_id, expert)
-    full = read - via_entry
-    # A page that cannot be read and has no typing is its own kind of page, said as it is: the
-    # computer could not read it, nobody typed it in and the expert has not marked it as read (opened or not).
-    unreadable = sorted(s.no for pid, s in pages.items() if pid not in read and s.untyped)
-    unread = {pid: s for pid, s in pages.items() if pid not in read and not s.untyped}
-    opened_unread = sorted(s.no for pid, s in unread.items() if pid in served)
-    unopened = sorted(s.no for pid, s in unread.items() if pid not in served)
-    # The pages received are every page of the bundle: those set aside (copies, removed or replaced) are stated, not
-    # left out, so the count matches the bundle the expert was sent.
-    aside = len(states) - len(pages)
-    total = counted(language, "page", len(states))
-    set_aside = word(language, "scope_set_aside", n=counted(language, "page", aside)) if aside else ""
-    if via_entry or opened_unread or unopened or unreadable:
-        head = word(language, "scope_records", total=total, aside=set_aside, read=counted(language, "page", len(full)))
-        if via_entry:
-            head += word(language, "scope_via_entry", via=counted(language, "page", len(via_entry)))
-        if opened_unread:
-            head += word(
-                language,
-                "scope_opened_unread",
-                opened=counted(language, "page", len(opened_unread)),
-                them=by_number(language, "them", len(opened_unread)),
-                listed=by_number(language, "listed", len(opened_unread)),
-            )
-        if unopened:
-            head += word(
-                language,
-                "scope_not_opened",
-                unopened=counted(language, "page", len(unopened)),
-                listed=by_number(language, "listed", len(unopened)),
-            )
-        if unreadable:
-            head += word(
-                language,
-                "scope_not_readable",
-                unreadable=counted(language, "page", len(unreadable)),
-                listed=by_number(language, "listed", len(unreadable)),
-            )
-        out = [Para(head)]
-    else:
-        out = (
-            [Para(word(language, "scope_all_read_aside", total=total, aside=set_aside))]
-            if aside
-            else [Para(word(language, "scope_all_read", total=total))]
-        )
+    if row is not None:
+        numbers = {pid: s.no for pid, s in pages.items()}
+        read, via_entry, served = await manifests.named_reading(conn, case_id, row[0], reads, numbers, opened_pages)
     copies = {pid for pid, s in pages.items() if s.suggested_copy}
-    if copies:  # the screens list them with the copies, so the report says they are counted here
-        out[0] = Para(out[0].text + word(language, "scope_suggested_copies", n=len(copies)))
+    if not progressive:
+        # A page that cannot be read and has no typing is its own kind of page, said as it is: the computer could
+        # not read it, nobody typed it in and the expert has not marked it as read (opened or not).
+        unread = {pid: s for pid, s in pages.items() if pid not in read and not s.untyped}
+        # The pages received are every page of the bundle: those set aside (copies, removed or replaced) are stated,
+        # not left out, so the count matches the bundle the expert was sent.
+        head, closing = manifests.reading_statement(
+            language,
+            total=len(states),
+            aside=len(states) - len(pages),
+            full=len(read - via_entry),
+            via_entry=len(via_entry),
+            opened=sorted(s.no for pid, s in unread.items() if pid in served),
+            unopened=sorted(s.no for pid, s in unread.items() if pid not in served),
+            unreadable=sorted(s.no for pid, s in pages.items() if pid not in read and s.untyped),
+            # the screens list them with the copies, so the report says they are counted here
+            copies=len(copies),
+        )
+        opening = [head]
+    out = [Para(line) for line in opening]
     terms = await focus.accepted_terms(conn, case_id, version.version)
     for issue in await focus.focus_issues(conn, case_id, version.version):
         used = list(dict.fromkeys(t.term for t in terms if t.issue_id == issue.id))
@@ -695,13 +671,71 @@ async def review_scope(
         for origin, key in (("pack", "scope_pack_terms"), ("ai", "scope_ai_terms"))
         if origin in origins
     ]
-    if opened_unread:
-        out.append(Para(word(language, "scope_opened_not_read", pages=page_ranges(opened_unread))))
-    if unopened:
-        out.append(Para(word(language, "scope_unopened", pages=page_ranges(unopened))))
-    if unreadable:
-        out.append(Para(word(language, "scope_unreadable", pages=page_ranges(unreadable))))
+    out += [Para(line) for line in closing]
+    if focus_obligations_on():
+        look = await _pages_and_reads(conn, case_id, reads, opened_pages)
+        found = await appendix_lines(
+            conn, case_id, pack, page_nos=look.numbers, seen=look.seen, read=look.read, aside=look.aside
+        )
+        out += [Para(line) for line in found]
     return out
+
+
+async def served_screening_appendix(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    reads: PageReadLog | None,
+    pack: MergedPack,
+    opened_pages: OpenedPages = served_page_ids,
+) -> list[str] | None:
+    """The screening appendix as it is kept with a version and shown once that version is served
+    (`screening_appendix`). Signing stores it, the last moment a version takes new rows, so it says what the sealed
+    files say and nothing later changes it. None when there is no such appendix."""
+    if not focus_obligations_on() or await review_scope_active(conn, case_id) is None:
+        return None
+    look = await _pages_and_reads(conn, case_id, reads, opened_pages)
+    return await appendix_lines(
+        conn, case_id, pack, page_nos=look.numbers, seen=look.seen, read=look.read, aside=look.aside, by_issue=True
+    )
+
+
+async def sign_off_screening(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    reads: PageReadLog | None,
+    pack: MergedPack,
+    opened_pages: OpenedPages = served_page_ids,
+) -> SignOff | None:
+    """What the sign-off screen says about the screening; None while there is no screening appendix."""
+    if not focus_obligations_on() or await review_scope_active(conn, case_id) is None:
+        return None
+    look = await _pages_and_reads(conn, case_id, reads, opened_pages)
+    return await sign_off(conn, case_id, pack, page_nos=look.numbers, seen=look.seen, aside=look.aside)
+
+
+@dataclass(frozen=True)
+class _Look:
+    """Every page's number, the pages set aside, and those the named expert read, and read or opened (`seen`)."""
+
+    numbers: dict[uuid.UUID, int]
+    aside: set[uuid.UUID]
+    read: set[uuid.UUID]
+    seen: set[uuid.UUID]
+
+
+async def _pages_and_reads(
+    conn: AsyncConnection, case_id: uuid.UUID, reads: PageReadLog | None, opened_pages: OpenedPages
+) -> _Look:
+    states = await page_states(conn, case_id)
+    cur = await conn.execute("select named_expert_id from app.cases where id = %s", (case_id,))
+    row = await cur.fetchone()
+    read: set[uuid.UUID] = set()
+    opened: set[uuid.UUID] = set()
+    if reads is not None and row is not None:
+        read = await reads.read_page_ids(conn, case_id, row[0])
+        opened = await opened_pages(conn, case_id, row[0])
+    numbers = {pid: s.no for pid, s in states.items()}
+    return _Look(numbers, {pid for pid, s in states.items() if s.set_aside}, read, read | opened)
 
 
 async def _spot_check_line(conn: AsyncConnection, case_id: uuid.UUID, language: str, gone: str) -> str:

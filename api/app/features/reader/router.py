@@ -27,7 +27,7 @@ from app.core.contracts.fact_dates import case_anchor
 from app.core.contracts.fact_flags import POINTS, RECHECK
 from app.core.contracts.pipeline import EntryPointMissing, extract_page_text, process_pages
 from app.core.contracts.questions import confirmed_questions
-from app.core.contracts.reading import blind_read, require_page_read
+from app.core.contracts.reading import PageReads, blind_read, require_page_read
 from app.core.crypto import CaseCrypto
 from app.core.errors import ApiError
 from app.core.http import CurrentScope, DbConn, IfMatch, etag, release_connection, stale
@@ -441,7 +441,7 @@ async def _checkable(
     found = await repo.fact(conn, case_id, fact_id, _crypto(request))
     if found is None:
         raise _fact_not_found()
-    if not await repo.has_read(conn, case_id, found["page_no"], scope.person_id):
+    if not await PageReads().has_read(conn, case_id, found["page_no"], scope.person_id):
         raise blind_read()
     if found["version"] != version:
         raise stale()
@@ -472,7 +472,7 @@ async def _shown(
 ) -> bool:
     """Whether the cited words show the value (rule 2), read as `cited_words` reads them."""
     words, corrections = await repo.page_reading(conn, _crypto(request), case_id, page_id)
-    return provenance.supported(value, word_ids, apply_corrections(words, corrections, cited=word_ids))
+    return repo.shows_unchanged(value, word_ids, apply_corrections(words, corrections, cited=word_ids))
 
 
 async def _shows(
@@ -484,15 +484,18 @@ async def _shows(
     word_ids: list[str],
     *,
     corrected: tuple[list[str], str] | None = None,
+    unchanged: bool = False,
 ) -> Correction | None:
     """422 unless the cited words show the value (rule 2), read as `cited_words` reads them, with a new
-    reading of `corrected` replacing any it overlaps. Returns that new reading, its words in reading order."""
+    reading of `corrected` replacing any it overlaps. Returns that new reading, its words in reading order.
+    `unchanged`: the value is being checked as it stands, so its words may be apart (`repo.shows_unchanged`)."""
     words, corrections = await repo.page_reading(conn, _crypto(request), case_id, page_id)
     new: Correction | None = None
     if corrected is not None:
         new = (_run(words, word_ids, corrected[0]), corrected[1])
         corrections = repo.replacing(corrections, new)
-    if not provenance.supported(value, word_ids, apply_corrections(words, corrections, cited=word_ids)):
+    shows = repo.shows_unchanged if unchanged else provenance.supported
+    if not shows(value, word_ids, apply_corrections(words, corrections, cited=word_ids)):
         raise _invalid()
     return new
 
@@ -552,10 +555,11 @@ async def check_set(
     """ "These are all right" (decision 0041): every named suggestion, each checked as if pressed one by one.
 
     Anything wrong with any one of them raises, so the request's transaction keeps none of it."""
-    if not await repo.has_read(conn, case_id, page_no, scope.person_id):
+    if not await PageReads().has_read(conn, case_id, page_no, scope.person_id):
         raise blind_read()
     if len({item.id for item in body.facts}) != len(body.facts):
         raise _invalid()
+    await review_routes.hold_revision(conn, case_id)
     await repo.hold_page(conn, case_id, page_no)  # before anything is read of the facts
     await repo.hold_facts(conn, [item.id for item in body.facts])
     found = []
@@ -565,6 +569,7 @@ async def check_set(
             raise _fact_not_found()
         if before["version"] != item.version:
             raise stale()
+        await review_routes.before_check(conn, case_id, item.id, before["page_id"])
         found.append(before)
     kinds = await _results_kinds(request, conn, case_id)
     one_set = {(f["kind"], f["event_date"]) for f in found}
@@ -577,7 +582,7 @@ async def check_set(
     out = []
     for before in found:
         if before["value"]:
-            await _shows(request, conn, case_id, before["page_id"], before["value"], before["word_ids"])
+            await _shows(request, conn, case_id, before["page_id"], before["value"], before["word_ids"], unchanged=True)
         event_date, date_basis = before["event_date"], None
         if event_date is None:
             event_date, date_basis = await _resolved_date(
@@ -611,6 +616,7 @@ async def check_set(
         out.append(
             FactOut(**{**after, "needs_recheck": False, "verified_by": scope.person_id, "verified_at": logged_at})
         )
+    await review_routes.record_checked_revision(conn, case_id)
     await _queue_link_suggestions(conn, case_id)
     return CheckSetOut(facts=out)
 
@@ -627,9 +633,12 @@ async def verify_fact(
     conn: DbConn,
     scope: CurrentScope,
 ) -> FactOut:
+    await review_routes.hold_revision(conn, case_id)
     await repo.hold_page_of(conn, case_id, fact_id)  # before anything is read of the fact or its words
     await repo.hold_facts(conn, [fact_id])  # nor may the sealing of its value run between
     before = await _checkable(request, conn, case_id, fact_id, version, scope)
+    if body.action != "not_right":
+        await review_routes.before_check(conn, case_id, fact_id, before["page_id"])
     status = _CHECKS.get((before["status"], body.action))
     rechecking = before["needs_recheck"] and before["status"] in _CHECKED
     if status is None and rechecking and body.action in ("correct", "edit"):
@@ -644,7 +653,7 @@ async def verify_fact(
     if body.action == "correct" and value:
         # Rule 2: checking a suggestion as right is a claim that its cited words show the value (a row changed
         # outside the pipeline, or a page read again, may no longer); the expert can edit it to what the page says.
-        await _shows(request, conn, case_id, before["page_id"], value, word_ids)
+        await _shows(request, conn, case_id, before["page_id"], value, word_ids, unchanged=True)
     if body.action in ("edit", "not_right") and await served.cited_in_served(conn, case_id, fact_id):
         # Whatever its status: 0241 can put a cited fact back to "not checked yet" (rule 8).
         raise _served()
@@ -723,6 +732,7 @@ async def verify_fact(
     if before["needs_recheck"]:  # after the change: facts_guard reads the flag for verified -> edited
         await repo.set_flag(conn, case_id, fact_id, RECHECK, scope.person_id, on=False)
         out = out.model_copy(update={"needs_recheck": False})
+    await review_routes.record_checked_revision(conn, case_id)
     logged_at = await repo.log_check(
         conn,
         case_id,
@@ -753,6 +763,7 @@ async def move_fact(
     scope: CurrentScope,
 ) -> FactOut:
     """Move a fact to the clearer copy of its page, citing that page's words. History is kept."""
+    await review_routes.hold_revision(conn, case_id)
     await repo.hold_page_of(conn, case_id, fact_id)
     await repo.hold_facts(conn, [fact_id])  # nor may the sealing of its value run between
     before = await _checkable(request, conn, case_id, fact_id, version, scope)
@@ -761,7 +772,7 @@ async def move_fact(
     target = await repo.page_id_by_no(conn, case_id, body.to_page_no)
     if target is None:
         raise _not_found()
-    if not await repo.has_read(conn, case_id, body.to_page_no, scope.person_id):
+    if not await PageReads().has_read(conn, case_id, body.to_page_no, scope.person_id):
         raise blind_read()
     if before["superseded_by_page_id"] != target:
         raise ApiError("conflict", "A fact moves only to the clearer copy of its page.", 409)
@@ -783,6 +794,7 @@ async def move_fact(
     )
     out = _changed(response, after)
     assert after is not None
+    await review_routes.record_checked_revision(conn, case_id)
     logged_at = await repo.log_check(conn, case_id, scope.person_id, "move", before, after, new_page_id=target)
     return out.model_copy(update={"verified_by": scope.person_id, "verified_at": logged_at})
 
@@ -800,6 +812,7 @@ async def undo_check(
 ) -> FactOut:
     """Take the last decision back. A check (decision 0042): verified to suggested, while nothing written rests on
     the fact. "Not right": rejected to the status the check log says the fact had before."""
+    await review_routes.hold_revision(conn, case_id)
     await repo.hold_page_of(conn, case_id, fact_id)  # before anything is read of the fact or its words
     await repo.hold_facts(conn, [fact_id])  # nor may the sealing of its value run between
     before = await _checkable(request, conn, case_id, fact_id, version, scope)
@@ -839,6 +852,7 @@ async def undo_check(
     if status == "suggested":  # an undone check or "not right" brings the reading job's mark back (F149)
         recheck = await repo.doubted_when_read(conn, fact_id)
     await repo.set_flag(conn, case_id, fact_id, RECHECK, scope.person_id, on=recheck)
+    await review_routes.record_checked_revision(conn, case_id)
     await repo.log_check(conn, case_id, scope.person_id, "undo", before, after)
     action = "fact.rejection_undone" if rejection else "fact.check_undone"
     await audit.record(conn, action=action, target=f"fact:{fact_id}", case_id=case_id)
@@ -965,6 +979,7 @@ def _summary(r: dict) -> dict:  # type: ignore[type-arg]
 from app.features.reader import (  # noqa: E402
     clips_routes,  # noqa: E402,F401  (adds the clip routes)
     focus_routes,  # noqa: E402,F401  (adds the piles and spot-check routes)
+    review_routes,  # noqa: E402,F401  (adds the page-review routes, ADR 0050)
     second_reading_routes,  # noqa: E402,F401  (adds the second-reading routes)
     transcript_routes,  # noqa: E402,F401  (adds the transcript routes to `router`)
 )
