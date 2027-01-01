@@ -31,7 +31,7 @@ class World:
 @pytest.fixture
 def w(seed: Seed) -> World:
     expert, assistant = seed.person(), seed.person()
-    org = seed.org(kind="team", members={expert: "owner", assistant: "member"})
+    org = seed.org(kind="team", members={expert: "owner", assistant: "assistant"})
     case = seed.case(org, expert, members={assistant: "assistant"})
     return World(case, expert, assistant, org, seed.page(case, seed.document(case), 1))
 

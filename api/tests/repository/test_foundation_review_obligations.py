@@ -185,7 +185,7 @@ async def test_each_way_an_obligation_stays_open_or_ends(
     api_db: Database, admin: psycopg.Connection, seed: Seed
 ) -> None:
     expert, second, support, custodian = (seed.person() for _ in range(4))
-    org = seed.org(kind="team", members={expert: "owner", second: "member"})
+    org = seed.org(kind="team", members={expert: "owner", second: "expert"})
     case = seed.case(org, expert, members={second: "co_expert"})
     document = seed.document(case)
     pages = {n: seed.page(case, document, n) for n in range(1, 10)}
