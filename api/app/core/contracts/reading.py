@@ -1,4 +1,5 @@
-"""Rule 3, blind read: suggestions for a page stay hidden until the person has marked it read.
+"""Rule 3, blind read: suggestions for a page stay hidden until the person has marked read the picture its words came
+from.
 
 Slice B owns the read log (`page_reads`) and the routes; the gate is core so every facts route
 uses the same check. `GET /v1/cases/{case_id}/pages/{page_no}/facts` depends on
@@ -29,7 +30,7 @@ class PageReadLog(Protocol):
     """Who has read which page. Slice B implements it on `page_reads`; `create_app(page_reads=...)`."""
 
     async def has_read(self, conn: AsyncConnection, case_id: uuid.UUID, page_no: int, person_id: uuid.UUID) -> bool:
-        """Whether `person_id` has marked bundle page `page_no` of the case read."""
+        """Whether `person_id` has read the picture behind the current words of bundle page `page_no` (rule 3)."""
         ...
 
     async def read_page_ids(self, conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID) -> set[uuid.UUID]:
@@ -39,24 +40,24 @@ class PageReadLog(Protocol):
     async def own_read_page_ids(
         self, conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID
     ) -> set[uuid.UUID]:
-        """`has_read` for every page at once: the case's pages `person_id` has read themselves, whether or not the
-        read counts for citing."""
+        """`has_read` for every page at once: the case's pages `person_id` has open through their own reads, whether
+        or not a read counts for citing."""
         ...
 
 
 class PageReads:
     """`PageReadLog` on slice B's `page_reads`, for code with no app to ask (the worker).
 
-    `has_read` is the person's own read, so an assistant who has read a page sees its suggestions.
+    `has_read` is the person's own read, so an assistant who has read a page sees its suggestions. It holds only for a
+    read of the source version behind the page's current words (`app.current_read_page_ids`, 9032): a new picture shuts
+    the page again, new words on the same picture do not.
     `read_page_ids` lists only reads that count for citing (the named expert's), so `citable_facts()`
     never unlocks a fact through anyone else's reading.
     """
 
     async def has_read(self, conn: AsyncConnection, case_id: uuid.UUID, page_no: int, person_id: uuid.UUID) -> bool:
         cur = await conn.execute(
-            "select exists (select 1 from app.page_reads r join app.pages p on p.id = r.page_id"
-            " where r.case_id = %s and p.bundle_page_no = %s and r.person_id = %s)",
-            (case_id, page_no, person_id),
+            "select exists (select 1 from app.current_read_page_ids(%s, %s, %s))", (case_id, person_id, page_no)
         )
         row = await cur.fetchone()
         return bool(row and row[0])
@@ -71,9 +72,7 @@ class PageReads:
     async def own_read_page_ids(
         self, conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID
     ) -> set[uuid.UUID]:
-        cur = await conn.execute(
-            "select distinct page_id from app.page_reads where case_id = %s and person_id = %s", (case_id, person_id)
-        )
+        cur = await conn.execute("select * from app.current_read_page_ids(%s, %s)", (case_id, person_id))
         return {r[0] for r in await cur.fetchall()}
 
 

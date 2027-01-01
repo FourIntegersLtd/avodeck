@@ -1,4 +1,4 @@
--- 0169 pipeline: what the named expert has to read and why (ninth review 2.1 to 2.4).
+-- 0181 pipeline: what the named expert has to read and why (ninth review 2.1 to 2.4).
 --
 -- * Append-only: obligations, their transfers and their dispositions are never changed or removed (only the purge of
 --   a deleted case removes them). "Open" is computed, never stored.
@@ -131,15 +131,15 @@ grant insert on app.page_review_obligations, app.page_review_obligation_transfer
 grant insert on app.page_review_dispositions to app_api;
 
 create policy page_review_obligations_view on app.page_review_obligations for select to app_api
-  using (case_id in (select app.accessible_case_ids('case.view')));
+  using (case_id in (select app.accessible_case_ids('case.view_content')));
 create policy page_review_obligations_job on app.page_review_obligations to app_worker
   using (case_id = app.current_job_case_id()) with check (case_id = app.current_job_case_id());
 create policy page_review_obligation_transfers_view on app.page_review_obligation_transfers for select to app_api
-  using (case_id in (select app.accessible_case_ids('case.view')));
+  using (case_id in (select app.accessible_case_ids('case.view_content')));
 create policy page_review_obligation_transfers_job on app.page_review_obligation_transfers to app_worker
   using (case_id = app.current_job_case_id()) with check (case_id = app.current_job_case_id());
 create policy page_review_dispositions_view on app.page_review_dispositions for select to app_api
-  using (case_id in (select app.accessible_case_ids('case.view')));
+  using (case_id in (select app.accessible_case_ids('case.view_content')));
 create policy page_review_dispositions_add on app.page_review_dispositions for insert to app_api
   with check (
     kind = 'page_removed'

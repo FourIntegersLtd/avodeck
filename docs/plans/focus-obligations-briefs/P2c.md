@@ -15,6 +15,7 @@ The screening answers every confirmed issue for every entry, and each `clear` be
 ## Know this before you start
 - Refer to tables, never to migration numbers. `0185` is yours, only if a column or constraint is really missing.
 - The sizer and limiter are built but not wired. You wire them, with their as-built defaults. Production values are a founder gate.
+- The limiter (P4a, merged) asks four things of its caller: keep one queue and offer its head until it is admitted, because calls offered past a waiting one can hold it back for ever; close every reservation with `charge`, a cancelled call's too; estimate input tokens high, because a call that bills more than its estimate can pass the quota; and remember the direct API client ignores `thinking` and never sets `timed_out`. Each of the first three has a test.
 - Which grades require a read comes from the pack (`ai_screening.requires_read`, default `[clear]`). If P5a has not merged, keep the default in one place and say so in the PR.
 - The writer, not a reader, decides staleness: an answer about words that have changed writes no result and no obligation.
 - Nothing here is shown to anyone. The screens are P3b.

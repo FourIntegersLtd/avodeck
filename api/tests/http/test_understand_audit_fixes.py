@@ -24,6 +24,7 @@ from app.features.understand.guidelines import in_force
 from tests.http.test_understand_routes_timeline import Case, _plain_lanes, _visit_kind
 from tests.support.db import ClientFor
 from tests.support.packs import LAUNCH
+from tests.support.page_versions import read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -63,7 +64,7 @@ async def test_after_the_named_expert_changes_each_keeps_their_own_note(client_f
     second = await client_for(case.assistant)
     # Scenario S3: the change put every checked fact back to `suggested`; the new expert reads the page
     # and checks the visit again, through the normal API, before the consultation opens for them.
-    assert (await second.post(f"/v1/cases/{case.id}/pages/1/read", json={"dwell_seconds": 30})).status_code == 200
+    assert (await second.post(f"/v1/cases/{case.id}/pages/1/read", json=read_body(case.id, 1))).status_code == 200
     facts = (await second.get(f"/v1/cases/{case.id}/pages/1/facts")).json()["facts"]
     [shown] = [f for f in facts if f["id"] == str(visit)]
     assert shown["status"] == "suggested"

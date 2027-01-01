@@ -100,7 +100,7 @@ async def claim(
         " on conflict (entry_id, focus_version_id) do update set status = excluded.status,"
         " times_asked = held.times_asked + 1, prompt_version = excluded.prompt_version,"
         " batch_id = excluded.batch_id, job_id = excluded.job_id, page_id = excluded.page_id,"
-        " text_version_id = excluded.text_version_id, grade = null, reason_key = null, word_ids = '{{}}',"
+        " text_version_id = excluded.text_version_id, grade = null, reason_key = null, word_ids = '{}',"
         " updated_at = now()"
         f" where {_open_to('held')} returning held.entry_id",
         {

@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { pageImage, peekPage } from "../../foundation/lib/pageImageCache";
 import { drawnSize, type Fit } from "../../foundation/ui";
+import { pageVersion } from "./pageVersions";
 import { w } from "./words";
 
 interface Props {
@@ -23,11 +24,15 @@ interface Props {
   /** False while a tool uses the pointer (clipping): dragging then does not move the page about. Default true. */
   panning?: boolean;
   children?: ReactNode;
+  /** Change it to fetch the picture again (the caller forgets the kept one first). */
+  reload?: number;
+  /** The version of the picture now on the screen; null while there is none. */
+  onShown?: (version: string | null) => void;
 }
 
 const NATURAL = { width: 1000, height: 1400 };
 
-export function PageImage({ caseId, pageNo, turn = 0, view = { fit: "width", zoom: 100 }, filter, onZoom, onScale, overlay, panning = true, children }: Props) {
+export function PageImage({ caseId, pageNo, turn = 0, view = { fit: "width", zoom: 100 }, filter, onZoom, onScale, overlay, panning = true, children, reload = 0, onShown }: Props) {
   const [src, setSrc] = useState<string | null>(() => peekPage(caseId, pageNo));
   const [natural, setNatural] = useState(NATURAL);
   const [space, setSpace] = useState({ width: 0, height: 0 });
@@ -37,16 +42,23 @@ export function PageImage({ caseId, pageNo, turn = 0, view = { fit: "width", zoo
   const panRef = useRef(panning);
   panRef.current = panning;
 
+  const shownRef = useRef(onShown);
+  shownRef.current = onShown;
+
   useEffect(() => {
     let live = true;
-    setSrc(peekPage(caseId, pageNo));
+    const show = (url: string | null) => {
+      setSrc(url);
+      shownRef.current?.(url ? pageVersion(caseId, pageNo) : null);
+    };
+    show(peekPage(caseId, pageNo));
     pageImage(caseId, pageNo)
-      .then((url) => live && setSrc(url))
+      .then((url) => live && show(url))
       .catch(() => undefined);
     return () => {
       live = false;
     };
-  }, [caseId, pageNo]);
+  }, [caseId, pageNo, reload]);
 
   // The space the page has, kept up to date as the window or the split changes.
   useEffect(() => {

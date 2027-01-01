@@ -40,6 +40,7 @@ from tests.repository.test_pipeline_record_entries import add_entry
 from tests.support.facts_seed import insert_fact
 from tests.support.files import build_app, local_storage
 from tests.support.focus import add_focus_issue, add_focus_term, add_focus_version
+from tests.support.page_versions import read_body, version_page
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -84,6 +85,7 @@ def serve(admin: psycopg.Connection, aconn: psycopg.AsyncConnection, storage: Ca
         page = w["pages"][n]
         path = page_image_path(w["case"], page)
         admin.execute("update app.pages set image_path = %s where id = %s", (path, page))
+        version_page(admin, w["case"], page)
         await storage.put(path, await CRYPTO.encrypt(aconn, w["case"], _jpeg(), purpose=path))
         got = await (await client_for(person)).get(f"/v1/cases/{w['case']}/pages/{n}/image")
         assert got.status_code == 200
@@ -160,7 +162,7 @@ async def test_the_piles_with_counts_terms_and_matched_word_ids(client_for: Any,
     # which word matched is the expert's own; where it stands on the page waits for the read (rule 3, decision 0048)
     assert first["matched"] == [{"term_id": str(world["term"]), "page_no": 1, "word_ids": []}]
     assert got["next_cursor"] is None
-    assert (await client.post(f"{base(world)}/pages/1/read", json={"dwell_seconds": 9})).status_code == 200
+    assert (await client.post(f"{base(world)}/pages/1/read", json=read_body(world["case"], 1, 9))).status_code == 200
     first = (await client.get(f"{base(world)}/entries")).json()["entries"][0]
     assert first["matched"] == [{"term_id": str(world["term"]), "page_no": 1, "word_ids": ["w1", "w2"]}]
 
@@ -182,7 +184,7 @@ async def test_one_pile_at_a_time_and_a_page_of_entries(client_for: Any, world: 
 
 async def test_the_response_carries_no_page_text_only_ids_and_numbers(client_for: Any, world: dict[str, Any]) -> None:
     client = await client_for(world["expert"])
-    assert (await client.post(f"{base(world)}/pages/1/read", json={"dwell_seconds": 9})).status_code == 200
+    assert (await client.post(f"{base(world)}/pages/1/read", json=read_body(world["case"], 1, 9))).status_code == 200
     got = (await client.get(f"{base(world)}/entries")).json()
     assert set(got) == {"status", "focus_version", "counts", "terms", "entries", "next_cursor"}
     assert all(set(t) == {"id", "term"} for t in got["terms"])  # the expert's own words, never the page's
@@ -285,7 +287,7 @@ async def test_an_entry_read_adds_no_second_row_to_a_page_already_marked_read(
     client_for: Any, admin: psycopg.Connection, serve: Any, world: dict[str, Any]
 ) -> None:
     client = await client_for(world["expert"])
-    assert (await client.post(f"{base(world)}/pages/1/read", json={"dwell_seconds": 9})).status_code == 200
+    assert (await client.post(f"{base(world)}/pages/1/read", json=read_body(world["case"], 1, 9))).status_code == 200
     await serve(world, world["expert"], 1)
     got = await client.post(f"{base(world)}/entries/{world['entries'][1]}/read", json={"dwell_seconds": 5})
     assert got.status_code == 200 and got.json()["pages_read"] == []
@@ -481,7 +483,7 @@ async def test_with_the_flag_off_an_opened_page_is_still_recorded(
     assert _served_rows(admin, world["pages"][1]) == (1,)
     await serve(world, world["assistant"], 2)  # another person's opening is their own
     assert admin.execute(
-        "select page_id, person_id from app.page_pictures_served where page_id = any(%s) order by created_at",
+        "select page_id, person_id from app.page_pictures_served where page_id = any(%s) order by first_served_at",
         ([world["pages"][1], world["pages"][2]],),
     ).fetchall() == [(world["pages"][1], world["expert"]), (world["pages"][2], world["assistant"])]
 

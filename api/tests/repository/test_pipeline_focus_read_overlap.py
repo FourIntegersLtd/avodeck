@@ -29,7 +29,7 @@ import pytest
 from app.core.ai import pii
 from app.core.ai.bedrock import ModelRequest, ModelRequestRefused, ModelResponse, ModelUnavailable, ServiceBusy
 from app.core.ai.kit import AiKit
-from app.features.pipeline import focus_read, focus_read_job, focus_read_repo, focus_repo
+from app.features.pipeline import focus_read, focus_read_job, focus_read_repo, focus_repo, page_versions
 from tests.repository.test_pipeline_focus_job import (
     focus_on,  # noqa: F401  (fixture)
     run,
@@ -396,3 +396,37 @@ async def test_a_run_that_comes_back_late_changes_nothing_of_the_run_that_took_o
     assert row() == ("asking", 2, second.batch_id), "the late run gave back or ended a try that is not its own"
     await store(second.batch_id, {entry: focus_read.Read(entry, "none", None, ())}, set())
     assert row() == ("read", 2, second.batch_id)
+
+
+async def test_an_entry_whose_words_change_while_it_is_asked_about_is_asked_about_again(
+    h: Any,  # noqa: F811
+    admin: psycopg.Connection,
+    seed: Seed,
+    reader: Held,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ninth review 5: the answer about the old words is not used, and a read of the new ones follows by itself."""
+    entry, page = await Dated(admin, seed, h).entry("zz zzclear")
+    freeze(admin, h)
+
+    async def words_change(event: str) -> None:
+        async with await psycopg.AsyncConnection.connect(h.worker_dsn) as conn:  # as another worker would
+            await conn.execute("select set_config('app.job_case_id', %s, true)", (str(h.case_id),))
+            words = await page_versions.stored_words(conn, h.crypto, h.case_id, page)
+            await page_versions.new_text_version(conn, h.case_id, page, event, words, h.crypto)
+
+    await words_change("ocr:1")
+    real, calls = reader.invoke, 0
+
+    async def invoke(request: ModelRequest) -> ModelResponse:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await words_change("ocr:2")
+        return await real(request)
+
+    monkeypatch.setattr(reader, "invoke", invoke)
+    await run(h)
+    assert calls == 2
+    assert jobs_of(admin, h) == ["done", "done"]
+    assert reads(admin, h) == {entry: ("read", "clear")}
