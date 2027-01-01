@@ -1,8 +1,9 @@
 """The ledger of what the named expert has to read (migration 0181, ninth review 2). Append-only; ids and keys only.
 
-An obligation is open while it has no disposition and the named expert has no read of its picture. When the picture is
-replaced, cut in two or set aside as a confirmed copy, the open ones are copied to where the words now are, one
-transfer row each, and the old ones are disposed `transferred`.
+An obligation has ended once it has a disposition or the named expert has a read of its picture. When the picture is
+replaced, cut in two or set aside as a confirmed copy, the ones not ended (a quarantined page's too, since a quarantine
+can be undone) are copied to where the words now are, one transfer row each, and the old ones are disposed
+`transferred`.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from dataclasses import dataclass
 
 from psycopg import AsyncConnection
 
-from app.core.contracts.review_obligations import OPEN
+from app.core.contracts.review_obligations import UNENDED
 
 PROCESSING = "processing_exception"
 AI_POSITIVE = "ai_positive"
@@ -92,7 +93,7 @@ async def _open(conn: AsyncConnection, case_id: uuid.UUID, where: str, value: uu
     cur = await conn.execute(
         "select o.id, o.origin, o.label_key, o.issue_id, o.run_id, o.entry_id, o.entry_kind, o.entry_first_n,"  # noqa: S608
         " o.entry_last_n, o.text_version_id from app.page_review_obligations o"
-        f" where o.case_id = %s and {where} and {OPEN} order by o.created_at, o.id",
+        f" where o.case_id = %s and {where} and {UNENDED} order by o.created_at, o.id",
         (case_id, value),
     )
     return [_Open(*r) for r in await cur.fetchall()]

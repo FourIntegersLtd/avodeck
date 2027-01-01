@@ -1686,6 +1686,8 @@ Switching it off deletes nothing: confirmed focus versions, scores and spot chec
 | text_version_id | The words it was judged on, where any |
 | created_at | When it was written |
 
+An obligation is open (still to read) while it has no disposition, the named expert has no read of its picture that counts for citing, and its page is not quarantined. A quarantine writes nothing here: it can be undone, and the obligation is then open again.
+
 ### page_review_obligation_transfers
 | Field | In plain words |
 |---|---|

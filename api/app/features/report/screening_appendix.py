@@ -179,8 +179,11 @@ def _row(
 ) -> str:
     language = pack.language
     page = page_nos.get(o.page_id, 0)
-    if o.disposition == "page_removed" and o.disposed_at is not None:
-        return word(language, "screening_removed", page=page, date=_date(pack, o.disposed_at))
+    # removed for good, or quarantined before the expert read it: either way it is gone from the records, not read
+    held = o.quarantined_at if o.disposition is None and o.read_at is None else None
+    removed = o.disposed_at if o.disposition == "page_removed" else held
+    if removed is not None:
+        return word(language, "screening_removed", page=page, date=_date(pack, removed))
     if o.disposition == "transferred":
         to = sorted({page_nos.get(p, 0) for p in o.moved_to})
         if to == [page]:

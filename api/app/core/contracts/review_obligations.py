@@ -5,14 +5,17 @@ Only the pipeline writes `page_source_versions`, `page_text_versions`, `page_rev
 dispositions, and `case_review_ledgers` (one exception: the named expert's `page_removed` disposition). Everyone else
 reads them here.
 
-- `open_obligations(conn, case_id)`: the obligations still open (2.5). One is open while it has no disposition and
-  the case's named expert has no read that counts for citing of its source version. Nobody else's read ends one, and a
-  read with no version never does. `OPEN` is that test, for the pipeline to use on the rows it moves.
+- `open_obligations(conn, case_id)`: the obligations still open (2.5). One is open while it has no disposition, the
+  case's named expert has no read that counts for citing of its source version, and its page is not quarantined. Nobody
+  else's read ends one, and a read with no version never does. `OPEN` is that test.
+- A quarantine ("not this person's record", or a file not scanned clean) ends nothing, because it can be undone: no
+  disposition is written, and the same obligation is open again once it is. `UNENDED` is `OPEN` without that condition,
+  for the pipeline to use on the rows it moves, so that a held page's obligations move with it.
 - `page_obligations(conn, case_id, page_ids=None)`: every obligation of the current picture of those pages (default:
   every page), satisfied or not, for a screen that says why a page was to be read. Show it only for a page the person
   has read (rule 3).
 - `sign_off_counts(conn, case_id)`: pages read that were owed, counted by origin, and the numbers only of the pages
-  still open (seventh review C.3).
+  still open (seventh review C.3). A quarantined page with something never read is in neither.
 - `ledger_state(conn, case_id)`: whether the case's obligations can be trusted to be complete. An empty list of open
   obligations means "nothing to read" only when it is True. Ask it before `open_obligations`: asked after, a run that
   ends in between could vouch for a list read before it.
@@ -40,13 +43,15 @@ PIPELINE_RUN_KINDS = (
 )
 
 
-# Ninth review 2.5, on `app.page_review_obligations o`. The one place "open" is defined.
-OPEN = (
+# Ninth review 2.5, on `app.page_review_obligations o`. The one place "ended" and "open" are defined.
+UNENDED = (
     " not exists (select 1 from app.page_review_dispositions d where d.obligation_id = o.id)"
     " and not exists (select 1 from app.page_reads r join app.cases c on c.id = r.case_id"
     " and c.named_expert_id = r.person_id where r.case_id = o.case_id and r.page_id = o.page_id"
     " and r.counts_for_citing and r.source_version_id = o.source_version_id)"
 )
+_HELD = "exists (select 1 from app.pages q where q.id = o.page_id and q.quarantined)"
+OPEN = f"{UNENDED} and not {_HELD}"
 
 
 @dataclass(frozen=True)
@@ -120,24 +125,27 @@ class SignOffCounts:
 
 async def sign_off_counts(conn: AsyncConnection, case_id: uuid.UUID) -> SignOffCounts:
     """Pages that were owed and have been read, counted by origin, and the numbers only of the pages still open: a page
-    with anything open is in `open_pages` and in no count, so nothing says why it is owed."""
+    with anything open is in `open_pages` and in no count, so nothing says why it is owed. A quarantined page with
+    anything unended is in neither: it is not one to read, and it was not read."""
     cur = await conn.execute(  # one statement: a page that becomes owed between two would be counted as read
         "select o.page_id, p.bundle_page_no, o.origin, s.superseded_at is null and not exists"  # noqa: S608
-        f" (select 1 from app.page_review_dispositions d where d.obligation_id = o.id), {OPEN}"
+        f" (select 1 from app.page_review_dispositions d where d.obligation_id = o.id), {UNENDED}, p.quarantined"
         " from app.page_review_obligations o join app.pages p on p.id = o.page_id"
         " join app.page_source_versions s on s.id = o.source_version_id where o.case_id = %s",
         (case_id,),
     )
     rows = await cur.fetchall()
-    still = {page_id: page_no for page_id, page_no, _, _, is_open in rows if is_open}
-    read = {(origin, page_id) for page_id, _, origin, stands, _ in rows if stands and page_id not in still}
+    unread = {page_id for page_id, _, _, _, unended, _ in rows if unended}
+    still = {page_id: page_no for page_id, page_no, _, _, unended, held in rows if unended and not held}
+    read = {(origin, page_id) for page_id, _, origin, stands, _, _ in rows if stands and page_id not in unread}
     return SignOffCounts({k: sum(origin == k for origin, _ in read) for k in ORIGINS}, tuple(sorted(still.values())))
 
 
 @dataclass(frozen=True)
 class ObligationRecord:
     """One obligation and what became of it. `read_at` is the named expert's first counting read of its picture;
-    `disposition` is `transferred` or `page_removed`; `moved_to` the pages its copies are on."""
+    `disposition` is `transferred` or `page_removed`; `moved_to` the pages its copies are on. `quarantined_at` is when
+    its page was quarantined, empty unless it is now."""
 
     id: uuid.UUID
     page_id: uuid.UUID
@@ -148,10 +156,11 @@ class ObligationRecord:
     disposition: str | None
     disposed_at: datetime | None
     moved_to: tuple[uuid.UUID, ...]
+    quarantined_at: datetime | None = None
 
 
 async def obligation_history(conn: AsyncConnection, case_id: uuid.UUID) -> list[ObligationRecord]:
-    """Every obligation of the case, oldest first. The read that satisfied it is the one `OPEN` looks for."""
+    """Every obligation of the case, oldest first. The read that satisfied it is the one `UNENDED` looks for."""
     cur = await conn.execute(
         "select o.id, o.page_id, o.origin, o.label_key, o.issue_id,"
         " (select min(r.at) from app.page_reads r join app.cases c on c.id = r.case_id"
@@ -159,13 +168,14 @@ async def obligation_history(conn: AsyncConnection, case_id: uuid.UUID) -> list[
         " and r.counts_for_citing and r.source_version_id = o.source_version_id),"
         " d.kind, d.at,"
         " array(select n.page_id from app.page_review_obligation_transfers t"
-        " join app.page_review_obligations n on n.id = t.to_obligation_id where t.from_obligation_id = o.id)"
+        " join app.page_review_obligations n on n.id = t.to_obligation_id where t.from_obligation_id = o.id),"
+        " (select p.quarantined_at from app.pages p where p.id = o.page_id and p.quarantined)"
         " from app.page_review_obligations o"
         " left join app.page_review_dispositions d on d.obligation_id = o.id"
         " where o.case_id = %s order by o.created_at, o.id",
         (case_id,),
     )
     return [
-        ObligationRecord(i, page, origin, label, issue, read_at, kind, at, tuple(moved))
-        for i, page, origin, label, issue, read_at, kind, at, moved in await cur.fetchall()
+        ObligationRecord(i, page, origin, label, issue, read_at, kind, at, tuple(moved), held_at)
+        for i, page, origin, label, issue, read_at, kind, at, moved, held_at in await cur.fetchall()
     ]
