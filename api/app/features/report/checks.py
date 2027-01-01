@@ -684,9 +684,11 @@ async def _obligations_read(i: Reading, r: Result) -> Result:
         if sort == "failed" or not await focus.route_runs(i.conn, i.case_id):
             return _sort_again(r)
     # With focused review off `all_pages_read` decides, so no reconciled ledger is asked for: a case read before
-    # entries existed is never reconciled. What is recorded as owed still counts.
-    if await focus.core_basis(i.conn, i.case_id) != "off" and not await ledger_state(i.conn, i.case_id):
-        return await _not_reconciled(i, r)
+    # entries existed is never reconciled. What is recorded as owed still counts. A check that began as a focused one
+    # never asks for every page, so it needs the ledger even if focused review went off since.
+    basis = await focus.core_basis(i.conn, i.case_id)
+    if (i.focused or basis != "off") and not await ledger_state(i.conn, i.case_id):
+        return await _not_reconciled(i, r, basis)
     if i.focused:
         unsorted = await unsorted_entries(i.conn, i.case_id)
         read = await i.reads.read_page_ids(i.conn, i.case_id, i.named_expert) if i.reads is not None else set()
@@ -761,10 +763,10 @@ async def _review_scope_stated(i: Reading, r: Result) -> Result:
     return r.failing(fixes)
 
 
-async def _not_reconciled(i: Reading, r: Result) -> Result:
+async def _not_reconciled(i: Reading, r: Result, basis: str) -> Result:
     """`still_checking` only when waiting will do it. With no period set no job can finish the list, so the expert is
     sent to the issues; with nothing queued or running that reconciles, to the processing screen. Both still block."""
-    if (await focus.core_basis(i.conn, i.case_id)).startswith("unset:"):
+    if basis.startswith("unset:"):
         r.code = "checking_stopped"
         return r.failing([fix("issues", "confirm")])
     cur = await i.conn.execute(  # a job parked for a hold waits for the hold to end, not for us
