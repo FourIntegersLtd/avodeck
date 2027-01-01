@@ -265,7 +265,7 @@ say "final checks: new code, FOCUS_OBLIGATIONS=on"
 FOCUS_OBLIGATIONS=1 checks new flag-on
 say "the expert reads what the new check lists, then checks again"
 runbook_sql reread | sql
-helper new finish "$OUT/cases.json" 2>"$OUT/finish.err" | tee "$OUT/finish.txt"
+FOCUS_OBLIGATIONS=1 helper new finish "$OUT/cases.json" 2>"$OUT/finish.err" | tee "$OUT/finish.txt"
 FOCUS_OBLIGATIONS=1 checks new flag-on-after-reading
 say "with the old path removed (P6a): what the obligations alone would say"
 # An obligation is open until its page's named expert has read that version (P1b adds the version to a read).
