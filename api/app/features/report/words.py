@@ -189,6 +189,16 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         " entries I did not look at.",
         "scope_order": "A computer sorted the records and set the order they were shown to me in.",
         "scope_order_ai_read": "The AI model only suggested the order in which to read the entries.",
+        # the statement made from the page manifest (ADR 0050): counts and page numbers only
+        "scope_processed": "Avodeck processed {processed}. I have read {read}.",
+        "scope_eye_expert": "Page images I checked by eye and found {outcome}: {pages}",
+        "scope_eye_other": "Page images checked by someone assisting me and found {outcome}: {pages}",
+        "outcome_legible": "legible",
+        "outcome_partly_legible": "partly legible",
+        "outcome_illegible": "illegible",
+        "outcome_no_relevant_information": "to hold no relevant information",
+        "scope_failed": "Pages that could not be processed automatically: {pages}",
+        "scope_regions": "Parts of pages recorded as unresolved: {n}, on pages {pages}",
         "section_review_scope": "What I reviewed",
         "section_references": "References",
         # the title page, the view taken on a question, and the instructions in the list of documents

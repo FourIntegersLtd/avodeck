@@ -24,6 +24,7 @@ from typing import Any, Literal
 from psycopg import AsyncConnection
 
 from app.core.ai.kit import AiKit, InvalidOutput
+from app.core.config import pipeline_progressive_ready
 from app.core.contracts import ai_calls, focus, opinions, profile, questions
 from app.core.contracts.case_identity import identity_for
 from app.core.contracts.citations import Citation, CitationProblem, citation_problems, differs, markers, quote_within
@@ -420,6 +421,28 @@ def _said(result: Mapping[str, Any]) -> tuple[Any, ...]:
     return (*(result.get(k) for k in ("key", "outcome", "count", "code", "checked", "total")), places)
 
 
+async def statement_moved_on(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    pack: MergedPack,
+    crypto: CaseCrypto,
+    reads: PageReadLog | None,
+    version_id: uuid.UUID,
+) -> bool:
+    """Whether the draft's "What I reviewed" appendix says something other than the page manifest says now. Asked
+    only with `PIPELINE_PROGRESSIVE_READY` on, for every case: `review_scope_stated` is for focused review only."""
+    cur = await conn.execute(
+        "select text from app.report_paragraphs where report_version_id = %s and section = %s order by para_no",
+        (version_id, REVIEW_SCOPE),
+    )
+    built = [
+        (await crypto.decrypt(conn, case_id, bytes(text), purpose=PARAGRAPH_PURPOSE)).decode()
+        for (text,) in await cur.fetchall()
+    ]
+    now = await review_scope(conn, case_id, reads, pack, opened_page_ids)
+    return built != [p.text for p in now or []]
+
+
 async def reading_moved_on(
     conn: AsyncConnection,
     case_id: uuid.UUID,
@@ -602,7 +625,11 @@ async def _all_pages_read(i: Reading, r: Result) -> Result:
     fixes = unread + [fix("S10", no) for no in i.completeness.untyped]
     if i.completeness.processing_open:
         fixes.append(fix("S07", "processing"))
-    if i.scope_text:
+    stale = bool(i.scope_text)
+    if stale and pipeline_progressive_ready():  # there is one for every report then (ADR 0050): is it still so?
+        now = await review_scope(i.conn, i.case_id, i.reads, i.pack, i.opened_pages)
+        stale = i.scope_text != [p.text for p in now or []]
+    if stale:
         # Focused review (or the confirmed focus) went away after this build: its "What I reviewed" appendix is stale
         # and is sealed in the files, so the report is built again without it.
         fixes.append(fix("S16", "build"))

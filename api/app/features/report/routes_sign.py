@@ -8,6 +8,9 @@ signature, name and date to both files, stores each file's SHA-256 and the froze
 version under the pack's document name ("Report 1"), records the acknowledged declaration and writes to
 the audit log. Downloads stream with `no-store`, are audited, and a locked version's file must match its
 stored hash (409 `hash_mismatch`).
+
+With `PIPELINE_PROGRESSIVE_READY` on, signing also needs the processing revision the final check ran on and a page
+manifest with nothing open (409 `processing_changed` / `not_signable`), and stores the manifest with the version.
 """
 
 from __future__ import annotations
@@ -19,12 +22,14 @@ from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import Request, Response
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict
 
 from app.core import audit
 from app.core.auth.session import current_session
 from app.core.auth.step_up import check_step_up
-from app.core.contracts import profile
+from app.core.config import pipeline_progressive_ready
+from app.core.contracts import page_states, profile
 from app.core.contracts.citations import citation_problems
 from app.core.contracts.clips import ClipUnavailable, clip_image
 from app.core.contracts.email_address import is_email
@@ -33,6 +38,8 @@ from app.core.contracts.instructing_parties import instructing_party_contacts
 from app.core.contracts.wording_lock import try_hold_for_signing
 from app.core.errors import ApiError
 from app.core.http import DbConn
+from app.features.report import manifest as manifests
+from app.features.report.assemble import opened_page_ids
 from app.features.report.checks import (
     checks_moved_on,
     declaration_version,
@@ -40,6 +47,7 @@ from app.features.report.checks import (
     named_expert,
     scope_problems,
     standing_problems,
+    statement_moved_on,
     wording_help_unsaid,
 )
 from app.features.report.common import Crypto, Pack, Reads, Sign, Storage, View, hold_versions, is_served, not_found
@@ -151,6 +159,37 @@ async def _scope_unchanged(
         raise conflict("final_check_needed", "What you reviewed has changed since the final check. Run it again.")
 
 
+async def _manifest_gate(
+    conn: Any, case_id: uuid.UUID, pack: Any, crypto: Any, reads: Any, version_id: uuid.UUID
+) -> manifests.Manifest:
+    """ADR 0050: under the case's revision lock (shared, held to the end of the signature), the revision must be the
+    one the final check ran on, nothing may be open, and the pages must be as they were then."""
+    revision = await page_states.current_revision(conn, case_id, lock=True)
+    cur = await conn.execute(
+        "select processing_revision, manifest_hash from app.final_check_runs where case_id = %s"
+        " order by at desc, created_at desc limit 1",
+        (case_id,),
+    )
+    run = await cur.fetchone()
+    changed = conflict("processing_changed", "The records changed since the final check. Check my report again.")
+    if run is None or run[0] != revision.number:
+        raise changed
+    manifest = await manifests.build_manifest(
+        conn,
+        case_id,
+        version_id=version_id,
+        pack=pack,
+        reads=reads,
+        crypto=crypto,
+        opened_pages=opened_page_ids,
+    )
+    if manifests.signable(manifest):
+        raise conflict("not_signable", "There are pages still to finish. Check my report again to see them.")
+    if run[1] != manifest.hash or await statement_moved_on(conn, case_id, pack, crypto, reads, version_id):
+        raise changed
+    return manifest
+
+
 async def _findings_decided(conn: Any, case_id: uuid.UUID) -> None:
     """The extra checks can run again after the final check passed: nothing they found since is sealed over."""
     if await undecided_finding_ids(conn, case_id):
@@ -214,6 +253,10 @@ async def sign_report(
     if ack is not None and ack[0] is not None and ack[0] != current:
         raise conflict("declaration_not_acknowledged", "Read the corrected declaration first.")
 
+    manifest = None
+    if pipeline_progressive_ready():
+        manifest = await _manifest_gate(conn, case_id, pack, crypto, reads, version_id)
+
     # The connection is deliberately kept while the pictures are read and decrypted: signing holds `for update` and
     # `pg_advisory_xact_lock` locks, and releasing the connection COMMITs, which would drop them and let a second
     # sign or a rebuild slip in between the check and the seal. A report has few pictures, so the hold is short.
@@ -275,6 +318,12 @@ async def sign_report(
     await _scope_unchanged(conn, case_id, pack, crypto, reads, version_id)  # after the slow steps, next to the seal
     await _findings_decided(conn, case_id)
     await _wording_help_said(conn, case_id, pack, crypto, version_id)  # the opinion screen takes no lock of ours
+    if manifest is not None:  # what was signed over, kept with the version (rule 8)
+        await conn.execute(
+            "insert into app.report_page_manifests (report_version_id, case_id, revision_number, manifest_hash,"
+            " manifest_rows) values (%s, %s, %s, %s, %s)",
+            (version_id, case_id, manifest.revision, manifest.hash, Jsonb(manifests.rows_json(manifest.rows))),
+        )
     cur = await conn.execute(
         "update app.report_versions set status = 'locked', display_name = %s, docx_path = %s, pdf_path = %s,"
         " sha256 = %s where id = %s returning locked_at, sha256",

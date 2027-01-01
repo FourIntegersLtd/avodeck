@@ -25,6 +25,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from app.core.config import pipeline_progressive_ready
 from app.core.contracts import ai_calls, focus, opinions, profile, questions
 from app.core.contracts.case_identity import court_number
 from app.core.contracts.case_names import party_names
@@ -34,11 +35,12 @@ from app.core.contracts.conflict_detail import CONFLICT_DETAIL_PURPOSE
 from app.core.contracts.fact_dates import DATE_BASIS_PRINTED
 from app.core.contracts.facts import Fact, citable_facts
 from app.core.contracts.instructing_parties import instructing_party_contacts, instructing_party_requests
-from app.core.contracts.reading import PageReadLog, entry_read_page_ids, page_read_log, served_page_ids
+from app.core.contracts.reading import PageReadLog, served_page_ids
 from app.core.crypto import CaseCrypto
 from app.core.dates import read_whole_date
 from app.core.packs import MergedPack
 from app.core.storage import CaseFileStorage
+from app.features.report import manifest as manifests
 from app.features.report import method_help
 from app.features.report.provenance import Completeness, completeness, page_states, usable_pages
 from app.features.report.scope_facts import current_spot_check, fact_lines, gone_words, pile_in_sight, scope_facts
@@ -601,9 +603,17 @@ async def review_scope(
     None when the appendix does not apply. It holds the expert's own issue words, which they confirmed, and no record
     text. A request passes `opened_page_ids`; the build's own job reads the table."""
     version = await review_scope_active(conn, case_id)
-    if version is None:
-        return None
+    progressive = pipeline_progressive_ready()
     language = pack.language
+    opening: list[str] = []
+    closing: list[str] = []
+    if progressive:  # made from the page manifest and nowhere else (ADR 0050)
+        manifest = await manifests.build_manifest(
+            conn, case_id, pack=pack, reads=reads, facts=False, opened_pages=opened_pages
+        )
+        opening, closing = manifests.statement(manifest, language)
+    if version is None:
+        return [Para(line) for line in (*opening, *closing)] if progressive else None
     states = await page_states(conn, case_id)
     pages = {pid: s for pid, s in states.items() if not s.set_aside}
     cur = await conn.execute("select named_expert_id from app.cases where id = %s", (case_id,))
@@ -611,19 +621,9 @@ async def review_scope(
     read: set[uuid.UUID] = set()
     via_entry: set[uuid.UUID] = set()
     served: set[uuid.UUID] = set()
-    if reads is not None and row is not None:
-        expert = row[0]
-        read = await reads.read_page_ids(conn, case_id, expert) & set(pages)
-        via_entry = await entry_read_page_ids(conn, case_id, expert) & read
-        # a page read through an entry and later read page by page (or in the transcript) was read in full
-        number = {s.no: pid for pid, s in pages.items()}
-        whole = {
-            number[r.page_no]
-            for r in await page_read_log(conn, case_id)
-            if r.person_id == expert and r.counts_for_citing and r.via != "entry" and r.page_no in number
-        }
-        via_entry -= whole
-        served = await opened_pages(conn, case_id, expert)
+    if row is not None:
+        numbers = {pid: s.no for pid, s in pages.items()}
+        read, via_entry, served = await manifests.named_reading(conn, case_id, row[0], reads, numbers, opened_pages)
     full = read - via_entry
     # A page that cannot be read and has no typing is its own kind of page, said as it is: the
     # computer could not read it, nobody typed it in and the expert has not marked it as read (opened or not).
@@ -672,6 +672,8 @@ async def review_scope(
     copies = {pid for pid, s in pages.items() if s.suggested_copy}
     if copies:  # the screens list them with the copies, so the report says they are counted here
         out[0] = Para(out[0].text + word(language, "scope_suggested_copies", n=len(copies)))
+    if progressive:
+        out = [Para(line) for line in opening]
     terms = await focus.accepted_terms(conn, case_id, version.version)
     for issue in await focus.focus_issues(conn, case_id, version.version):
         used = list(dict.fromkeys(t.term for t in terms if t.issue_id == issue.id))
@@ -695,6 +697,8 @@ async def review_scope(
         for origin, key in (("pack", "scope_pack_terms"), ("ai", "scope_ai_terms"))
         if origin in origins
     ]
+    if progressive:
+        return [*out, *(Para(line) for line in closing)]
     if opened_unread:
         out.append(Para(word(language, "scope_opened_not_read", pages=page_ranges(opened_unread))))
     if unopened:

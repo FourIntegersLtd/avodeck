@@ -29,6 +29,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from app.core.ai.kit import AiKit
+from app.core.config import pipeline_progressive_ready
 from app.core.contracts import profile
 from app.core.contracts.reports import AFTER_SERVING_TYPES
 from app.core.contracts.served import take_report_turn
@@ -36,6 +37,7 @@ from app.core.crypto import CaseCrypto, SecretBox
 from app.core.jobs import JobContext, registry
 from app.core.packs import MergedPack
 from app.core.storage import CaseFileStorage, case_prefix
+from app.features.report import manifest as manifests
 from app.features.report.assemble import (
     PARAGRAPH_PURPOSE,
     QUOTE_PURPOSE,
@@ -392,9 +394,21 @@ async def check(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
         inputs = await gather(conn, case_id, pack, services.case_crypto(), services.reads, version_id, services.files())
         results = await run_checks(inputs)
         warnings = moved_warnings(warnings, read, inputs)
+    revision, digest = None, None
+    if pipeline_progressive_ready():  # what signing will compare with (ADR 0050)
+        manifest = await manifests.build_manifest(
+            conn,
+            case_id,
+            version_id=version_id,
+            pack=pack,
+            reads=services.reads,
+            crypto=services.case_crypto(),
+        )
+        revision, digest = manifest.revision, manifest.hash
     cur = await conn.execute(
         "insert into app.final_check_runs (case_id, report_version_id, results, warnings, warnings_status, passed,"
-        " pack_versions, rules_sha, job_id) values (%s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
+        " pack_versions, rules_sha, job_id, processing_revision, manifest_hash)"
+        " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
         (
             case_id,
             version_id,
@@ -405,6 +419,8 @@ async def check(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
             Jsonb(pack.versions),
             rules_sha(pack),
             job_id,
+            revision,
+            digest,
         ),
     )
     row = await cur.fetchone()
