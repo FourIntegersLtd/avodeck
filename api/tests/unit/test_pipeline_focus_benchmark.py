@@ -449,3 +449,103 @@ def test_the_arms_follow_the_jobs_own_sizes_and_limiter_estimate(stand_in: Calla
         assert row["max_tokens"] == 4096 and row["issues"] == 3
         # the limiter is admitted on the job's high estimate (two characters a token, the schema included)
         assert row["limiter_estimate_tokens"] >= 2 * row["estimated_input_tokens"]
+
+
+@pytest.mark.parametrize("amount", ["nan", "inf", "-1", "0"])
+def test_a_spend_limit_that_limits_nothing_is_refused(
+    stand_in: Callable[..., Boto], tmp_path: Path, amount: str
+) -> None:
+    boto = stand_in()
+
+    assert bench(tmp_path / "b.json", usd=float(amount)) == 2
+    assert boto.calls == 0 and not (tmp_path / "b.json").exists()
+
+
+def test_the_report_says_which_service_and_model_family_answered(stand_in: Callable[..., Boto], tmp_path: Path) -> None:
+    stand_in()
+    out = tmp_path / "b.json"
+
+    assert bench(out, env={**ENV, "AI_PRIMARY_PROVIDER": "bedrock"}) == 0
+
+    found = report(out)
+    assert found["provider"] == "bedrock"
+    assert found["models"] == {
+        "sonnet": {"run": True, "family": "sonnet-5-6"},
+        "haiku": {"run": True, "family": "haiku-5-5"},
+    }
+    table = out.with_suffix(".md").read_text()
+    assert "Provider bedrock" in table and "sonnet-5-6" in table and "haiku-5-5" in table
+
+
+def test_a_model_of_no_known_family_is_reported_as_not_run(stand_in: Callable[..., Boto], tmp_path: Path) -> None:
+    boto = stand_in()
+    out = tmp_path / "b.json"
+    unknown = "anthropic.claude-haiku-9-9-test-v1:0"
+
+    assert bench(out, env={**ENV, "BEDROCK_OVERFLOW_MODEL_IDS": unknown}) == 0
+
+    assert {p["modelId"] for p in boto.sent} == {SONNET}
+    assert report(out)["models"]["haiku"] == {"run": False, "why": "no known request shape for its family"}
+
+
+def test_a_model_the_service_does_not_have_is_reported_as_stopped(
+    stand_in: Callable[..., Boto], tmp_path: Path
+) -> None:
+    def gone(n: int, params: dict[str, Any]) -> None:
+        if params["modelId"] == HAIKU:
+            raise _error("ResourceNotFoundException", 404)
+
+    stand_in(gone)
+    out = tmp_path / "b.json"
+
+    assert bench(out) == 0
+    assert report(out)["models"]["haiku"] == {"run": False, "why": "the service does not offer it to this account"}
+
+
+def test_the_dry_run_cost_is_the_worst_case_a_whole_run_reserves(
+    stand_in: Callable[..., Boto], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stand_in()
+    out = tmp_path / "b.json"
+    assert bench(out) == 0
+    reserved = sum(r["worst_usd"] for r in report(out)["requests"])
+    capsys.readouterr()
+
+    assert run.main(["--task", "focus-benchmark", "--dry-run", "--repeats", "2", *PRICES], env={}) == 0
+
+    assert f"worst-case cost: ${reserved:.4f}" in capsys.readouterr().out
+
+
+def test_the_burst_is_in_flight_all_at_once_on_a_small_machine(
+    stand_in: Callable[..., Boto], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(os, "cpu_count", lambda: 1)  # the default pool would then be five threads
+    together = threading.Barrier(focus_benchmark.BURST)
+    first_of_burst = 1 + len(ARMS) * 2  # after the cap probe and the arms
+
+    def meet(n: int, params: dict[str, Any]) -> None:
+        if n > first_of_burst:
+            together.wait(timeout=5)
+
+    stand_in(meet)
+    out = tmp_path / "b.json"
+
+    assert bench(out, env=cell_env(BEDROCK_SONNET_MODEL_ID=SONNET, **AWS_KEYS)) == 0
+    assert len(rows(out, "burst")) == focus_benchmark.BURST
+
+
+def test_an_answer_cut_a_few_tokens_short_of_the_cap_counts_as_the_job_counts_it(
+    stand_in: Callable[..., Boto], tmp_path: Path
+) -> None:
+    def nearly(n: int, params: dict[str, Any]) -> dict[str, Any] | None:
+        if n != 2:
+            return None
+        reply = _answer(params, output_tokens=8192 - 20)
+        reply["output"]["message"]["content"][0]["toolUse"]["input"] = {}
+        return reply
+
+    stand_in(nearly)
+    out = tmp_path / "b.json"
+
+    assert bench(out) == 0
+    assert rows(out, "arm")[0]["outcome"] == "cut_short"
