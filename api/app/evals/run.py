@@ -67,10 +67,69 @@ def _links(env: Mapping[str, str] | None) -> int:
     return 0 if result.recall >= links.FLOOR else 1
 
 
+def _recorded(args: argparse.Namespace) -> int:
+    """Recall and precision of a recorded run: exit 1 names every measure below its gate."""
+    import json
+
+    from app.core.packs import REPO
+    from app.evals import recorded_score as rs
+
+    expected = (
+        args.expected or REPO / "evals" / "gb-eaw" / "clin-neg-breach" / "general-practice" / "expected" / "facts.json"
+    )
+    try:
+        if args.facts is None:
+            raise rs.FactsFileError("--facts FILE is required for --task extraction-recorded")
+        pages, found = rs.load_facts(args.facts)
+        truth = json.loads(expected.read_text())
+        if not isinstance(truth, list):
+            raise rs.FactsFileError("the expected facts file must be a list")
+        result = rs.score(found, truth)
+    except (rs.FactsFileError, OSError, ValueError, KeyError, TypeError) as problem:
+        message = problem if isinstance(problem, rs.FactsFileError) else "the expected facts file cannot be read"
+        print(f"make eval --task extraction-recorded: {message}", file=sys.stderr)
+        return NEEDS_CLOUD
+    actions = {k.strip() for k in args.action_kinds.split(",") if k.strip()}
+    failed: list[str] = []
+
+    def gate(name: str, value: float, floor: float) -> None:
+        status = "ok" if value >= floor else "FAIL"
+        print(f"{name} = {value:.3f} (gate {floor:.2f}) {status}")
+        if status == "FAIL":
+            failed.append(f"{name} {value:.3f} is below {floor:.2f}")
+
+    print(
+        f"pages {pages}; found {len(found)}; expected {len(truth)}; "
+        f"matched {result.matched}, missed {result.missed}, extra {result.extra}"
+    )
+    gate("recall", result.recall, args.recall_threshold)
+    gate("precision", result.precision, args.threshold)
+    for kind, counts in sorted(result.by_kind.items()):
+        if counts.matched + counts.missed:
+            gate(f"recall.kind.{kind}", counts.recall, args.recall_threshold)
+        print(f"precision.kind.{kind} = {counts.precision:.3f} (matched {counts.matched}, extra {counts.extra})")
+    for lane, counts in sorted(result.by_lane.items()):
+        gate(f"precision.lane.{lane}", counts.precision, args.threshold)
+    if actions:
+        total = rs.Counts()
+        for kind, counts in result.by_kind.items():
+            if kind in actions:
+                total.matched += counts.matched
+                total.missed += counts.missed
+        gate("recall.clinical_actions", total.recall, args.recall_threshold)
+    else:
+        print("recall.clinical_actions: not gated (no --action-kinds given)")
+    for line in failed:
+        print(f"GATE FAILED: {line}", file=sys.stderr)
+    return 1 if failed else 0
+
+
 def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.evals.run", description=__doc__)
     parser.add_argument("--threshold", type=_threshold, default=0.95, help="lowest extraction precision allowed")
-    parser.add_argument("--task", choices=["extraction", "links", "extraction-live"], default="extraction")
+    parser.add_argument(
+        "--task", choices=["extraction", "links", "extraction-live", "extraction-recorded"], default="extraction"
+    )
     live = parser.add_argument_group("extraction-live (paid)")
     live.add_argument("--arm", choices=["off", "on"], help="the strict flat form of over-limit schemas")
     live.add_argument("--pages", type=int, default=150, help="synthetic pages in the sample")
@@ -79,6 +138,11 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     live.add_argument("--confirm-paid", action="store_true", help="required: the run costs money")
     live.add_argument("--out", type=Path, help="where the result (counts only) is written")
     live.add_argument("--scratch-dir", type=Path, help="the Supabase folder of the scratch database")
+    rec = parser.add_argument_group("extraction-recorded (free, offline)")
+    rec.add_argument("--facts", type=Path, help='recorded facts: {"pages": int, "facts": [{page, kind, value, lane}]}')
+    rec.add_argument("--expected", type=Path, help="expected facts (default: the general practice bundle's facts.json)")
+    rec.add_argument("--recall-threshold", type=_threshold, default=0.90, help="lowest fact recall allowed")
+    rec.add_argument("--action-kinds", default="", help="comma-separated kinds that count as clinical actions (pack)")
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("FIRST", "SECOND"), help="compare two results")
     args = parser.parse_args(argv)
     if args.compare:
@@ -89,6 +153,8 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         from app.evals import extraction_live
 
         return extraction_live.command(args, env)
+    if args.task == "extraction-recorded":
+        return _recorded(args)
     if args.task == "links":
         return _links(env)
     try:

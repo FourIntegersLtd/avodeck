@@ -19,7 +19,10 @@ def _write(path: Path, data: Any) -> Path:
 
 
 def _truth(n: int, kind: str = "alpha") -> list[dict[str, Any]]:
-    return [{"page": i + 1, "kind": kind, "value": f"secret-value-{kind}-{i}", "quote": f"secret-value-{kind}-{i}"} for i in range(n)]
+    return [
+        {"page": i + 1, "kind": kind, "value": f"secret-value-{kind}-{i}", "quote": f"secret-value-{kind}-{i}"}
+        for i in range(n)
+    ]
 
 
 def _found(rows: list[dict[str, Any]], lane: str | None = "lane1") -> list[dict[str, Any]]:
@@ -53,7 +56,9 @@ def test_an_expected_fact_is_matched_once_only(tmp_path: Path, capsys: pytest.Ca
     capsys.readouterr()
 
 
-def test_recall_and_precision_are_reported_per_kind_and_per_lane(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_recall_and_precision_are_reported_per_kind_and_per_lane(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     truth = _truth(5, "alpha") + _truth(5, "beta")
     found = _found(truth[:5], "lane1") + _found(truth[5:], "lane2") + _found(truth[:1], None)
     _run(tmp_path, found, truth)
@@ -63,7 +68,9 @@ def test_recall_and_precision_are_reported_per_kind_and_per_lane(tmp_path: Path,
     assert "recall" in out and "precision" in out
 
 
-def test_one_lane_below_precision_fails_even_when_the_blend_passes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_one_lane_below_precision_fails_even_when_the_blend_passes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     truth = _truth(100)
     wrong = [{"page": 1, "kind": "alpha", "value": f"nonsense {i}", "lane": "weak"} for i in range(3)]
     found = _found(truth[:95], "strong")[:95] + _found(truth[95:], "weak") + wrong  # weak: 5 of 8 right
@@ -86,11 +93,22 @@ def test_merge_replay_reports_a_page_whose_result_depends_on_order() -> None:
 
 
 @pytest.mark.parametrize("content", [None, "not json", '{"pages": 3}', '{"pages": 3, "facts": [{"page": 1}]}', "[]"])
-def test_a_missing_or_malformed_facts_file_exits_2(tmp_path: Path, content: str | None, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_missing_or_malformed_facts_file_exits_2(
+    tmp_path: Path, content: str | None, capsys: pytest.CaptureFixture[str]
+) -> None:
     facts = tmp_path / "facts.json"
     if content is not None:
         facts.write_text(content)
-    code = main(["--task", "extraction-recorded", "--facts", str(facts), "--expected", str(_write(tmp_path / "e.json", _truth(1)))])
+    code = main(
+        [
+            "--task",
+            "extraction-recorded",
+            "--facts",
+            str(facts),
+            "--expected",
+            str(_write(tmp_path / "e.json", _truth(1))),
+        ]
+    )
     assert code == 2
     assert "Traceback" not in capsys.readouterr().err
 
