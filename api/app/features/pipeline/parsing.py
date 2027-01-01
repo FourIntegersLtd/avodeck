@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -131,6 +132,22 @@ def unpack_file(path: str, filename: str, limits: convert.Limits, out_dir: str) 
             )
         )
     return UnpackedFiles(found.media_type, pdf_path, members, found.exhibit)
+
+
+def archive_refusal(data: bytes, limits: convert.Limits) -> str | None:
+    """Why a zip must not be opened, as a code: it has a locked entry, or it unpacks past the limits the scanner and
+    the pipeline hold to. Read from its directory only. None when it may be opened (or is not a readable zip, which
+    `unpack` keeps as an exhibit)."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            infos = [i for i in z.infolist() if not i.is_dir()]
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, ValueError):
+        return None
+    if any(i.flag_bits & 0x1 for i in infos):
+        return "Encrypted-Archive"
+    if len(infos) > limits.max_members or sum(i.file_size for i in infos) > limits.max_bytes:
+        return "Archive-Over-Limits"
+    return None
 
 
 def text_layer(page_pdf: bytes) -> OcrPage | None:

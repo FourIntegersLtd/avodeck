@@ -53,7 +53,7 @@ from app.core.ai.bedrock import ServiceBusy
 from app.core.ai.cell import model_for
 from app.core.ai.kit import InvalidOutput, OutputTruncated, TooLargeForFallback
 from app.core.ai.ocr import OcrFailed, OcrPage, OcrResult, record_call
-from app.core.config import ConfigError, document_limits, sandbox_settings
+from app.core.config import ConfigError, document_limits, pipeline_progressive_ready, sandbox_settings
 from app.core.contracts.fact_dates import latest_printed_date
 from app.core.contracts.fact_flags import flag_for_recheck
 from app.core.contracts.fact_verifications import log_remaps
@@ -76,6 +76,7 @@ from app.features.pipeline import (
     fact_seal,  # noqa: F401  (registers seal_fact_values)
     focus_job,
     gaps,
+    ingest,
     language,
     masked,
     missing,
@@ -136,6 +137,8 @@ async def scan_document(ctx: JobContext) -> None:
     services = current()
     async with ctx.transaction() as conn:
         waiting = await repo.unscanned_documents(conn, ctx.case_id)
+    if pipeline_progressive_ready():
+        waiting = await ingest.leave_records(ctx, services, waiting)  # scanned in the same pass that cuts them
     for doc in waiting:
         try:
             # One chunk at a time, each read from S3 with no connection and opened in its own short transaction;
@@ -453,6 +456,9 @@ async def _split(ctx: JobContext, services: PipelineServices) -> None:
 
 
 async def _split_documents(ctx: JobContext, services: PipelineServices) -> None:
+    if pipeline_progressive_ready():
+        await ingest.split(ctx, services, LIMITS, _stop(ctx))
+        return
     while True:
         async with ctx.transaction() as conn:
             documents = await repo.clean_unsplit(conn, ctx.case_id)

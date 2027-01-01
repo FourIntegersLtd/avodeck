@@ -73,7 +73,7 @@ A new page is `cut`. Only the worker moves it (database trigger `pages_state_gua
 
 Existing pages take their state from what was stored for them (migration 0173). Each move, or batch of moves, adds one processing revision to every live case on the bundle.
 
-`cases.processing_state` (`uploading`, `security_check`, `pages_available`, `reading`, `extracting`, `checking`, `ready`, `attention_needed`) is an internal progress marker set by the worker. It is not the case's status and has no fixed order.
+`cases.processing_state` (`uploading`, `security_check`, `pages_available`, `reading`, `extracting`, `checking`, `ready`, `attention_needed`) is an internal progress marker set by the worker. It is not the case's status and has no fixed order. With `PIPELINE_PROGRESSIVE_READY` on, the one pass sets `security_check` before it scans and `pages_available` when the first page is stored; the case then leaves `processing` for `active` by the move it always had. A page the pass cannot draw is `failed` (`ocr_failed`).
 
 ### Facts that need resolving (`facts.needs_resolution`, migration 0170)
 

@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import contextlib
 import logging
 import os
 import re
@@ -52,11 +53,12 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from multiprocessing.connection import Connection
 from typing import Any
 
+from app.core import case_files
 from app.core.config import SandboxSettings, sandbox_settings
 
 logger = logging.getLogger("app.sandbox")
@@ -598,6 +600,24 @@ async def stop() -> None:
     pool, _pool = _pool, None
     if pool is not None:
         await pool.stop()
+
+
+@contextlib.contextmanager
+def memory_file(data: bytes) -> Iterator[str]:
+    """A path a parser child can open that holds `data` in memory only: nothing is written to disk. Linux (the
+    production platform) uses an anonymous memory file; elsewhere (a developer's Mac) it is a private scratch file."""
+    if not hasattr(os, "memfd_create"):  # pragma: no cover - not the production platform
+        with case_files.scratch_file(data) as path:
+            yield path
+        return
+    fd = os.memfd_create("parser-input", os.MFD_CLOEXEC)
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view) :]
+        yield f"/proc/{os.getpid()}/fd/{fd}"
+    finally:
+        os.close(fd)
 
 
 async def run[T](fn: Callable[..., T], *args: Any, timeout: float | None = None) -> T:

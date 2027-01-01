@@ -205,6 +205,16 @@ def pipeline_progressive_ready(env: Mapping[str, str] | None = None) -> bool:
     return env_bool(os.environ if env is None else env, "PIPELINE_PROGRESSIVE_READY")
 
 
+DEFAULT_WORKER_MEMORY_MB = 2048
+
+
+def pipeline_hold_bytes(env: Mapping[str, str] | None = None) -> int:
+    """The most one worker process holds of whole uploaded files at once, across all its jobs: a quarter of
+    `WORKER_MEMORY_MB` (2048). The rest is for rendering, sealing and everything else."""
+    source = os.environ if env is None else env
+    return env_int(source, "WORKER_MEMORY_MB", DEFAULT_WORKER_MEMORY_MB, minimum=64) * 1024 * 1024 // 4
+
+
 DEFAULT_PIPELINE_BATCH_WINDOW = 2
 
 

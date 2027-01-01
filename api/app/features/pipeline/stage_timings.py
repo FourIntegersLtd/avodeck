@@ -31,6 +31,10 @@ select %s::uuid, %s::uuid, %s, %s::int, %s::int, %s::int, %s::int, %s::int, %s::
   %s::timestamptz, %s::timestamptz
 from app.cases where id = %s and status <> 'deleted' for share
 """
+# The same row with the one pass's two page times (0172): only that pass has them.
+INSERT_WITH_PAGE_TIMES = INSERT.replace("finished_at)\n", "finished_at, first_page_ms, last_page_ms)\n").replace(
+    "%s::timestamptz\n", "%s::timestamptz, %s::int, %s::int\n"
+)
 _writing: set[asyncio.Task[None]] = set()  # held so a write the job did not wait for is not dropped
 
 
@@ -49,15 +53,18 @@ class Timing:
     outcome: str
     started_at: datetime
     finished_at: datetime
+    first_page_ms: int | None = None  # the one pass: to the first `cut` page and to the last (ADR 0050)
+    last_page_ms: int | None = None
 
 
 async def _write(ctx: JobContext, t: Timing) -> None:
+    times = () if t.first_page_ms is None else (t.first_page_ms, t.last_page_ms)
     async with ctx.transaction() as conn:
         await conn.execute(
-            INSERT,
+            INSERT_WITH_PAGE_TIMES if times else INSERT,
             (
                 t.case_id, t.job_id, t.stage, max(t.attempt, 0), t.pages, t.ms, t.slowest_page_ms, t.model_calls,
-                t.input_tokens, t.output_tokens, t.outcome, t.started_at, t.finished_at, t.case_id,
+                t.input_tokens, t.output_tokens, t.outcome, t.started_at, t.finished_at, *times, t.case_id,
             ),
         )  # fmt: skip
 

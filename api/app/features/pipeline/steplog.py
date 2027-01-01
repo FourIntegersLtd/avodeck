@@ -118,6 +118,8 @@ class StepRun:
         self.batch_pages = 0  # pages of finished sort batches, or pages embedded (neither is timed page by page)
         self.model_calls = self.input_tokens = self.output_tokens = 0
         self.timing: stage_timings.Timing | None = None  # what `end` measured, for the `stage_timings` row
+        self.first_page_ms: int | None = None  # set by the one pass (ingest.py)
+        self.last_page_ms: int | None = None
         self._started = time.perf_counter()
         self._started_at = datetime.now(UTC)
         self._failed_keys: set[int] = set()
@@ -175,6 +177,8 @@ class StepRun:
         ok = self.ok if self.measured else (self.todo if outcome == "ok" else 0)
         elapsed_ms = (time.perf_counter() - self._started) * 1000
         self.timing = stage_timings.Timing(
+            first_page_ms=self.first_page_ms,
+            last_page_ms=self.last_page_ms,
             case_id=self.case_id,
             job_id=self.job_id,
             stage=self.step,
