@@ -1,5 +1,7 @@
 -- 9024 foundation: `stage_timings` (0168) joins app.case_purge_order(), just before `focus_ai_reads`, in the
 -- same place as `PURGE_ORDER` in api/app/core/contracts/case_tables.py. Idempotent.
+-- A trigger also removes the rows when the case is marked `deleted`: a worker's insert that was still open while the
+-- purge deleted them holds a share lock on the case, so the marking waits for it and this then takes its row.
 -- Written in the last foundation range so no later fixed-list replacement of the function can wipe it.
 
 set role app_migrator;
@@ -22,5 +24,21 @@ begin
   );
 end
 $do$;
+
+create or replace function app.drop_deleted_case_timings() returns trigger
+  language plpgsql
+  security definer
+  set search_path = ''
+as $$
+begin
+  delete from app.stage_timings where case_id = new.id;
+  return null;
+end
+$$;
+revoke all on function app.drop_deleted_case_timings() from public;
+
+drop trigger if exists cases_drop_stage_timings on app.cases;
+create trigger cases_drop_stage_timings after update of status on app.cases
+  for each row when (new.status = 'deleted') execute function app.drop_deleted_case_timings();
 
 reset role;

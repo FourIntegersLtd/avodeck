@@ -128,9 +128,7 @@ def purge(worker_dsn: str, case: uuid.UUID) -> None:
         conn.execute("select app.purge_case(%s)", (case,))
 
 
-async def test_nothing_is_written_for_a_purged_case(
-    admin: psycopg.Connection, worker_dsn: str, seed: Seed
-) -> None:
+async def test_nothing_is_written_for_a_purged_case(admin: psycopg.Connection, worker_dsn: str, seed: Seed) -> None:
     case = ready_to_purge(admin, seed)
     database = Database(worker_dsn)
     await database.open()
@@ -144,9 +142,7 @@ async def test_nothing_is_written_for_a_purged_case(
         await database.close()
 
 
-async def test_a_purge_during_a_write_leaves_no_row(
-    admin: psycopg.Connection, worker_dsn: str, seed: Seed
-) -> None:
+async def test_a_purge_during_a_write_leaves_no_row(admin: psycopg.Connection, worker_dsn: str, seed: Seed) -> None:
     case = ready_to_purge(admin, seed)
     with psycopg.connect(worker_dsn) as writer:
         writer.execute("select set_config('app.job_case_id', %s, false)", (str(case),))

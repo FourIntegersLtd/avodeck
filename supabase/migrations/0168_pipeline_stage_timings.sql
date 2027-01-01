@@ -1,6 +1,6 @@
 -- 0168 pipeline: how long each pipeline stage took (P0b, audit review "Step 0. Measure and diagnose").
 --
--- * One row per job, stage and attempt: pages, milliseconds, slowest page, model calls, tokens, outcome, start and end.
+-- * One row for every run of a stage (a resume after a pause has the same attempt, so no key joins them): pages, milliseconds, slowest page, model calls, tokens, outcome, start and end.
 --   A page-batch child writes its own rows, so a run's total is the sum over its jobs.
 -- * Ids, counts, milliseconds and two closed labels (`stage`, `outcome`), checked here. No free text (rule 6).
 -- * `job_id` has no reference, because old job rows are cleared. Rows go with the case (purge order: 9024).
@@ -23,15 +23,15 @@ create table app.stage_timings (
   outcome text not null check (outcome in ('ok', 'paused', 'cancelled', 'failed')),
   started_at timestamptz not null,
   finished_at timestamptz not null,
-  unique (job_id, stage, attempt),
   constraint stage_timings_ends_after_it_starts check (finished_at >= started_at)
 );
 create index stage_timings_case_stage on app.stage_timings (case_id, stage, started_at);
+create index stage_timings_job on app.stage_timings (job_id);
 
 alter table app.stage_timings enable row level security;
 revoke all on app.stage_timings from app_api, app_worker;
 grant select on app.stage_timings to app_api;
-grant select, insert, update on app.stage_timings to app_worker;
+grant select, insert on app.stage_timings to app_worker;
 
 create policy stage_timings_view on app.stage_timings for select to app_api
   using (app.can_access_case(case_id, 'case.view_content'));

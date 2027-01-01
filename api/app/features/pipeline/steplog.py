@@ -10,6 +10,9 @@ Every line is `pipeline step=<step> event=<event> job=<id> case=<id> key=value .
 - `batch` (sort step, one line per batch of pages): pages, first, last, calls, input_tokens, output_tokens,
   invalid, asked (the group sizes asked, in order), split, retried.
 
+A page-batch child's stages (`timed_step`) write none of the step lines: its batches log themselves.
+Every stage, a child's too, also keeps a `stage_timings` row.
+
 Rule 6: only ids, page numbers, counts, milliseconds, status codes and exception CLASS names are written.
 Never `str(exc)`, a page's text, a prompt or an answer: an exception message may carry patient text.
 """
@@ -103,14 +106,16 @@ class StepRun:
         done: int,
         concurrency: int,
         attempt: int,
+        quiet: bool = False,
     ) -> None:
         self.job_id, self.case_id, self.step = job_id, case_id, step
         self.unit, self.todo, self.done, self.concurrency, self.attempt = unit, todo, done, concurrency, attempt
+        self.quiet = quiet  # measured for its row only: no step lines
         self.ok = 0
         self.failed: list[int | None] = []
         self.slowest_ms = 0.0
         self.measured = False
-        self.batch_pages = 0  # pages of the sort batches that finished (a sort step has no per-page timing)
+        self.batch_pages = 0  # pages of finished sort batches, or pages embedded (neither is timed page by page)
         self.model_calls = self.input_tokens = self.output_tokens = 0
         self.timing: stage_timings.Timing | None = None  # what `end` measured, for the `stage_timings` row
         self._started = time.perf_counter()
@@ -152,6 +157,8 @@ class StepRun:
         self.failed.append(page)
         if page is not None:
             self._failed_keys.add(page)
+        if self.quiet:
+            return
         logger.warning(
             "%s page=%s attempt=%d outcome=%s error=%s status=%s request=%s",
             self._head("page_failed"),
@@ -163,7 +170,9 @@ class StepRun:
             _request_id(exc),
         )
 
-    def _measure(self, outcome: str, ok: int) -> float:
+    def end(self, outcome: str = "ok", reason: str | None = None, error: BaseException | None = None) -> None:
+        """Measures the stage and, unless it is quiet, logs its end."""
+        ok = self.ok if self.measured else (self.todo if outcome == "ok" else 0)
         elapsed_ms = (time.perf_counter() - self._started) * 1000
         self.timing = stage_timings.Timing(
             case_id=self.case_id,
@@ -180,20 +189,13 @@ class StepRun:
             started_at=self._started_at,
             finished_at=datetime.now(UTC),
         )
-        return elapsed_ms
-
-    def end_quietly(self, outcome: str) -> None:
-        """Measures the stage with no log line (a page-batch child: its batches log themselves)."""
-        self._measure(outcome, self.ok if self.measured else 0)
-
-    def end(self, outcome: str = "ok", reason: str | None = None, error: BaseException | None = None) -> None:
+        if self.quiet:
+            return
         pages = sorted({p for p in self.failed if p is not None})
         if pages:
             shown = ",".join(str(p) for p in pages[:FAILED_PAGES_SHOWN])
             more = len(pages) - FAILED_PAGES_SHOWN
             logger.warning("%s pages=%s", self._head("failed_pages"), shown + (f"+{more}more" if more > 0 else ""))
-        ok = self.ok if self.measured else (self.todo if outcome == "ok" else 0)
-        elapsed_ms = self._measure(outcome, ok)
         logger.info(
             "%s outcome=%s reason=%s error=%s ok=%d failed=%d skipped=%d ms=%d slowest_ms=%s",
             self._head("end"),
@@ -209,14 +211,8 @@ class StepRun:
 
 
 @contextlib.asynccontextmanager
-async def logged_step(ctx: JobContext, step: str, pending: Pending, concurrency: int) -> AsyncIterator[StepRun]:
-    """Logs the step's start, then its end however it ends (done, paused with its reason, failed, cancelled)."""
-    async with ctx.transaction() as conn:
-        unit, todo, done = await pending(conn, ctx.case_id)
-    run = StepRun(
-        ctx.job_id, ctx.case_id, step, unit=unit, todo=todo, done=done, concurrency=concurrency, attempt=ctx.attempt
-    )
-    run.begin()
+async def _recorded(ctx: JobContext, run: StepRun) -> AsyncIterator[StepRun]:
+    """Runs one stage as the current one and ends it however it ends, then keeps its `stage_timings` row."""
     token = _current.set(run)
     try:
         try:
@@ -238,27 +234,26 @@ async def logged_step(ctx: JobContext, step: str, pending: Pending, concurrency:
 
 
 @contextlib.asynccontextmanager
+async def logged_step(ctx: JobContext, step: str, pending: Pending, concurrency: int) -> AsyncIterator[StepRun]:
+    """Logs the step's start, then its end however it ends (done, paused with its reason, failed, cancelled)."""
+    async with ctx.transaction() as conn:
+        unit, todo, done = await pending(conn, ctx.case_id)
+    run = StepRun(
+        ctx.job_id, ctx.case_id, step, unit=unit, todo=todo, done=done, concurrency=concurrency, attempt=ctx.attempt
+    )
+    run.begin()
+    async with _recorded(ctx, run):
+        yield run
+
+
+@contextlib.asynccontextmanager
 async def timed_step(ctx: JobContext, step: str) -> AsyncIterator[StepRun]:
-    """A page-batch child's stage: no start or end line (its batches log their own), only its `stage_timings` row."""
-    run = StepRun(ctx.job_id, ctx.case_id, step, unit="pages", todo=0, done=0, concurrency=0, attempt=ctx.attempt)
-    token = _current.set(run)
-    outcome = "ok"
-    try:
-        try:
-            yield run
-        except ProcessingPaused:
-            outcome = "paused"
-            raise
-        except asyncio.CancelledError:
-            outcome = "cancelled"
-            raise
-        except Exception:
-            outcome = "failed"
-            raise
-    finally:
-        _current.reset(token)
-        run.end_quietly(outcome)
-        await stage_timings.write(ctx, run.timing)
+    """A page-batch child's stage: no step lines (its batches log their own), only its `stage_timings` row."""
+    run = StepRun(
+        ctx.job_id, ctx.case_id, step, unit="pages", todo=0, done=0, concurrency=0, attempt=ctx.attempt, quiet=True
+    )
+    async with _recorded(ctx, run):
+        yield run
 
 
 @dataclass
@@ -287,7 +282,6 @@ class BatchUsage:
         whole = len(self.pages)
         if (run := current()) is not None:
             run.batch_pages += whole
-            run.add_usage(calls=self.calls, input_tokens=self.input_tokens, output_tokens=self.output_tokens)
         shown = ",".join(str(s) for s in self.sizes[:ASKED_SHOWN])
         more = len(self.sizes) - ASKED_SHOWN
         logger.info(
@@ -325,14 +319,16 @@ def current_batch() -> BatchUsage | None:
 
 
 def _count_usage(event: UsageEvent) -> None:
+    if (run := current()) is not None:  # counted as it happens, so a batch or stage that fails keeps its cost
+        run.add_usage(calls=1, input_tokens=event.input_tokens, output_tokens=event.output_tokens)
     usage = _batch.get()
     if usage is not None:
         usage.record(event.input_tokens, event.output_tokens, "ok" if event.ok else "invalid_output")
 
 
 def tap_usage(kit: AiKit) -> None:
-    """Has each model call the kit records (its `ai_calls` row) also count into the batch being run in this
-    task, through the kit's public `usage_hooks`. Safe to call again: the hook is added once, and kits made by
+    """Has each model call the kit records (its `ai_calls` row) also count into the stage and the batch being run in
+    this task, through the kit's public `usage_hooks`. Safe to call again: the hook is added once, and kits made by
     `with_retries` share the list."""
     hooks = getattr(kit, "usage_hooks", None)  # a test double without the list simply goes uncounted
     if hooks is not None and _count_usage not in hooks:

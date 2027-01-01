@@ -1,6 +1,9 @@
 -- Undo 9024: remove stage_timings from app.case_purge_order().
 set role app_migrator;
 
+drop trigger if exists cases_drop_stage_timings on app.cases;
+drop function if exists app.drop_deleted_case_timings();
+
 do $do$
 declare
   mine text[] := array['stage_timings'];
