@@ -845,6 +845,7 @@ def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> di
         "documents": 1,
         "pages": 1,
         "jobs": 1,
+        "page_pictures_served": 1,
         "page_source_versions": 1,
         "page_text_versions": 1,
         "page_review_obligations": 2,
