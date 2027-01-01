@@ -12,7 +12,8 @@ A fact printed more than once on a page is looked for at its own printing (`occu
 The run file, per page (`detail[str(page)]`): `words` (`id`, `text`, `struck`, `conf`), `answers` (the
 T-07b answers in the order asked: `origin` first, coverage or retry, and `facts` with `kind`, `value`,
 `word_ids`, `status` kept, refused or struck), `stood` (the index of the answer the job kept), `copy`,
-`reason` (the coverage reason stored), `unreadable`, `handwriting`. `facts` holds the stored facts.
+`reason` (the coverage reason stored), `unreadable`, `handwriting`, and the router's own numbers: `entry_share`,
+`open_regions`, and each answer's `sound` and `faulted` counts. `facts` holds the stored facts.
 
 A cause is assigned to each miss once, in this order: the page was set aside as a copy; no answer named
 the fact; the answer that stood was refused for provenance or dropped as struck; the answer that stood
@@ -339,9 +340,12 @@ def annotation_errors(run: Mapping[str, Any], expected: Sequence[Mapping[str, An
 
 
 def _over_share(answer: Mapping[str, Any], rules: Rules) -> bool:
-    """The router's rejected share for one answer: each refused fact once, crossed-out ones not offered."""
+    """The router's rejected share for one answer, on the counts the run stored; without them, from the statuses:
+    each refused fact once, crossed-out ones not offered."""
     statuses = [f["status"] for f in answer.get("facts") or []]
-    return lanes.over_rejected_share(statuses.count("kept"), statuses.count("refused"), rules.max_rejected_share)
+    sound = answer.get("sound", statuses.count("kept"))
+    faulted = answer.get("faulted", statuses.count("refused"))
+    return lanes.over_rejected_share(sound, faulted, rules.max_rejected_share)
 
 
 def _below_floor(detail: Mapping[str, Any]) -> bool:
