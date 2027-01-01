@@ -6,8 +6,16 @@ from collections.abc import Iterator, Mapping
 from typing import Any
 
 from app.core.packs import default_library
-from app.features.pipeline import sweep_ask
-from app.features.pipeline.lane_types import Candidate, PageWord, UnresolvedRegion
+from app.features.pipeline import sweep, sweep_ask
+from app.features.pipeline.lane_types import (
+    Candidate,
+    FieldValue,
+    Occurrence,
+    PageWord,
+    PointedFact,
+    UnresolvedRegion,
+)
+from tests.unit.test_pipeline_sweep import Rules
 
 PACK = default_library().combine("zz-test", "zz-case", "zz-specialty")
 WORDS = [PageWord(f"w{n}", text) for n, text in enumerate("Zzname 12 zzu zzache more words".split(), 1)]
@@ -127,3 +135,35 @@ def test_a_bad_second_answer_leaves_the_region_unresolved() -> None:
     got = read(pointed(), pointed(fields=[{"name": "value", "word_ids": ["w99"]}]), batch=(FIRST,))
     assert len(got.pointed) == 1
     assert (got.unresolved, got.refused) == ((UnresolvedRegion(("w2", "w3"), "not_asked"),), 0)
+
+
+def _after(line: str, cited: str, *answered: UnresolvedRegion) -> tuple[tuple[UnresolvedRegion, ...], list[Candidate]]:
+    """Ask about a line's candidates, answer with one fact citing one word, and see what stays open."""
+    words = [PageWord(f"w{n}", text) for n, text in enumerate(line.split(), 1)]
+    row = [Occurrence("w1", "row", tuple(w.word_id for w in words))]
+    asked = sweep.candidates(words, row, (), PACK, Rules())
+    word_id = next(w.word_id for w in words if w.text == cited)
+    held = PointedFact("measurement", "w1", "w1", {"value": FieldValue(cited, (word_id,))}, cited, (word_id,))
+    answer = sweep_ask.SweepAnswer((), answered, 0)
+    return sweep_ask.still_open(asked, answer, words, row, [held], PACK, Rules()), list(asked)
+
+
+def test_a_region_closed_by_one_of_its_words_stays_open_while_it_is_still_raised() -> None:
+    for line, cited in (("zzalpha 12 zzu", "zzu"), ("zzdrug 5 mg zzdaily zzache", "mg")):
+        left, asked = _after(line, cited)
+        assert left == (UnresolvedRegion(asked[0].word_ids, "unresolved_after_escalation"),), line
+
+
+def test_a_region_the_answer_gave_a_reason_keeps_it() -> None:
+    said = UnresolvedRegion(("w1", "w2", "w3"), "no_fact")
+    assert _after("zzalpha 12 zzu", "zzu", said)[0] == (said,)
+
+
+def test_a_region_that_is_no_longer_raised_is_closed() -> None:
+    assert _after("took zzache", "zzache")[0] == ()
+
+
+def test_a_field_of_another_kind_makes_the_answer_unusable() -> None:
+    fields = [{"name": "value", "word_ids": ["w2"]}, {"name": "duration_minutes", "word_ids": ["w3"]}]
+    got = read(pointed(fields=fields), batch=(FIRST,))
+    assert (got.pointed, got.unresolved) == ((), (UnresolvedRegion(("w2", "w3"), "not_asked"),))

@@ -352,3 +352,16 @@ def test_words_outside_every_occurrence_are_split_by_line() -> None:
     assert [c.word_ids for c in run(boxed, [])] == [("w1", "w2"), ("w3",)]
     unboxed = [PageWord(f"w{n}", "zzdrug") for n in range(3000)]
     assert max(len(c.word_ids) for c in run(unboxed, [])) <= 40
+
+
+def test_an_inline_label_does_not_carry_to_the_lines_below() -> None:
+    for line in ("zzfamily history: nil", "Plan: zzwill ring"):
+        found = run(*page("zzfamily history", line, "zzache today"))
+        (under,) = [c for c in found if "diagnosis" in c.classes]
+        assert (under.context["attribution"], under.context["temporality"]) == ("patient", "current"), line
+
+
+def test_a_title_case_item_does_not_end_a_headings_carry() -> None:
+    found = run(*page("zzfamily history", "Goitre", "zzache"))
+    (under,) = [c for c in found if "diagnosis" in c.classes]
+    assert under.context["attribution"] == "relative"
