@@ -760,7 +760,7 @@ def _after_serving_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -
 
 
 def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[str, int]:
-    """Slice A's page versions, obligations, ledger and AI runs (migrations 0180 to 0182, 0184): one obligation
+    """Slice A's page versions, obligations, ledger and AI runs (migrations 0180 to 0184, 0250): one obligation
     carried to a second (with its transfer and disposition), and a run with an event and an answer given twice."""
     page = seed.page(w.case, seed.document(w.case), 980)
 
@@ -774,7 +774,6 @@ def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> di
         w.case,
         page,
     )
-    served(admin, [page], w.expert)  # a receipt on that version (0250)
     text = one(
         "insert into app.page_text_versions (case_id, page_id, source_version_id, words_fingerprint, word_count,"
         " source_event) values (%s, %s, %s, %s, 0, 'zz:1') returning id",
@@ -783,6 +782,7 @@ def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> di
         source,
         bytes(32),
     )
+    served(admin, [page], w.expert)  # a receipt on that version (0250)
     run = one(
         "insert into app.focus_runs (case_id, focus_version_id, model_id, prompt_version, prompt_hash, pack_versions,"
         " max_output_tokens, batch_settings, config_hash) select %s, id, 'zz', '1', 'zz', '{}', 1, '{}', 'zz'"
@@ -835,6 +835,12 @@ def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> di
             text,
             earlier,
         )
+    admin.execute("insert into app.focus_job_marks (job_id) values (%s)", (job,))  # no `case_id`: not counted
+    admin.execute(
+        "insert into app.focus_batch_usage (job_id, batch_id, entries, issues, calls, limiter_wait_ms, rate_limited,"
+        " wall_ms) values (%s, gen_random_uuid(), 1, 1, 0, 0, 0, 0)",
+        (job,),
+    )
     return {
         "documents": 1,
         "pages": 1,

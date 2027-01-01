@@ -27,7 +27,7 @@ from app.core.contracts.fact_dates import case_anchor
 from app.core.contracts.fact_flags import POINTS, RECHECK
 from app.core.contracts.pipeline import EntryPointMissing, extract_page_text, process_pages
 from app.core.contracts.questions import confirmed_questions
-from app.core.contracts.reading import blind_read, require_page_read
+from app.core.contracts.reading import PageReads, blind_read, require_page_read
 from app.core.crypto import CaseCrypto
 from app.core.errors import ApiError
 from app.core.http import CurrentScope, DbConn, IfMatch, etag, release_connection, stale
@@ -441,7 +441,7 @@ async def _checkable(
     found = await repo.fact(conn, case_id, fact_id, _crypto(request))
     if found is None:
         raise _fact_not_found()
-    if not await repo.has_read(conn, case_id, found["page_no"], scope.person_id):
+    if not await PageReads().has_read(conn, case_id, found["page_no"], scope.person_id):
         raise blind_read()
     if found["version"] != version:
         raise stale()
@@ -552,7 +552,7 @@ async def check_set(
     """ "These are all right" (decision 0041): every named suggestion, each checked as if pressed one by one.
 
     Anything wrong with any one of them raises, so the request's transaction keeps none of it."""
-    if not await repo.has_read(conn, case_id, page_no, scope.person_id):
+    if not await PageReads().has_read(conn, case_id, page_no, scope.person_id):
         raise blind_read()
     if len({item.id for item in body.facts}) != len(body.facts):
         raise _invalid()
@@ -761,7 +761,7 @@ async def move_fact(
     target = await repo.page_id_by_no(conn, case_id, body.to_page_no)
     if target is None:
         raise _not_found()
-    if not await repo.has_read(conn, case_id, body.to_page_no, scope.person_id):
+    if not await PageReads().has_read(conn, case_id, body.to_page_no, scope.person_id):
         raise blind_read()
     if before["superseded_by_page_id"] != target:
         raise ApiError("conflict", "A fact moves only to the clearer copy of its page.", 409)

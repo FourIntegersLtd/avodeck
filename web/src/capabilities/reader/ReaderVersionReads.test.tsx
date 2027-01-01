@@ -168,4 +168,17 @@ describe.each([
     await waitFor(() => expect(seen.reads).toHaveLength(1));
     expect(seen.reads[0]!.source_version_id).toBe(NEW);
   });
+
+  test("a page with no words to suggest from stays read once it is, and the keys go on", async () => {
+    mockReader(pack);
+    const seen = serve([NEW], [done(false)]);
+    server.use(http.get(`${C}/pages/118/facts`, () => HttpResponse.json({ error: { code: "blind_read", message: "no" } }, { status: 423 })));
+    const { user, router } = renderAt(PATH);
+    await picture();
+    await user.click(await screen.findByRole("button", { name: "I've read this page" }));
+    await waitFor(() => expect(seen.reads).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "I've read this page" })).not.toBeInTheDocument());
+    await user.keyboard("j");
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/cases/${CASE_ID}/read/119`));
+  });
 });

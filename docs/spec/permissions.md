@@ -13,7 +13,7 @@ A person's rights on a case are the **union** of their case role and the adminis
 
 The launch pack (`clin-neg-breach`) gives both duties below to the named expert only, matching the matrix as written. A pack may add other case roles to either list; the named expert can never be removed from either (pack lint rejects a pack that tries).
 
-- **Blind read** (`blind_read_duties`, default `[named_expert]`): a case role in this list gets a 423 on a page's facts until they have read that page (`reading.py`'s `PageReadGate`); a role not in the list sees facts without reading first. Enforced by the server, never the frontend (rule 3).
+- **Blind read** (`blind_read_duties`, default `[named_expert]`): a case role in this list gets a 423 on a page's facts until they have read the picture its present words came from (`reading.py`'s `PageReadGate`, `app.current_read_page_ids`; a read from before versions counts while the page still has its backfilled picture); a role not in the list sees facts without reading first. Enforced by the server, never the frontend (rule 3).
 - **Verification duty** (`verification_duties`, default `[named_expert]`): a case role in this list may check a fact (`fact.verify`, row above). Stored per case as `cases.verification_duty_roles`, set from the pack at case creation; the `facts_guard` trigger enforces it dynamically, independently of the static `fact.verify` cell in the matrix above — a pack adding a role to `verification_duties` must also widen that cell.
 - `page_reads.counts_for_citing` is unaffected by either list: only the named expert's own reads make a fact citable, even when a co-expert also carries blind-read duty.
 

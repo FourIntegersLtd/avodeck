@@ -267,7 +267,7 @@ PURGE_ORDER: tuple[str, ...] = (
     "document_scans",
     "exhibits",
     # Focused review's page versions, obligations and AI runs (9030): foreign keys are restrict, so each row goes
-    # before the one it points at (an obligation names its run and versions).
+    # before the one it points at (an obligation names its run and its versions).
     "page_review_obligation_transfers",
     "page_review_dispositions",
     "page_review_obligations",
