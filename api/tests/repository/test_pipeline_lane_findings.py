@@ -6,6 +6,7 @@ of the stand-in. Names are made up and messages name pages only (rule 6).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -16,7 +17,7 @@ from app.core.ai import mask
 from app.core.ai.bedrock import ModelRequest, ModelResponse
 from app.core.ai.kit import AiKit
 from app.core.errors import ProcessingPaused
-from app.features.pipeline import extract, lane_extract, lane_report, lanes, service, words
+from app.features.pipeline import extract, lane_extract, lane_report, lanes, words
 from tests.repository import test_pipeline_lane_wiring as wiring
 from tests.repository import test_pipeline_support as support
 from tests.repository.test_pipeline_lane_wiring import (
@@ -154,14 +155,21 @@ def over_the_break(lane: int, page: wiring.Page) -> list[dict[str, Any]]:
 async def test_a_fact_carried_over_a_page_break_takes_the_entry_it_continues(
     world: Opener, monkeypatch: pytest.MonkeyPatch, backwards: bool
 ) -> None:
-    if backwards:  # the page after the break finishes first
-        real = service.bounded
+    if backwards:  # the page after the break is stored first
+        real = lane_extract._Run.store
+        later_stored = asyncio.Event()
 
-        async def reversed_(items: Any, *args: Any) -> Any:
-            return await real(list(reversed(items)), *args)
+        async def in_reverse(run: Any, pages: Any) -> Any:
+            numbers = [p.page_no for p in pages]
+            if numbers == [1]:
+                await asyncio.wait_for(later_stored.wait(), timeout=60)
+            written = await real(run, pages)
+            if numbers == [2]:
+                later_stored.set()
+            return written
 
-        monkeypatch.setattr(service, "bounded", reversed_)
-    one_page_a_call = lane_env(AI_EXTRACTION_BATCH_SIZE="1")
+        monkeypatch.setattr(lane_extract._Run, "store", in_reverse)
+    one_page_a_call = lane_env(AI_EXTRACTION_BATCH_SIZE="1", BEDROCK_CONCURRENCY="4")
     async with world(model_of(over_the_break), OVER, settings=one_page_a_call) as h:
         found = {f["bundle_page_no"]: f for f in facts_of(h)}
         assert found[1]["entry_anchor"] != "p1w1"  # word IDs are each page's own: this one names page 1's second line
