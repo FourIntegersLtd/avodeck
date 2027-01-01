@@ -9,12 +9,13 @@ import logging
 import os
 import re
 import threading
+import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 import pytest
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ReadTimeoutError
 
 from app.core.ai import pii
 from app.core.ai.bedrock_live import AwsCredentials, LiveBedrock
@@ -555,3 +556,30 @@ def test_an_answer_cut_a_few_tokens_short_of_the_cap_counts_as_the_job_counts_it
 
     assert bench(out) == 0
     assert rows(out, "arm")[0]["outcome"] == "cut_short"
+
+
+@pytest.mark.parametrize(
+    "timeout",
+    [ReadTimeoutError(endpoint_url="https://example.invalid"), _error("ModelTimeoutException", 408)],
+    ids=["client", "service"],
+)
+def test_a_timeout_counts_in_the_worst_latency_and_as_its_own_class(
+    stand_in: Callable[..., Boto], tmp_path: Path, timeout: Exception
+) -> None:
+    def slow(n: int, params: dict[str, Any]) -> None:
+        if n == 2:  # the first arm request (the cap probe is sent first)
+            time.sleep(0.3)
+            raise timeout
+
+    stand_in(slow)
+    out = tmp_path / "b.json"
+
+    assert bench(out) == 0
+
+    first = rows(out, "arm")[0]
+    assert first["outcome"] == "timed_out" and first["latency_s"] >= 0.3
+    assert first["cost_usd"] == first["worst_usd"]  # it may have run, so it is charged at its worst
+    arm = next(s for s in report(out)["summary"] if s["role"] == "sonnet" and s["entries"] == 1)
+    assert arm["latency_s"]["worst"] == first["latency_s"]
+    assert arm["timed_out"] == 1 and arm["busy"] == 0 and arm["errors"] == 0 and arm["rate_limited"] == 0
+    assert "timed_out" in out.with_suffix(".md").read_text()
