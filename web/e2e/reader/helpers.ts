@@ -23,6 +23,8 @@ const json = (route: Route, body: unknown, status = 200) => route.fulfill({ stat
 const pageId = (n: number) => `99999999-9999-4999-8999-${String(n).padStart(12, "0")}`;
 const factId = (n: number) => `88888888-8888-4888-8888-${String(n).padStart(12, "0")}`;
 // A blank page picture, 1000 x 1400.
+/** The picture version the stub names on every full-size page picture: the read sends it back. */
+const PAGE_VERSION = "00000000-0000-4000-8000-0000000000e1";
 const PAGE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1400" viewBox="0 0 1000 1400"><rect width="1000" height="1400" fill="#ffffff"/></svg>';
 
 /** Page 118's words (once read): each cited word's box is the fact's box. */
@@ -91,10 +93,10 @@ export async function stubReader(page: Page, pack: Pack, pageExtra: Record<strin
     if (m) {
       const n = Number(m[1]);
       const tail = m[2] ?? "";
-      if (tail === "/image") return route.fulfill({ status: 200, contentType: "image/svg+xml", headers: { etag: '"00000000-0000-4000-8000-0000000000e1"' }, body: PAGE_SVG });
+      if (tail === "/image") return route.fulfill({ status: 200, contentType: "image/svg+xml", headers: { etag: `"${PAGE_VERSION}"` }, body: PAGE_SVG });
       if (tail === "/read") {
         read = true;
-        return json(route, { page_no: n, read: true, first_read_at: "2026-10-18T10:00:00Z" });
+        return json(route, { page_no: n, read: true, first_read_at: "2026-10-18T10:00:00Z", page_changed: false });
       }
       if (tail === "/turn" && method === "PUT") {
         turn = Number((route.request().postDataJSON() as { degrees: number }).degrees);

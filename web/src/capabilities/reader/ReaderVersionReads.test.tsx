@@ -3,12 +3,12 @@
 import { screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { forgetPages } from "../../foundation/lib/pageImageCache";
+import { forgetPages, pageImage, peekPage } from "../../foundation/lib/pageImageCache";
 import { fixturePack, launchPack } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
 import { server } from "../../test/server";
 import { CASE_ID } from "./testData";
-import { mockReader } from "./testing";
+import { mockReader, PAGE_VERSION } from "./testing";
 import "./index";
 
 beforeEach(() => {
@@ -86,5 +86,54 @@ describe.each([
     await waitFor(() => expect(seen.images).toBe(2));
     expect(api.factRequests).toBe(0);
     expect(screen.getByRole("button", { name: "I've read this page" })).toBeVisible();
+  });
+
+  test("pressed while the picture is on its way, the read waits for it and names it", async () => {
+    let arrive = () => {};
+    mockReader(pack, { holdImage: new Promise<void>((resolve) => (arrive = resolve)) });
+    const reads: Array<Record<string, unknown>> = [];
+    server.use(
+      http.post(`${C}/pages/:n/read`, async ({ request }) => {
+        reads.push((await request.json()) as Record<string, unknown>);
+        return done(false)();
+      }),
+    );
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "I've read this page" }));
+    expect(reads).toHaveLength(0);
+    arrive();
+    await waitFor(() => expect(reads).toHaveLength(1));
+    expect(reads[0]!.source_version_id).toBe(PAGE_VERSION);
+  });
+
+  test("a page left before its picture came is not read, and its picture is kept", async () => {
+    let arrive = () => {};
+    const held = new Promise<void>((resolve) => (arrive = resolve));
+    mockReader(pack);
+    const images: string[] = [];
+    const reads: string[] = [];
+    server.use(
+      http.get(`${C}/pages/:n/image`, async ({ params, request }) => {
+        if (new URL(request.url).searchParams.get("size") !== "small") {
+          images.push(String(params.n));
+          if (params.n === "118") await held;
+        }
+        return new HttpResponse(new Uint8Array([255, 216, 255]), { headers: { "content-type": "image/jpeg", etag: `"${OLD}"` } });
+      }),
+      http.post(`${C}/pages/:n/read`, ({ params }) => {
+        reads.push(String(params.n));
+        return done(false)();
+      }),
+    );
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "I've read this page" }));
+    await user.click(screen.getByRole("button", { name: "Page after" }));
+    await waitFor(() => expect(screen.getByRole("img", { name: "Page 119" })).toHaveAttribute("src", expect.stringMatching(/^blob:/)));
+    arrive();
+    await pageImage(CASE_ID, 118);
+    await new Promise((resolve) => setTimeout(resolve, 50)); // long enough for a read to be sent, if one were
+    expect(reads).toEqual([]);
+    expect(peekPage(CASE_ID, 118)).not.toBeNull();
+    expect(images.filter((n) => n === "118")).toHaveLength(1);
   });
 });

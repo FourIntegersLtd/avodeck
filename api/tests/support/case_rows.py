@@ -774,7 +774,7 @@ def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> di
         w.case,
         page,
     )
-    served(admin, [page], w.expert)  # a receipt on that version (0250): it goes with it
+    served(admin, [page], w.expert)  # a receipt on that version (0250)
     text = one(
         "insert into app.page_text_versions (case_id, page_id, source_version_id, words_fingerprint, word_count,"
         " source_event) values (%s, %s, %s, %s, 0, 'zz:1') returning id",
@@ -847,6 +847,7 @@ def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> di
         "jobs": 1,
         "page_pictures_served": 1,
         "page_source_versions": 1,
+        "page_pictures_served": 1,
         "page_text_versions": 1,
         "page_review_obligations": 2,
         "page_review_obligation_transfers": 1,

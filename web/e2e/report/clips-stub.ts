@@ -14,6 +14,8 @@ const VERSION = "b1111111-1111-4111-8111-111111111111";
 const PAGE_ID = "91111111-1111-4111-8111-111111111111";
 const FACT = "f1111111-1111-4111-8111-111111111111";
 // A blank page, 1000 x 1400, and a clip picture (any picture will do).
+/** The picture version the stub names on every full-size page picture: the read sends it back. */
+const PAGE_VERSION = "00000000-0000-4000-8000-0000000000e1";
 const PAGE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1400" viewBox="0 0 1000 1400"><rect width="1000" height="1400" fill="#ffffff"/></svg>';
 const CLIP_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="300" viewBox="0 0 900 300"><rect width="900" height="300" fill="#e8f0fe"/><rect x="20" y="20" width="400" height="40" fill="#1a3c6e"/></svg>';
 
@@ -145,10 +147,10 @@ export async function stubClipsApi(page: Page): Promise<World> {
     if (one) {
       const n = Number(one[1]);
       const tail = one[2] ?? "";
-      if (tail === "/image") return route.fulfill({ status: 200, contentType: "image/svg+xml", body: PAGE_SVG });
+      if (tail === "/image") return route.fulfill({ status: 200, contentType: "image/svg+xml", headers: { etag: `"${PAGE_VERSION}"` }, body: PAGE_SVG });
       if (tail === "/read") {
         world.reads.push(n);
-        return json(route, { page_no: n, read: true, first_read_at: "2026-10-18T10:00:00Z" });
+        return json(route, { page_no: n, read: true, first_read_at: "2026-10-18T10:00:00Z", page_changed: false });
       }
       if (tail === "") {
         return json(route, {
