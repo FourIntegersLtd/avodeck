@@ -190,7 +190,7 @@ def test_a_system_change_moves_the_result_version_and_the_experts_does_not(
     first = version(admin, fid)
     with psycopg.connect(api_dsn) as conn:
         conn.execute("select set_config('app.person_id', %s, false)", (str(world["expert"]),))
-        conn.execute("update app.facts set fields = '{\"unit\": \"g\"}' where id = %s", (fid,))
+        conn.execute('update app.facts set fields = \'{"unit": "g"}\' where id = %s', (fid,))
     assert version(admin, fid) == first
     admin.execute("update app.facts set value = '8 ug/L' where id = %s", (fid,))
     assert version(admin, fid) == first + 1
