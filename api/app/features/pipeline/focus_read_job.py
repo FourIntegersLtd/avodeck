@@ -55,6 +55,7 @@ from app.features.pipeline import (
     focus_read_repo,
     focus_repo,
     focus_runs,
+    page_versions,
     repo,
     review_obligations,
     steplog,
@@ -222,6 +223,8 @@ async def read_focus_entries(ctx: JobContext) -> None:
         if kit is not None and not stop.now:
             async with ctx.transaction() as conn:
                 stop.now = stop.now or not await _wanted(conn, ctx.case_id, version.id)
+                if not stop.now:  # the words sent, and the versions claimed, are of one moment
+                    await page_versions.lock_pages(conn, [row.page_id for row in batch])
                 items = [] if stop.now else await _items(conn, ctx.case_id, services, batch)
                 with_words = {item.entry_id for item in items}
                 for row in [] if stop.now else batch:
