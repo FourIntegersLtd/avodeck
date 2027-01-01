@@ -5,6 +5,8 @@ seventh review D). The sizer's own bounds are tested in `test_pipeline_focus_bat
 from __future__ import annotations
 
 import asyncio
+import contextlib
+from dataclasses import replace
 from typing import Any
 
 import psycopg
@@ -14,6 +16,7 @@ from app.core.ai.bedrock import ServiceBusy
 from app.core.ai.kit import AiTask
 from app.core.ai.limiter import TokenLimiter
 from app.features.pipeline import focus_read_job, steplog
+from app.features.pipeline.wiring import current
 from tests.repository.test_pipeline_focus_issue_job import freeze, owed, screened
 from tests.repository.test_pipeline_focus_job import focus_on, run  # noqa: F401  (fixture)
 from tests.repository.test_pipeline_focus_read_job import (  # noqa: F401  (fixtures)
@@ -82,6 +85,22 @@ async def test_an_entry_too_long_to_ask_about_owes_its_page_and_is_never_cut(
     assert reads(admin, h) == {long: ("not_eligible", None), short: ("read", "none")}
     assert owed(admin, h) == [("processing_exception", "too_long", None, long)]
     assert screened(admin, h) == [True]
+
+
+@job_flags
+async def test_a_quota_smaller_than_one_answer_is_refused_before_any_entry_is_asked_about(
+    h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
+) -> None:
+    """Splitting a call makes its input smaller, never its room for the answer, so every entry would fail unasked."""
+    await entries(admin, seed, h, "zz zz")
+    kit = current().kit
+    assert kit is not None
+    kit.settings = replace(kit.settings, limiter_tpm=50_000)
+    with contextlib.suppress(Exception):  # how the job's failure is reported is the worker's
+        await run(h)
+    assert reader.requests == []
+    assert all(status == "not_read" for status, _ in reads(admin, h).values())
+    assert owed(admin, h) == []
 
 
 def task(max_tokens: int = 100) -> AiTask:

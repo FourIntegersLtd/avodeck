@@ -75,6 +75,13 @@ async def add_page(
             " case when %s then null else now() end, %s, case when %s then now() end, %s)",
             (page, case, failed, failed, failed, duplicate_status if duplicate_of else None),
         )
+    await aconn.execute(  # as the backfill left a page: a read naming no version still opens it
+        "with s as (insert into app.page_source_versions (case_id, page_id, source_event, legacy)"
+        " values (%s, %s, 'backfill:zz', true) returning id)"
+        " insert into app.page_text_versions (case_id, page_id, source_version_id, words_fingerprint, word_count,"
+        " source_event) select %s, %s, s.id, %s, 0, 'zz:words' from s",
+        (case, page, case, page, bytes(32)),
+    )
     built = Built(page)
     n = 0
     row = 0

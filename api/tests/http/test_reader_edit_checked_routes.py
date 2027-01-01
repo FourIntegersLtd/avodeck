@@ -36,6 +36,7 @@ from tests.support.contracts import add_question, add_report_version
 from tests.support.db import scope_for
 from tests.support.fact_values import log_as_read
 from tests.support.packs import LAUNCH
+from tests.support.page_versions import read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -66,7 +67,7 @@ async def world(seed: Seed, aconn: psycopg.AsyncConnection, client_for: Any) -> 
     loaded = await load_stub_facts(aconn, case, pages=[118], crypto=CRYPTO)
     client = await client_for(expert)
     w = {"case": case, "expert": expert, "page_id": loaded[118].page_id, "client": client}
-    assert (await client.post(f"{base(w)}/pages/118/read", json={"dwell_seconds": 20})).status_code == 200
+    assert (await client.post(f"{base(w)}/pages/118/read", json=read_body(w["case"], 118, 20))).status_code == 200
     return w
 
 

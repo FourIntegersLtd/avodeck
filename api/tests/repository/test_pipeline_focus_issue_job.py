@@ -87,14 +87,32 @@ async def test_eleven_issues_go_in_two_groups_and_every_one_is_answered(
 async def test_an_entry_is_not_screened_until_both_groups_have_answered(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
 ) -> None:
+    """What the first group said stands: its link owes the page a read, though the entry itself is asked again."""
     linked, _ = await Dated(admin, seed, h).entry("zz zzclear")
-    freeze(admin, h, 11)
+    issues = freeze(admin, h, 11)
     first = {"results": [Reader.about("e1", "w1 zz\nw2 zzclear", 10)]}
     reader.script = [first, ServiceBusy(), *[ServiceBusy()] * 20]
     await run(h)
     assert reads(admin, h) == {linked: ("not_read", None)}
     assert screened(admin, h) == [False]
-    assert owed(admin, h) == []
+    assert owed(admin, h) == [("ai_positive", "zz_visit", issues[0], linked)]
+    reader.script = []
+    await run(h)
+    assert {o[2] for o in owed(admin, h)} == {issues[0], issues[10]} and len(owed(admin, h)) == 2
+
+
+async def test_a_link_found_by_one_group_is_owed_when_the_entry_fails_in_the_next(
+    h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
+) -> None:
+    linked, _ = await Dated(admin, seed, h).entry("zz zzclear")
+    issues = freeze(admin, h, 11)
+    reader.script = [{"results": [Reader.about("e1", "w1 zz\nw2 zzclear", 10)]}, cut_off()]
+    await run(h)
+    assert reads(admin, h) == {linked: ("not_read", None)}
+    assert owed(admin, h) == [
+        ("ai_positive", "zz_visit", issues[0], linked),
+        ("processing_exception", "screening_failed", None, linked),
+    ]
 
 
 async def test_a_wrong_entry_is_retried_alone_once_then_owes_its_page_and_the_rest_are_stored(

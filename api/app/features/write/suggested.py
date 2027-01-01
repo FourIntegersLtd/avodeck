@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from app.core import flags
 from app.core.contracts.fact_flags import RECHECK
 from app.core.contracts.fact_values import open_value, sealing_ready, value_columns
-from app.core.contracts.reading import PageReadLog, page_read_log
+from app.core.contracts.reading import PageReadLog
 from app.core.contracts.set_aside import not_set_aside_sql
 from app.core.http import DbConn
 from app.features.write.common import _crypto
@@ -53,7 +53,8 @@ async def suggested_facts(request: Request, conn: DbConn, case_id: uuid.UUID) ->
     if row is None or row[1] is None:
         return []
     named, person = row
-    read = await reads.read_page_ids(conn, case_id, named)  # reads that count for citing: the named expert's
+    # Read for citing (the named expert's reads only), and in the picture the page's words came from now (rule 3).
+    read = await reads.read_page_ids(conn, case_id, named) & await reads.own_read_page_ids(conn, case_id, named)
     if not read:
         return []
     has_value = "f.value is not null"
@@ -88,5 +89,5 @@ async def suggested_facts(request: Request, conn: DbConn, case_id: uuid.UUID) ->
         return offered
     # Anyone else sees a suggestion only on a page they have read themselves (rule 3).
     # One read of the case's read log (core contract), filtered here: not one query per offered page.
-    own = {e.page_no for e in await page_read_log(conn, case_id) if e.person_id == person}
-    return [s for s in offered if s.page_no in own]
+    own = await reads.own_read_page_ids(conn, case_id, person)
+    return [s for s in offered if s.page_id in own]

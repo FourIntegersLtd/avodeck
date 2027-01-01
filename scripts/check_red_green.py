@@ -36,6 +36,9 @@ DB_ROLES = {
 WEB_TEST_RE = re.compile(r"\.(test|spec)\.tsx?$")
 # Feat commits already on main whose check fails for a reason fixed later; pushed history is not rewritten.
 EXCUSED = {
+    "7cc95e6ea84725a9e913769f1087ce794ccd355f": "slice/a-issue-contract (#514): one test in 4d93c5b9 (an entry with no words, job started again) asked for not_read where P1a's brief has not_eligible; P1a was merged later and the test was corrected, as strict, in 3ac77c0c; it passes on the branch head, history kept (no force push)",
+    "8d338121d7f37cf0581026a656952a25743632e2": "slice/a-issue-contract (#514): one test in 8cbfe7c3 (an entry with no words, job started again) asked for not_read where P1a's brief has not_eligible; P1a was merged later and the test was corrected, as strict, in 3ac77c0c; it passes on the branch head, history kept (no force push)",
+    "b9344856f77e05812d3e0079c549b4398c307e34": "slice/b-version-reads (#512): one test in 6429e0c9 asked for the rule this package reverses (corrected in 2dd77b60) and one needed P1a's purge order, merged later; both pass on the branch head, history kept (no force push)",
     "e72ac9f0dc5e99cea8159a2bf03b2dd5ad6f4a1d": "fix/focus-second-pass: the new table focus_settings joined the purge order in a later foundation commit (ffec9b00, migration 9014), so one purge-order test from 4cee70ad fails at this commit; it passes on the branch head (#343), history kept (no force push)",
     "53fe8ae096566634d71a6fc362bad7f213a763fb": "slice/b-transcript-files: built in parallel with the layout and the Word and PDF builders; its Word-section and PDF-picture tests needed those merged, and pass on the branch head (#211), history kept (no force push)",
     "eb0607eb043e2752791913f0c64df5f2a9550973": "design/d-understand: migration 0402 lacked `reset role` until 90e38b0, so the database at this commit cannot be built; the branch head was tested as a whole (3470 passed), history kept (no force push)",

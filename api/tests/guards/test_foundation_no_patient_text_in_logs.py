@@ -155,3 +155,10 @@ def test_no_log_call_names_a_fingerprint_or_picture_hash() -> None:
         if any(name in call for name in NEVER_LOGGED)
     ]
     assert wrong == []
+
+
+def test_the_review_contracts_are_among_the_modules_scanned_and_log_nothing_of_a_page() -> None:
+    """Ninth review 7.4 (w): the shared reading and obligation contracts hold ids and keys, and no log call."""
+    contracts = Path(__file__).resolve().parents[2] / "app/core/contracts"
+    for name in ("reading.py", "review_obligations.py"):
+        assert list(_log_calls((contracts / name).read_text())) == []

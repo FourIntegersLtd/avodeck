@@ -18,13 +18,14 @@ import pytest
 from app.core.db import Database
 from app.features.reader import repo
 from tests.support.db import scope_for
+from tests.support.page_versions import version_page
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
 
 
 @pytest.fixture
-def world(seed: Seed) -> dict[str, Any]:
+def world(seed: Seed, admin: psycopg.Connection) -> dict[str, Any]:
     expert, assistant, viewer, stranger = seed.person(), seed.person(), seed.person(), seed.person()
     org = seed.org(kind="personal", members={expert: "owner"})
     case = seed.case(org, expert, status="active")
@@ -38,7 +39,12 @@ def world(seed: Seed) -> dict[str, Any]:
         "viewer": viewer,
         "stranger": stranger,
         "page_id": page,
+        "version": version_page(admin, case, page),
     }
+
+
+async def serve(conn: psycopg.AsyncConnection, w: dict[str, Any]) -> None:
+    await repo.record_served(conn, w["case"], w["page_id"], w["expert"], w["version"])
 
 
 async def test_an_entry_read_is_chained_like_any_other(
@@ -62,11 +68,11 @@ async def test_the_picture_served_is_kept_once_for_each_person_and_page(
 ) -> None:
     for _ in range(2):
         async with api_db.request(scope_for(world["expert"])) as conn:
-            await repo.record_served(conn, world["page_id"], world["expert"])
+            await serve(conn, world)
     async with api_db.request(scope_for(world["expert"])) as conn:
-        assert await repo.was_served(conn, world["page_id"], world["expert"]) is True
+        assert await repo.was_served(conn, world["page_id"], world["expert"], world["version"]) is True
     async with api_db.request(scope_for(world["assistant"])) as conn:
-        assert await repo.was_served(conn, world["page_id"], world["assistant"]) is False
+        assert await repo.was_served(conn, world["page_id"], world["assistant"], world["version"]) is False
     count = admin.execute(
         "select count(*) from app.page_pictures_served where page_id = %s", (world["page_id"],)
     ).fetchone()
@@ -77,11 +83,14 @@ async def test_each_person_sees_only_their_own_row_and_adds_only_their_own(
     api_db: Database, world: dict[str, Any]
 ) -> None:
     async with api_db.request(scope_for(world["expert"])) as conn:
-        await repo.record_served(conn, world["page_id"], world["expert"])
+        await serve(conn, world)
     async with api_db.request(scope_for(world["assistant"])) as conn:
         cur = await conn.execute("select count(*) from app.page_pictures_served")
         assert await cur.fetchone() == (0,)
-    sql = "insert into app.page_pictures_served (page_id, person_id) values (%s, %s)"
+    sql = (
+        "insert into app.page_pictures_served (page_id, person_id, case_id, source_version_id)"
+        f" values (%s, %s, '{world['case']}', '{world['version']}')"
+    )
     async with api_db.request(scope_for(world["assistant"])) as conn:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             await conn.execute(sql, (world["page_id"], world["expert"]))  # as somebody else
@@ -92,7 +101,7 @@ async def test_each_person_sees_only_their_own_row_and_adds_only_their_own(
 
 async def test_nobody_changes_or_deletes_a_served_row(api_db: Database, world: dict[str, Any]) -> None:
     async with api_db.request(scope_for(world["expert"])) as conn:
-        await repo.record_served(conn, world["page_id"], world["expert"])
+        await serve(conn, world)
     for sql in ("update app.page_pictures_served set created_at = now()", "delete from app.page_pictures_served"):
         async with api_db.request(scope_for(world["expert"])) as conn:
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -119,7 +128,7 @@ async def test_deleting_the_case_leaves_no_served_rows(
     api_db: Database, admin: psycopg.Connection, worker_dsn: str, world: dict[str, Any]
 ) -> None:
     async with api_db.request(scope_for(world["expert"])) as conn:
-        await repo.record_served(conn, world["page_id"], world["expert"])
+        await serve(conn, world)
     admin.execute("update app.cases set status = 'served' where id = %s", (world["case"],))
     admin.execute(
         "insert into app.case_keys (case_id, wrapped_key, key_ref) values (%s, %s, 'zz-key')"
