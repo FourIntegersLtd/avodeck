@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 import jsonschema_rs
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import BotoCoreError, ClientError, ReadTimeoutError
 
 from app.core.ai import bedrock_live, pii
 from app.core.ai.bedrock import ModelCallFailure, ModelRequest, ModelUnavailable
@@ -223,6 +223,10 @@ class _Watched:
             if seen is not None:
                 seen.update(_refusal(exc))
             raise
+        except BotoCoreError as exc:
+            if seen is not None:
+                seen["transport_error"] = type(exc).__name__
+            raise
         if seen is not None:
             reason = reply.get("stopReason")
             usage = reply.get("usage") or {}
@@ -237,7 +241,7 @@ class _Watched:
 @dataclass
 class Row:
     """One request. `outcome`: accepted, refused_by_check, cut_short, 429, busy,
-    timed_out, error or never_admitted."""
+    timed_out, dropped, error or never_admitted."""
 
     kind: str  # arm, probe_token_count, probe_output_cap or burst
     role: str
@@ -314,6 +318,7 @@ def _count(rows: Sequence[Row]) -> dict[str, int]:
         "rate_limited": outcomes["429"],
         "busy": outcomes["busy"],
         "timed_out": outcomes["timed_out"],
+        "dropped": outcomes["dropped"],
         "errors": outcomes["error"] + outcomes["never_admitted"],
     }
 
@@ -395,7 +400,7 @@ def _markdown(report: Mapping[str, Any]) -> str:
         for role in ROLES
         if (found := [Row(**r) for r in report["requests"] if r["kind"] == "burst" and r["role"] == role])
     ]
-    lines += _table(bursts, ["role", "requests", "accepted", "rate_limited", "busy", "timed_out", "errors"])
+    lines += _table(bursts, ["role", "requests", "accepted", "rate_limited", "busy", "timed_out", "dropped", "errors"])
     return "\n".join(lines) + "\n"
 
 
@@ -495,8 +500,10 @@ class Benchmark:
             row.error_code, row.status = seen.get("error_code"), seen.get("status")
             if row.error_code == "ThrottlingException" or row.status == 429:
                 row.outcome = "429"
-            elif failure.timed_out:  # it may have run: the read timeout, the model's own, or a dropped connection
-                row.outcome = "timed_out"
+            elif failure.timed_out:  # the core's word for "it may have run": a dropped connection is one too
+                lost = seen.get("transport_error")
+                row.error_class = lost or row.error_class
+                row.outcome = "timed_out" if lost in (None, ReadTimeoutError.__name__) else "dropped"
             elif type(failure).__name__ == "ServiceBusy":
                 row.outcome = "busy"
             if not failure.timed_out:
@@ -607,7 +614,7 @@ class Benchmark:
         probe = await self.limited("probe_output_cap", role, build(self.about, model_id, 1, 0, PROBE_CAP), limiter)
         if probe.error_class == ModelUnavailable.__name__:
             return self.not_run(role, NOT_OFFERED)
-        if probe.outcome not in ("429", "busy", "timed_out", "error", "never_admitted"):
+        if probe.outcome not in ("429", "busy", "timed_out", "dropped", "error", "never_admitted"):
             probe.outcome = "accepted"  # the question was whether the cap is taken, not what the answer said
             self.write()
         for entries in ARMS:
