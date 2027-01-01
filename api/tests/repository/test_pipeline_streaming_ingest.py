@@ -893,7 +893,8 @@ class Versioned:
     """Storage of a bucket that keeps versions: says which it gave and remembers which was asked for."""
 
     def __init__(self, inner: CaseFileStorage) -> None:
-        self.inner, self.asked = inner, []
+        self.inner = inner
+        self.asked: list[str | None] = []
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.inner, name)
@@ -936,3 +937,31 @@ async def test_only_so_many_windows_are_in_memory_at_once(
     await h.upload(text_pdf(lines(6)))
     await cut_only(h)
     assert len(h.pages()) == 6 and 0 < most <= ingest.WINDOWS_IN_FLIGHT
+
+
+@pytest.mark.parametrize("flag_then", ["1", "0"], ids=["flag-on", "flag-off"])
+async def test_a_blocked_files_hidden_page_is_never_drawn_again(
+    h: Harness, flag: None, monkeypatch: pytest.MonkeyPatch, flag_then: str
+) -> None:
+    monkeypatch.setattr(ingest, "_budget", ingest.Budget(0))
+    one_window_at_a_time(monkeypatch)
+    infected: list[int] = []
+    die_at(h, 7, then=lambda: infected.append(1))
+    alter_reads(monkeypatch, lambda n, c: c + eicar() if infected else c)
+    await h.upload(text_pdf(lines(4)))
+    await cut_only(h)
+    lose_image(h, 1)
+    monkeypatch.setenv("PIPELINE_PROGRESSIVE_READY", flag_then)
+    log: list[str] = []
+    spy_parser(monkeypatch, log)
+    await run_again(h)
+    assert log == [] and h.pages()[0]["image_path"] is None
+
+
+async def test_a_refused_archive_is_not_announced_as_ready(h: Harness, flag: None) -> None:
+    await h.upload(zipped({"a.pdf": text_pdf(lines(1))}, encrypted=True), filename="records.zip")
+    await cut_only(h)
+    sent = h.admin.execute(
+        "select count(*) from app.notifications where case_id = %s and kind = %s", (h.case_id, service.READY)
+    ).fetchone()
+    assert sent is not None and sent[0] == 0
