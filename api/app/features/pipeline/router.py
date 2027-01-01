@@ -63,6 +63,7 @@ from app.core.config import cost_guard, pipeline_progressive_ready
 from app.core.contracts import record_entries
 from app.core.contracts.instructing_parties import instructing_party_contacts
 from app.core.contracts.pipeline import PROCESS_BUNDLE, PROCESS_PAGES
+from app.core.contracts.review_obligations import ledger_state
 from app.core.crypto import CaseCrypto
 from app.core.errors import ApiError
 from app.core.http import CurrentScope, DbConn, IfMatch, etag, router, stale
@@ -113,7 +114,13 @@ from app.features.pipeline.schemas import (
     Split,
     SplitAsk,
 )
-from app.features.pipeline.service import REPAIR_FACT_DATES, REPROCESS_CASE, SCAN_DOCUMENT
+from app.features.pipeline.service import (
+    COMPARE_COPIES,
+    RECONCILE_REVIEW,
+    REPAIR_FACT_DATES,
+    REPROCESS_CASE,
+    SCAN_DOCUMENT,
+)
 from app.features.pipeline.together import together
 
 log = logging.getLogger(__name__)
@@ -792,6 +799,10 @@ async def processing(
     is scanned first and the scan queues the bundle job, so the screen follows the newest until it ends. `sort` says
     since when the records are being sorted for the focused review, for the screens that wait for it."""
     row = await repo.latest_processing(conn, case_id, (SCAN_DOCUMENT, PROCESS_BUNDLE, PROCESS_PAGES, REPROCESS_CASE))
+    if row is None or row["status"] == "done":
+        stopped = await repo.stopped_reconcile(conn, case_id, (COMPARE_COPIES, RECONCILE_REVIEW))
+        if stopped is not None and not await ledger_state(conn, case_id):
+            row = stopped  # screen 07 offers "Try again" for it: the sweep does not queue it twice
     sort = await repo.sort_under_way(conn, case_id)
     return Processing(
         job=None if row is None else ProcessingJob(**row),  # type: ignore[arg-type]
@@ -840,7 +851,7 @@ async def retry_processing(
     """Try again: puts the case's failed processing jobs back on the queue (failed to queued). Finished
     pages are never read again. Nothing failed is not an error: the answer is a count of 0."""
     registry = wiring.registry()
-    kinds = (SCAN_DOCUMENT, PROCESS_BUNDLE, PROCESS_PAGES, REPROCESS_CASE)
+    kinds = (SCAN_DOCUMENT, PROCESS_BUNDLE, PROCESS_PAGES, REPROCESS_CASE, COMPARE_COPIES, RECONCILE_REVIEW)
     requeued = 0
     live = await repo.has_live_bundle_job(conn, case_id)
     blocked = False

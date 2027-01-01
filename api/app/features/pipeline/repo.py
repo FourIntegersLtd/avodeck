@@ -1981,20 +1981,40 @@ async def latest_processing(
         " created_at desc, id desc limit 1",
         (case_id, list(kinds)),
     )
-    row = await cur.fetchone()
-    names = (
-        "id",
-        "kind",
-        "status",
-        "step",
-        "pct",
-        "eta_seconds",
-        "step_done",
-        "step_total",
-        "error_code",
-        "updated_at",
+    return _progress(await cur.fetchone())
+
+
+_PROGRESS = (
+    "id",
+    "kind",
+    "status",
+    "step",
+    "pct",
+    "eta_seconds",
+    "step_done",
+    "step_total",
+    "error_code",
+    "updated_at",
+)
+
+
+def _progress(row: tuple[object, ...] | None) -> dict[str, object] | None:
+    return None if row is None else dict(zip(_PROGRESS, row, strict=True))
+
+
+async def stopped_reconcile(
+    conn: AsyncConnection, case_id: uuid.UUID, kinds: tuple[str, ...]
+) -> dict[str, object] | None:
+    """The newest failed job of these kinds (they only compare and reconcile) with none queued, running or done since."""
+    cur = await conn.execute(
+        "select id, kind, status, step, pct, eta_seconds, step_done, step_total, error_code, updated_at"
+        " from app.jobs j where case_id = %(case)s and kind = any(%(kinds)s) and status = 'failed'"
+        " and not exists (select 1 from app.jobs n where n.case_id = j.case_id and n.kind = any(%(kinds)s)"
+        " and n.status in ('queued', 'running', 'done') and n.created_at > j.created_at)"
+        " order by created_at desc, id desc limit 1",
+        {"case": case_id, "kinds": list(kinds)},
     )
-    return None if row is None else dict(zip(names, row, strict=True))
+    return _progress(await cur.fetchone())
 
 
 async def sort_under_way(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[dt.datetime, dt.datetime | None] | None:

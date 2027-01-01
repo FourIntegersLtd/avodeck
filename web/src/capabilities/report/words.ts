@@ -165,7 +165,7 @@ const WORDS = {
   "check.explain.obligations_read": "There are pages you need to read before you sign. Read them, then check your report again.",
   "check.explain.obligations_read.sorting": "We are still sorting the records for this case. Wait for that to finish, then check your report again.",
   "check.explain.obligations_read.sort_again_needed": "The records need to be sorted again. Open your issues, check them and the dates you will read in full, then confirm them.",
-  "check.explain.obligations_read.checking_stopped": "We have not finished working out which pages you need to read, and nothing is working on it now. Choose “Fix it” to see your bundle and anything you need to do there. Then check your report again.",
+  "check.explain.obligations_read.checking_stopped": "We have not finished working out which pages you need to read. It may start again by itself in a minute, so check your report again then. If it still says this, choose “Fix it” to see your bundle, and choose “Try again” if you see it.",
   "check.explain.obligations_read.checking_stopped_issues": "We cannot work out which pages you need to read until you set the dates you will read in full. Choose “Check your issues”, set the dates, then confirm.",
   "check.obligation_pages_one": "See the page still to read",
   "check.obligation_pages_other": "See the {{total}} pages still to read",

@@ -664,8 +664,8 @@ async def _all_pages_read(i: Reading, r: Result) -> Result:
 
 async def _obligations_read(i: Reading, r: Result) -> Result:
     """No page is still to be read by the named expert (ninth review 4.3): one place for each page with an open
-    obligation, by number only (seventh review C.3). Until the case is reconciled the list may not be complete, an
-    empty one included, so it fails: `still_checking` while a job that will finish it is queued or running, otherwise
+    obligation, by number only (seventh review C.3). With focused review on, until the case is reconciled the list may
+    not be complete, an empty one included, so it fails: `still_checking` while a job that will finish it is queued or running, otherwise
     `checking_stopped`, with the place to put it right.
 
     A focused review never passes on a sort that has not finished: with no must-read period set by the expert, or
@@ -683,7 +683,9 @@ async def _obligations_read(i: Reading, r: Result) -> Result:
             return r.failing([fix("S07", "processing")])
         if sort == "failed" or not await focus.route_runs(i.conn, i.case_id):
             return _sort_again(r)
-    if not await ledger_state(i.conn, i.case_id):
+    # With focused review off `all_pages_read` decides, so no reconciled ledger is asked for: a case read before
+    # entries existed is never reconciled. What is recorded as owed still counts.
+    if await focus.core_basis(i.conn, i.case_id) != "off" and not await ledger_state(i.conn, i.case_id):
         return await _not_reconciled(i, r)
     if i.focused:
         unsorted = await unsorted_entries(i.conn, i.case_id)

@@ -16,6 +16,8 @@ import { w, wn } from "./words";
 
 const STEPS = ["split", "ocr", "sort", "duplicates", "missing"] as const;
 const SCAN = "scan_document";
+// These only compare pages and work out what is still to read: they have no steps to list.
+const NO_STEPS = new Set(["compare_copies", "reconcile_review"]);
 // The steps that handle every page, so a finished one shows the bundle's page count.
 const COUNTED = new Set(["split", "ocr"]);
 const STUCK_MINUTES = 10; // no change for this long: say so plainly and offer to try again
@@ -220,7 +222,7 @@ export function Preparing() {
           <Button variant="secondary" onClick={retry} disabled={busy}>{w("preparing.again")}</Button>
         </div>
       )}
-      {job && !queued && (
+      {job && !queued && !NO_STEPS.has(job.kind) && (
         <ol className="av-card pl-steps" aria-label={w("preparing.steps")}>
           {STEPS.map((step, i) => {
             const state = i < current ? "done" : i === current ? "current" : "waiting";
