@@ -304,6 +304,7 @@ async def test_a_transferred_obligation_and_a_removed_page_say_so(
         "insert into app.page_review_dispositions (obligation_id, case_id, kind) values (%s, %s, 'transferred')",
         (old, screen.w.case),
     )
+    set_copy(admin, screen.page(1), screen.page(2))  # a duty is given only to the page a confirmed copy is of
     Seed(admin).session(screen.w.expert)
     with admin.transaction():
         admin.execute("select set_config('app.person_id', %s, true)", (str(screen.w.expert),))
@@ -359,6 +360,7 @@ async def test_a_copy_that_owes_again_is_not_said_to_have_moved(
         "insert into app.page_review_dispositions (obligation_id, case_id, kind) values (%s, %s, 'transferred')",
         (given, screen.w.case),
     )
+    set_copy(admin, screen.page(3), screen.page(2))
     set_quarantine(admin, screen.page(2))
     today = long_date(screen.pack.language, screen.pack.date_order, dt.datetime.now(ZoneInfo(screen.pack.timezone)))
     removed = f"Page 2: closed on {today} because the page was removed."
