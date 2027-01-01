@@ -59,7 +59,7 @@ from psycopg.errors import InsufficientPrivilege
 from app.core import audit, sandbox
 from app.core.ai import pii
 from app.core.auth.access import CaseAccess, require_case_access
-from app.core.config import cost_guard
+from app.core.config import cost_guard, pipeline_progressive_ready
 from app.core.contracts import record_entries
 from app.core.contracts.instructing_parties import instructing_party_contacts
 from app.core.contracts.pipeline import PROCESS_BUNDLE, PROCESS_PAGES
@@ -200,6 +200,8 @@ async def review_duplicate(
     await audit.record(conn, action=action, target=f"page:{page_id}", case_id=case_id)
     if (status == "confirmed") != (current.status == "confirmed"):  # a suggested copy is counted like any other page
         await focus_job.queue_scoring_with(conn, case_id)
+    if status == "kept" and pipeline_progressive_ready():  # a copy was never sent to a model: extract it now
+        await wiring.registry().enqueue(conn, case_id, PROCESS_PAGES)
     after = await repo.copy_review(conn, case_id, page_id)
     assert after is not None
     response.headers["etag"] = etag(moved)

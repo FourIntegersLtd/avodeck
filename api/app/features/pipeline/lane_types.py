@@ -48,6 +48,7 @@ class PointedFact:
     clinician_role: str | None = None
     answer_ids: tuple[str, ...] = ()
     incomplete: bool = False
+    field_refused: bool = False  # a field it was offered with was refused
     conflicts: Mapping[str, tuple[FieldValue, ...]] = field(default_factory=dict)
 
 

@@ -10,8 +10,10 @@ import pytest
 
 from app.core import packs
 from app.core.config import LaneConfig, LaneSettings
-from app.features.pipeline import lanes
-from tests.support.packs import FIXTURE, FIXTURE_ROOT, LAUNCH_ROOT
+from app.core.packs import default_library
+from app.features.pipeline import lane_rules, lanes, occurrences, point
+from app.features.pipeline.lane_types import PageWord
+from tests.support.packs import FIXTURE, FIXTURE_ROOT, LAUNCH, LAUNCH_ROOT
 
 
 @dataclass(frozen=True)
@@ -27,7 +29,7 @@ def settings(*present: int, qa: float = 0.0) -> LaneSettings:
 
 
 def outcome(**changes: Any) -> lanes.LaneOutcome:
-    return replace(lanes.LaneOutcome(lane=1, facts_kept=8), **changes)
+    return replace(lanes.LaneOutcome(lane=1, facts_sound=8), **changes)
 
 
 SAMPLER = lanes.HashSampler(case_id="case-a", page_id="page-1", version="v1")
@@ -49,7 +51,7 @@ def test_a_clean_page_is_accepted() -> None:
 
 @pytest.mark.parametrize(("refused", "action"), [(1, "accept"), (2, "accept"), (3, "escalate")])
 def test_the_rejected_share_below_at_and_above_its_limit(refused: int, action: str) -> None:
-    decision = decide(outcome(facts_kept=10 - refused, facts_refused=refused))
+    decision = decide(outcome(facts_sound=10 - refused, facts_faulted=refused))
     assert decision.action == action
     assert codes(decision) == ([("rejected_share", "check_failure")] if action == "escalate" else [])
 
@@ -137,8 +139,8 @@ def test_only_the_first_lane_is_sampled_or_risk_listed() -> None:
 
 def test_all_reasons_are_reported_not_only_the_first() -> None:
     found = outcome(
-        facts_kept=1,
-        facts_refused=9,
+        facts_sound=1,
+        facts_faulted=9,
         coverage_reason="low_coverage",
         unresolved_regions=9,
         candidate_kinds=frozenset({"prescription"}),
@@ -188,3 +190,40 @@ def test_it_runs_under_the_fixture_pack() -> None:
     rules = Rules(high_stakes=({"kind": kind, "sample_rate": 1.0},))
     decision = decide(outcome(fact_kinds=frozenset({kind})), rules=rules)
     assert codes(decision) == [("risk", "risk")]
+
+
+@pytest.mark.parametrize(("refused", "action"), [(20, "accept"), (21, "escalate")])
+def test_a_rejected_share_of_exactly_the_limit_passes_and_just_over_does_not(refused: int, action: str) -> None:
+    assert decide(outcome(facts_sound=100 - refused, facts_faulted=refused)).action == action
+
+
+def test_a_fact_refused_twice_is_counted_once() -> None:
+    words = [
+        PageWord(f"w{n}", text, (x, 1.0, x + 0.5, 1.0, x + 0.5, 1.1, x, 1.1))
+        for n, (x, text) in enumerate([(1.0, "Amoxicillin"), (2.0, "500mg")], 1)
+    ]
+    fields = [{"name": "drug", "word_ids": ["w1"]}, {"name": "dose", "word_ids": ["w9"]},
+              {"name": "date", "word_ids": ["w8"]}]  # fmt: skip
+    fact = {"kind": "prescription", "clinician_role": None, "entry_anchor": "w1", "record_anchor": "w1"}
+    answer = {"facts": [{**fact, "fields": fields}, {**fact, "record_anchor": "w9", "fields": fields}]}
+    pack = default_library().combine(*LAUNCH.codes)
+    rules = lane_rules.adapt(pack.extraction_rules())
+    found = occurrences.segment(words, ())
+    result = point.read_page(answer, words, found, pack, rules, "answer-1")
+    assert result.refused == 3  # two fields of the first fact, and the whole of the second
+    assert (result.refused_whole, [f.field_refused for f in result.facts]) == (1, [True])
+
+
+@pytest.mark.parametrize(
+    ("share", "open_regions", "action"),
+    [(1.0, 0, "accept"), (0.5, 0, "accept"), (1.0, 1, "escalate"), (1 / 3, 0, "escalate")],
+)
+def test_no_facts_fails_only_a_page_not_read(share: float, open_regions: int, action: str) -> None:
+    found = outcome(facts_sound=0, coverage_reason="no_facts", entry_share=share, unresolved_regions=open_regions)
+    decision = decide(found)
+    assert decision.action == action
+    assert codes(decision) == ([("coverage", "check_failure")] if action == "escalate" else [])
+
+
+def test_low_coverage_still_escalates_a_page_with_whole_entries() -> None:
+    assert decide(outcome(coverage_reason="low_coverage", entry_share=1.0)).action == "escalate"

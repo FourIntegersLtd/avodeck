@@ -138,7 +138,9 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     parser = argparse.ArgumentParser(prog="python -m app.evals.run", description=__doc__)
     parser.add_argument("--threshold", type=_threshold, default=0.95, help="lowest extraction precision allowed")
     parser.add_argument(
-        "--task", choices=["extraction", "links", "extraction-live", "extraction-recorded"], default="extraction"
+        "--task",
+        choices=["extraction", "links", "extraction-live", "extraction-recorded", "lanes-live"],
+        default="extraction",
     )
     live = parser.add_argument_group("extraction-live (paid)")
     live.add_argument("--arm", choices=["off", "on"], help="the strict flat form of over-limit schemas")
@@ -148,6 +150,11 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     live.add_argument("--confirm-paid", action="store_true", help="required: the run costs money")
     live.add_argument("--out", type=Path, help="where the result (counts only) is written")
     live.add_argument("--scratch-dir", type=Path, help="the Supabase folder of the scratch database")
+    lane = parser.add_argument_group("lanes-live (paid, or --recorded); also --confirm-paid, --out, --scratch-dir")
+    lane.add_argument("--recorded", action="store_true", help="answer from recordings; never reaches the network")
+    lane.add_argument("--max-pounds", type=float, help="no request is sent that could take the spend past this")
+    lane.add_argument("--replay", type=Path, help="with --recorded: answer from this saved run, e.g. to tune")
+    lane.add_argument("--resume", type=Path, help="a stopped run to carry on: only what it never got is paid for")
     rec = parser.add_argument_group("extraction-recorded (free, offline)")
     rec.add_argument("--facts", type=Path, help='recorded facts: {"pages": int, "facts": [{page, kind, value, lane}]}')
     rec.add_argument("--expected", type=Path, help="expected facts (default: the general practice bundle's facts.json)")
@@ -166,6 +173,10 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         return extraction_live.command(args, env)
     if args.task == "extraction-recorded":
         return _recorded(args)
+    if args.task == "lanes-live":
+        from app.evals import lanes_live
+
+        return lanes_live.command(args, env)
     if args.task == "links":
         return _links(env)
     try:
