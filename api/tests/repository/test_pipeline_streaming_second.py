@@ -1,11 +1,12 @@
 """P2a, second round of review findings on the one pass (`PIPELINE_PROGRESSIVE_READY`)."""
 
+# ruff: noqa: F811 - the fixtures are imported from the first round's tests
+
 from __future__ import annotations
 
 import asyncio
 import io
 import zipfile
-from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -20,6 +21,7 @@ from tests.repository.test_pipeline_streaming_ingest import (  # noqa: F401 - fi
     cut_only,
     die_at,
     eicar,
+    emailed,
     flag,
     h,
     job_codes,
@@ -358,3 +360,28 @@ async def test_stop_during_numbering_pauses_the_job_and_it_finishes_when_run_aga
     assert job_codes(h) == ["cancelled"] and h.pages() == []
     await run_again(h)
     assert [p["bundle_page_no"] for p in h.pages()] == [1, 2, 3, 4]
+
+
+# --- what does not fit goes through scratch files ----------------------------------------------------
+
+
+@pytest.mark.parametrize("filename", ["records.zip", "note.eml"])
+async def test_with_no_room_at_all_the_files_inside_are_stored_in_pieces_and_paged(
+    h: Harness, flag: None, monkeypatch: pytest.MonkeyPatch, filename: str
+) -> None:
+    monkeypatch.setattr(ingest, "_budget", ingest.Budget(0))
+    monkeypatch.setattr(ingest, "MEMBER_CHUNK", 500)
+    member = text_pdf(lines(2, "att"))
+    data = zipped({"a.pdf": member}) if filename.endswith("zip") else emailed("a.pdf", member)
+    await h.upload(data, filename=filename)
+    await cut_only(h)
+    assert job_codes(h) == [] and ingest.budget().used == 0
+    assert [s["clean"] for s in scans(h)] == [True, True]
+    inside = h.admin.execute(
+        "select count(*) from app.pages p join app.documents d on d.id = p.document_id where d.filename = 'a.pdf'"
+        " and p.bundle_id = (select bundle_id from app.cases where id = %s) and p.image_path is not null",
+        (h.case_id,),
+    ).fetchone()
+    assert inside is not None and inside[0] == 2
+    stored = await h.storage.list_recursive(f"cases/{h.case_id}")
+    assert sum("/file-0" in path for path in stored) > 1
