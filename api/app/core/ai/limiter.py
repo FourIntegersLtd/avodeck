@@ -3,8 +3,11 @@
 A call reserves its input tokens plus its maximum output counted at the output weight, and settles at input plus
 output times the weight. The reservation is weighted so that a call can never settle above what was admitted
 for it, which keeps tokens in any sixty seconds within the quota (as long as the input estimate is not below
-the billed count). It also keeps requests a minute and calls in flight. A call waiting behind an endless stream
-of smaller ones is not given a place in a queue.
+the billed count). It also keeps requests a minute and calls in flight.
+
+The caller has two duties. It keeps one queue and offers the call at its head until that is admitted: a refused call
+holds no place here, so smaller calls offered past it could keep it waiting for ever. And it closes every
+reservation, a cancelled call's too (`charge`, as it may have run): one left open holds its tokens and its place.
 
 It counts one process only, and is not thread-safe. Processes sharing one quota need the counting in the
 database. It writes no log line.
@@ -39,6 +42,12 @@ class Admission:
     reservation: Reservation | None
     wait_seconds: float | None = 0.0
     reason: str | None = None  # tpm, rpm or concurrency
+
+
+def _counted(input_tokens: int, output_tokens: int, weight: int) -> int:
+    if min(input_tokens, output_tokens) < 0:
+        raise ValueError("a token count cannot be negative")
+    return input_tokens + output_tokens * weight
 
 
 class TokenLimiter:
@@ -84,7 +93,7 @@ class TokenLimiter:
 
     def admit(self, input_tokens: int, max_tokens: int, now: float) -> Admission:
         """Reserve the call, or say why not and how long to wait. A retry is a new call."""
-        tokens = input_tokens + max_tokens * self.output_weight
+        tokens = _counted(input_tokens, max_tokens, self.output_weight)
         if self.tpm is not None and tokens > self.tpm:
             return Admission(None, None, "tpm")
         used = self.used_tokens(now)
@@ -109,8 +118,8 @@ class TokenLimiter:
 
     def settle(self, reservation: Reservation, *, input_tokens: int, output_tokens: int, now: float) -> int:
         """Replace the reservation with what the call really used, counted from now. Returns that charge."""
+        tokens = _counted(input_tokens, output_tokens, self.output_weight)
         self._close(reservation)
-        tokens = input_tokens + output_tokens * self.output_weight
         self._settled.append((now, tokens))
         return tokens
 

@@ -78,10 +78,10 @@ def request_shape(
 ) -> RequestShape:
     family = _FAMILIES.get(model_family(model_id, families) or "")
     if family is None:
-        raise UnknownModel("unknown model family: not sent")
+        raise UnknownModel("unknown_model_family")
     thinks = request.thinking != "off"
     if thinks and request.thinking not in family.efforts:
-        raise ShapeNotSupported("thinking value not supported by this model")
+        raise ShapeNotSupported("thinking_not_supported")
     # A model that cannot turn thinking off is asked for as little as it will do.
     effort = request.thinking if thinks else "low" if family.off is None else None
     forced = effort is None and family.forced_tool

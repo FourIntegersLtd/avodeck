@@ -43,7 +43,7 @@ from app.core.ai.bedrock import (
 )
 from app.core.ai.cell import check_endpoint, check_model
 from app.core.ai.prompt import context_block, document_block, system_text
-from app.core.ai.request_shape import ANSWER_RULE, RequestShape, request_shape
+from app.core.ai.request_shape import ANSWER_RULE, RequestShape, ShapeNotSupported, UnknownModel, request_shape
 from app.core.config import AiSettings
 from app.core.http_retry import parse_retry_after
 
@@ -121,7 +121,11 @@ class LiveBedrock:
 
     async def invoke(self, request: ModelRequest) -> ModelResponse:
         check_model(self.settings, request.model_id)
-        shape = request_shape(request.model_id, request, tool=TOOL_NAME, families=self.settings.model_families)
+        try:
+            shape = request_shape(request.model_id, request, tool=TOOL_NAME, families=self.settings.model_families)
+        except (UnknownModel, ShapeNotSupported) as refused:  # its text is a fixed code
+            logger.warning("model call not sent: %s (task %s)", refused, request.task_id)
+            raise
         started = time.monotonic()
         failure: ModelCallFailure | None = None
         try:
