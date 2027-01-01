@@ -450,6 +450,7 @@ class _Run:
             _, result = self.read(page, raw, lane)
             codes.update(dict.fromkeys(result.codes))
             tally = list(result.offered)
+            first = result.offered
             self.add(page, result.facts)
             raised = sweep.candidates(page.words, page.found, page.facts, self.pack, self.rules)
             unsettled = tuple(c for c in raised if not _said_empty(page, c))  # what is settled stays settled
@@ -472,7 +473,11 @@ class _Run:
                 recovered = len(page.facts) - held
                 codes.update(dict.fromkeys(u.code for u in answer.unknown))
                 where = {i: o.occurrence_id for o in page.found for i in o.word_ids}
-                _tally(tally, [_unusable(u, where, self.pack, self.rules) for u in answer.unknown])
+                unusable = [_unusable(u, where, self.pack, self.rules) for u in answer.unknown]
+                right = [o for o in first if o.sound]  # the page answer had these: a made-up word is a fault beside it
+                beside = [u for u in unusable if any(_overlap(o, u) for o in right)]
+                _tally(tally, [u for u in unusable if u not in beside])
+                tally += beside
                 left = sweep_ask.still_open(put, answer, page.words, page.found, page.facts, self.pack, self.rules)
                 left += _not_asked([c for c in asked if c not in put])
         else:  # with no answer the page's own words still say what may be on it
@@ -1075,15 +1080,16 @@ def _unusable(answer: sweep_ask.UnknownCitation, where: Mapping[str, str], pack:
         for name, cited in answer.fields
         if answer.word_ids.issuperset(cited) and (record is None or record in {where.get(w) for w in cited})
     )
-    return point.Offered(answer.kind, answer.word_ids, key, stands, record or answer.record_anchor, False)
+    names = point.naming_fields(answer.kind, pack, rules)
+    return point.Offered(answer.kind, answer.word_ids, key, names, stands, record or answer.record_anchor, False)
 
 
 _ALL_WORDS = 10_000  # more than any fact cites, so the same words always outrank shared ones
 
 
 def _told_apart(old: point.Offered, new: point.Offered) -> bool:
-    """Whether a mandatory field of the two cites different words. Not when the old one was refused and the new one
-    stands: that is the old fact put right."""
+    """Whether a field both give cites different words. Not when the old one was refused and the new one stands: that
+    is the old fact put right."""
     return any(
         not (old.key[name] & new.key[name]) and (name in old.stands or name not in new.stands)
         for name in old.key.keys() & new.key.keys()
@@ -1093,10 +1099,9 @@ def _told_apart(old: point.Offered, new: point.Offered) -> bool:
 def _overlap(old: point.Offered, new: point.Offered) -> int:
     """How far two counted facts are one fact told twice; 0 when they are two.
 
-    The same words are one fact. Otherwise two facts told apart by a mandatory field are two (two tests, or two
-    values of one test), and two are one when they share the words of a mandatory field that stands in both. A
-    refused field shows nothing: its words may be a neighbour's. Two sound facts are one only when one's words are
-    within the other's. Kinds with no such field go by their words, then their record."""
+    The same words are one fact. Otherwise two facts told apart by any field are two (two tests, or two values of one
+    test), and two are one when they share the words of a field that names them and stands in both. A refused field
+    shows nothing: its words may be a neighbour's. Kinds with no such field go by their words, then their record."""
     if old.kind != new.kind:
         return 0
     if not old.words or not new.words:
@@ -1105,15 +1110,19 @@ def _overlap(old: point.Offered, new: point.Offered) -> int:
         return 2 * _ALL_WORDS
     if _told_apart(old, new):
         return 0
-    both = old.stands & new.stands & old.key.keys() & new.key.keys()
+    both = old.names & old.stands & new.stands & old.key.keys() & new.key.keys()
     shared = sum(len(old.key[name] & new.key[name]) for name in both)
-    keyed = bool(old.key and new.key)
+    keyed = bool(old.names & old.key.keys() and new.names & new.key.keys())
     within = old.words <= new.words or new.words <= old.words
     if within and (shared or not keyed or old.record == new.record):
         return _ALL_WORDS + len(old.words & new.words)
-    if old.sound and new.sound:
-        return 0
     return shared if keyed else int(old.record == new.record)
+
+
+def _with_key_of(kept: point.Offered, other: point.Offered) -> point.Offered:
+    """`kept`, told apart from the next fact by what only the other reading of it gave as well."""
+    only = other.key.keys() - kept.key.keys()
+    return replace(kept, key={**other.key, **kept.key}, stands=kept.stands | (other.stands & only))
 
 
 def _tally(tally: list[point.Offered], swept: Sequence[point.Offered]) -> None:
@@ -1125,8 +1134,8 @@ def _tally(tally: list[point.Offered], swept: Sequence[point.Offered]) -> None:
             tally.append(new)
             continue
         at = near.index(max(near))
-        if new.sound or not tally[at].sound:
-            tally[at] = new
+        old = tally[at]
+        tally[at] = _with_key_of(new, old) if new.sound or not old.sound else _with_key_of(old, new)
 
 
 def _without_names(fact: PointedFact, named: frozenset[str], rules: Any) -> PointedFact | None:

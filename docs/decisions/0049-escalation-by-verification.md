@@ -78,10 +78,13 @@ Checks (each is a configurable threshold with a code default):
   fact the lane offered once if it was refused, lost a field to a refusal or is incomplete,
   over the facts it offered from words that are not crossed out (a fact of crossed-out words only is left
   out); no single refusal escalates. A fact given by both the page answer and the sweep counts once:
-  they are one fact when they cite the same words, or when they share the words of a mandatory field
-  (never its date) that was not refused in either and one is faulted or its words are within the other's.
-  They are two when a mandatory field of each cites different words, so a faulted second value or a
-  borrowed one is counted. A faulted reading never replaces a sound one. A sweep answer that cites a word the page does not have is offered and faulted;
+  they are one fact when they cite the same words, or when they share the words of a field that names the
+  fact (a mandatory one; its date only when it has no other) that was refused in neither. They are two when
+  any field that tells facts apart (the naming ones and the pack's `identity_fields`, never another date)
+  cites different words in each, unless the first was refused there and the second is not. So a second
+  value is a second fact, whatever the kind. A faulted reading never replaces a sound one. A sweep answer
+  that cites a word the page does not have is offered and faulted, and counts beside a fact the page answer
+  already had right;
 - coverage below the floor in `coverage.py` (unchanged). For the router, `no_facts` fails
   only when entries cover less than half the countable words or a sweep region is open. A region the
   sweep answered "no fact" counts as closed. So a page with no fact from the main call and every region

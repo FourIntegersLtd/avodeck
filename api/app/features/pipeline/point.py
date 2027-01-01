@@ -49,22 +49,31 @@ class Offered:
 
     kind: str
     words: frozenset[str]  # the words of the page it cited
-    key: Mapping[str, frozenset[str]]  # what each mandatory field cited (`key_words`): tells it from its neighbours
+    key: Mapping[str, frozenset[str]]  # what each field that tells it from its neighbours cited (`key_words`)
+    names: frozenset[str]  # the fields that say what it is (`naming_fields`): sharing their words is being one fact
     stands: frozenset[str]  # the fields not refused by themselves
     record: str  # its record anchor
     sound: bool
     fact: PointedFact | None = None  # None when refused whole
 
 
+def naming_fields(kind: str, pack: MergedPack, rules: Any) -> frozenset[str]:
+    """The kind's mandatory fields except its date, since many facts share one date; its date when it has no other."""
+    mandatory = frozenset(rules.mandatory_fields.get(kind, ()))
+    return mandatory - {dates.date_field(pack, kind)} or mandatory
+
+
 def key_words(
     kind: str, fields: Iterable[tuple[str, Iterable[str]]], known: Collection[str], pack: MergedPack, rules: Any
 ) -> dict[str, frozenset[str]]:
-    """The known words each of the kind's mandatory fields cites, except its date: many facts share one date."""
-    names = set(rules.mandatory_fields.get(kind, ())) - {dates.date_field(pack, kind)}
+    """The known words cited by each field that tells two facts of the kind apart: those that name it and the pack's
+    `identity_fields`, except a date that does not name it (one date is often printed twice)."""
+    names = naming_fields(kind, pack, rules)
+    telling = names | (set(pack.extraction_rules().identity_fields.get(kind, ())) - {dates.date_field(pack, kind)})
     key: dict[str, frozenset[str]] = {}
     for name, cited in fields:
         words = frozenset(str(w) for w in cited if str(w) in known)
-        if name in names and words:
+        if name in telling and words:
             key.setdefault(name, words)
     return key
 
@@ -422,7 +431,9 @@ def read_page(
             known = page.known(cited)
             by_field = [(str(f.get("name")), f.get("word_ids") or []) for f in item.get("fields") or []]
             key = key_words(kind, by_field, known, pack, rules)
-            counted.append(Offered(kind, known, key, frozenset(key if stands is None else stands), record, sound, fact))
+            names = naming_fields(kind, pack, rules)
+            held = frozenset(key if stands is None else stands)
+            counted.append(Offered(kind, known, key, names, held, record, sound, fact))
 
     def lose(item: Mapping[str, Any], stands: Collection[str] | None = None) -> None:
         nonlocal refused_whole
