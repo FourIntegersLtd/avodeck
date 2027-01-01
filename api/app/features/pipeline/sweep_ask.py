@@ -96,7 +96,10 @@ def question(batch: Sequence[Candidate], page_text: str) -> str:
 
 
 def _pointed(
-    answer: Mapping[str, Any], fields_of: Mapping[str, Mapping[str, Any]], words: Mapping[str, PageWord]
+    answer: Mapping[str, Any],
+    candidate: Candidate,
+    fields_of: Mapping[str, Mapping[str, Any]],
+    words: Mapping[str, PageWord],
 ) -> PointedAnswer | RegionReason:
     kind, entry, record = answer.get("kind"), answer.get("entry_anchor"), answer.get("record_anchor")
     if kind not in fields_of or entry not in words or record not in words:
@@ -105,7 +108,7 @@ def _pointed(
         (f["name"], tuple(f["word_ids"])) for f in answer.get("fields", []) if f["name"] in fields_of[str(kind)]
     )
     ids = [w for _, cited in fields for w in cited]
-    if not ids or any(w not in words for w in ids):
+    if any(w not in words for w in ids) or not set(ids) & set(candidate.word_ids):  # must be about this region
         return "not_asked"
     if any(words[w].struck for w in ids):
         return "struck"
@@ -134,10 +137,10 @@ def read_answer(
         elif said == {False}:
             reason = "unreadable" if candidate.classes == ("low_confidence",) else "no_fact"
         else:
-            read = [_pointed(a, fields_of, by_id) for a in mine]
+            read = [_pointed(a, candidate, fields_of, by_id) for a in mine]
             usable = list(dict.fromkeys(r for r in read if isinstance(r, PointedAnswer)))
             pointed += usable
-            if usable:
+            if all(isinstance(r, PointedAnswer) for r in read):
                 continue
             reason = "struck" if "struck" in read else "not_asked"
         unresolved.append(UnresolvedRegion(candidate.word_ids, reason))

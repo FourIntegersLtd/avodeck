@@ -10,6 +10,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Literal, get_args
 
+UNASSIGNED = "unassigned"
 Disposition = Literal["fact_found", "no_fact", "illegible", "duplicate_or_struck", "limitation"]
 
 
@@ -20,16 +21,18 @@ class Miss:
     kind: str
     flagged: bool  # the sweep listed it as a candidate
     recovered: bool  # ended as a correct, provenance-passing fact from a sweep call
+    annotation_error: bool = False  # the frozen set is wrong about it: left out of every measure
 
 
 @dataclass(frozen=True)
 class Judged:
     """One candidate: what an adjudicator said (None where nobody has), and what the lane said when asked."""
 
-    kind: str
+    kind: str | None  # None: the candidate signals no one kind (a date, low confidence, a heading's value)
     real: bool | None
     asked: bool
     confirmed: bool
+    annotation_error: bool = False
 
 
 @dataclass(frozen=True)
@@ -52,6 +55,8 @@ class KindMeasures:
 @dataclass(frozen=True)
 class SweepReport:
     per_kind: dict[str, KindMeasures]
+    all_kinds: KindMeasures
+    annotation_errors: int
 
 
 def _share(flags: Iterable[bool]) -> float | None:
@@ -62,13 +67,12 @@ def _share(flags: Iterable[bool]) -> float | None:
 def measure(
     *, misses: Sequence[Miss], candidates: Sequence[Judged], regions: Sequence[Region], pages: int
 ) -> SweepReport:
-    kinds = sorted({x.kind for group in (misses, candidates, regions) for x in group})
-    per_kind: dict[str, KindMeasures] = {}
-    for kind in kinds:
-        missed = [m for m in misses if m.kind == kind]
-        judged = [c for c in candidates if c.kind == kind]
-        left = [r.disposition for r in regions if r.kind == kind]
-        per_kind[kind] = KindMeasures(
+    errors = sum(x.annotation_error for x in misses) + sum(x.annotation_error for x in candidates)
+    misses = [m for m in misses if not m.annotation_error]
+    candidates = [c for c in candidates if not c.annotation_error]
+
+    def of(missed: Sequence[Miss], judged: Sequence[Judged], left: Sequence[Disposition]) -> KindMeasures:
+        return KindMeasures(
             sweep_recall=_share(m.flagged for m in missed),
             detector_precision=_share(c.real for c in judged if c.real is not None),
             confirmation_rate=_share(c.confirmed for c in judged if c.asked),
@@ -77,4 +81,14 @@ def measure(
                 {d: left.count(d) * 1000 / pages for d in get_args(Disposition)} if pages else None
             ),
         )
-    return SweepReport(per_kind)
+
+    kinds = sorted({x.kind or UNASSIGNED for group in (misses, candidates, regions) for x in group})
+    per_kind = {
+        kind: of(
+            [m for m in misses if m.kind == kind],
+            [c for c in candidates if (c.kind or UNASSIGNED) == kind],
+            [r.disposition for r in regions if r.kind == kind],
+        )
+        for kind in kinds
+    }
+    return SweepReport(per_kind, of(misses, candidates, [r.disposition for r in regions]), errors)

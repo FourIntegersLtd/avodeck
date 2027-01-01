@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Protocol
 
 from app.core.ai.provenance import atoms
@@ -23,9 +24,16 @@ from app.features.pipeline.lane_types import Candidate, Occurrence, PageWord, Po
 
 SWEEP_BATCH_REGIONS = 8
 LOW_CONFIDENCE = 0.6
+_LOOSE_WORDS = 40  # the longest run of words in no occurrence, where the page gives no lines
 _NEAR = 8  # words from a drug to its dose number and frequency
 _NOT_A_FACT_RANK = 0.1
 _RANGE = re.compile(r"^\W*\d+(?:\.\d+)?\s*[-\u2013]\s*\d+(?:\.\d+)?")
+_SPAN = re.compile(r"(?<![\w.])\d+(?:\.\d+)?\s*[-\u2013]\s*\d+(?:\.\d+)?")
+_DAY_FIRST = re.compile(r"^\W*\d{1,2}[^\W\d_]{0,2}\W*$")
+_SHORT_YEAR = re.compile(r"^\W*\d{2}\W*$")
+_FULL_YEAR = re.compile(r"^\W*\d{4}\W*$")
+_HEADING_WORDS = 4
+_CARRIED = ("temporality", "attribution")  # a heading says these of what is under it
 _UNIT_CLASSES = ("result_unit", "result_flag", "dose_unit")
 _RESULT_CLASSES = ("result_unit", "result_flag")
 _LISTS = ("allergy_list", "past_medication_list")
@@ -55,6 +63,11 @@ class SweepRules(Protocol):
     def clause_splitters(self) -> Sequence[str]: ...
 
 
+@lru_cache(maxsize=4096)  # the packs' phrases only, never a page's words
+def _wanted(phrase: str) -> tuple[str, ...]:
+    return tuple(atoms(phrase))
+
+
 @dataclass(frozen=True)
 class _Hit:
     name: str
@@ -71,22 +84,46 @@ class _Segment:
         self.occurrence_id = occurrence.occurrence_id if occurrence else None
         self.kind = occurrence.kind if occurrence else "line"
         self.stream = [(atom, i) for i in self.at for atom in atoms(words[i].text)]
-        self.hits = [_Hit(name, found) for name, terms in rules.sweep["terms"].items() for found in self.find(terms)]
+        self.hits: list[_Hit] = []
+        for name, terms in rules.sweep["terms"].items():
+            longest = {found[0]: found for found in sorted(self.find(terms), key=len)}  # one match per start
+            self.hits += [_Hit(name, found) for found in sorted(longest.values())]
         self.listed = False  # on one of the pack's `not_a_fact` lists
+        self.exempt = False  # on an allergy or past-medication list: its rows need no fact
 
     def find(self, phrases: Sequence[str]) -> list[tuple[int, ...]]:
         """Where any of the phrases stands, as whole words."""
         found: set[tuple[int, ...]] = set()
-        said = [atom for atom, _ in self.stream]
+        said = tuple(atom for atom, _ in self.stream)
         for phrase in phrases:
-            wanted = atoms(phrase)
+            wanted = _wanted(phrase)
             for n in range(len(said) - len(wanted) + 1 if wanted else 0):
                 if said[n : n + len(wanted)] == wanted:
                     found.add(tuple(sorted({i for _, i in self.stream[n : n + len(wanted)]})))
         return sorted(found)
 
+    def only(self, phrases: Sequence[str]) -> bool:
+        """The segment is one of the phrases and nothing else."""
+        said = tuple(atom for atom, _ in self.stream)
+        return any(said == _wanted(phrase) for phrase in phrases)
+
     def named(self, name: str) -> list[_Hit]:
         return [h for h in self.hits if h.name == name]
+
+
+def _lines(words: Sequence[PageWord], at: Sequence[int]) -> list[list[int]]:
+    """A run of words in no occurrence, cut by printed line; a word with no box stays with the one before it, up to
+    `_LOOSE_WORDS`."""
+    on = dates.line_numbers([(words[i].word_id, words[i].polygon or ()) for i in at])
+    out: list[list[int]] = []
+    boxed = None  # the line of the last word that had a box
+    for i in at:
+        line = on[words[i].word_id] if words[i].polygon else None
+        if not out or len(out[-1]) >= _LOOSE_WORDS or (line is not None and boxed is not None and line != boxed):
+            out.append([])
+        out[-1].append(i)
+        boxed = line if line is not None else boxed
+    return out
 
 
 def _segments(words: Sequence[PageWord], occurrences: Sequence[Occurrence], rules: SweepRules) -> list[_Segment]:
@@ -102,7 +139,7 @@ def _segments(words: Sequence[PageWord], occurrences: Sequence[Occurrence], rule
         if i < len(words) and i not in taken:
             loose.append(i)
         elif loose:
-            parts.append((loose, None))
+            parts += [(line, None) for line in _lines(words, loose)]
             loose = []
     live = [([i for i in at if not words[i].struck], occurrence) for at, occurrence in parts]
     return [_Segment(words, at, o, rules) for at, o in sorted((p for p in live if p[0]), key=lambda p: p[0][0])]
@@ -110,16 +147,17 @@ def _segments(words: Sequence[PageWord], occurrences: Sequence[Occurrence], rule
 
 def _mark_listed(segments: Sequence[_Segment], rules: SweepRules) -> None:
     """A segment is listed when it holds a list phrase, or it names a drug under a list's heading: the nearest
-    segment before it that names none."""
+    segment before it that names none, and that is the list's phrase alone."""
     lists = rules.sweep["not_a_fact"]
     every = [p for phrases in lists.values() for p in phrases]
     headed = [p for name in _LISTS for p in lists.get(name, ())]
     heading = False
     for segment in segments:
         drug = bool(segment.named("drug"))
-        segment.listed = bool(segment.find(every)) or (drug and heading)
+        segment.exempt = bool(segment.find(headed)) or (drug and heading)
+        segment.listed = bool(segment.find(every)) or segment.exempt
         if not drug:
-            heading = bool(segment.find(headed))
+            heading = segment.only(headed)
 
 
 def _numbers(words: Sequence[PageWord], segment: _Segment, dated: set[int]) -> list[int]:
@@ -130,6 +168,7 @@ def _numbers(words: Sequence[PageWord], segment: _Segment, dated: set[int]) -> l
 def _numbers_with_unit(words: Sequence[PageWord], segment: _Segment, dated: set[int]) -> list[tuple[int, str]]:
     """`(word position, unit class)` of each number followed by a unit, a flag or a range."""
     found: list[tuple[int, str]] = []
+    order = {i: n for n, i in enumerate(segment.at)}
     for n in _numbers(words, segment, dated):
         atom, i = segment.stream[n]
         after = segment.stream[n + 1][1] if n + 1 < len(segment.stream) else None
@@ -137,7 +176,7 @@ def _numbers_with_unit(words: Sequence[PageWord], segment: _Segment, dated: set[
             (name for name in _UNIT_CLASSES for h in segment.named(name) if after is not None and h.at[0] == after),
             None,
         )
-        following = " ".join(words[j].text for j in segment.at if i < j <= i + 3)
+        following = " ".join(words[j].text for j in segment.at[order[i] + 1 : order[i] + 4])
         if unit is None and (atom.endswith("%") or _RANGE.match(following)):
             unit = _RESULT_CLASSES[0]
         if unit is not None:
@@ -145,33 +184,117 @@ def _numbers_with_unit(words: Sequence[PageWord], segment: _Segment, dated: set[
     return found
 
 
+def _in_ranges(words: Sequence[PageWord], segment: _Segment) -> set[int]:
+    """The words that print a range."""
+    spans: list[tuple[int, int, int]] = []
+    text = ""
+    for i in segment.at:
+        start = len(text) + bool(text)
+        text = f"{text} {words[i].text}" if text else words[i].text
+        spans.append((i, start, len(text)))
+    return {i for m in _SPAN.finditer(text) for i, a, b in spans if a < m.end() and b > m.start()}
+
+
 def _prescription_like(words: Sequence[PageWord], segment: _Segment, dated: set[int]) -> list[_Hit]:
-    """The drug matches with a dose number and a frequency near them."""
+    """The drug matches with a dose number and a frequency near them, counted along the segment."""
+    order = {i: n for n, i in enumerate(segment.at)}
     numbers = [segment.stream[n][1] for n in _numbers(words, segment, dated)]
     return [
         drug
         for drug in segment.named("drug")
-        if any(abs(i - drug.at[0]) <= _NEAR for i in numbers)
-        and any(abs(h.at[0] - drug.at[0]) <= _NEAR for h in segment.named("frequency"))
+        if any(abs(order[i] - order[drug.at[0]]) <= _NEAR for i in numbers)
+        and any(abs(order[h.at[0]] - order[drug.at[0]]) <= _NEAR for h in segment.named("frequency"))
     ]
+
+
+def _names_a_month(word: str, pack: MergedPack) -> bool:
+    """Read as a month of a made-up date: a word for a stretch of time ("min", "day") gives another day."""
+    clean = word.strip(".,;:()[]")
+    read = dates.read_date(f"13 {clean} 2000", pack) if clean.isalpha() else None
+    return read is not None and (read.day, read.year) == (13, 2000)
+
+
+def _month_dates(words: Sequence[PageWord], pack: MergedPack) -> list[tuple[int, ...]]:
+    """Dates `dates.find` does not read: a month's name before a four-digit year, or between a day and a two-digit
+    year. The names are the pack language's."""
+    said = [w.text for w in words]
+    found: list[tuple[int, ...]] = []
+    for i in range(len(words) - 1):
+        day = i > 0 and bool(_DAY_FIRST.match(said[i - 1]))
+        year = bool(_FULL_YEAR.match(said[i + 1])) or (day and bool(_SHORT_YEAR.match(said[i + 1])))
+        if year and _names_a_month(said[i], pack):
+            found.append(tuple(range(i - day, i + 2)))
+    return found
 
 
 def _is_heading(words: Sequence[PageWord], segment: _Segment) -> bool:
     said = [words[i].text for i in segment.at]
     letters = [c for text in said for c in text if c.isalpha()]
-    return said[-1].endswith(":") or (len(letters) >= 3 and all(c.isupper() for c in letters))
+    if said[-1].endswith(":") or (len(letters) >= 3 and all(c.isupper() for c in letters)):
+        return True
+    return (  # a short line in title case, naming nothing the detectors know
+        len(said) <= _HEADING_WORDS
+        and len(letters) >= 3
+        and all(text[0].isupper() and text.replace("-", "").isalpha() for text in said)
+        and not segment.hits
+    )
 
 
-def _context(segment: _Segment, rules: SweepRules, status_in: set[int]) -> dict[str, str]:
+def _clauses(words: Sequence[PageWord], segment: _Segment, rules: SweepRules) -> list[set[int]]:
+    """The segment cut at the pack's splitters: a word splitter starts a clause, a mark ends one."""
+    starts = {h[0] for h in segment.find(rules.clause_splitters)}
+    marks = tuple(s for s in rules.clause_splitters if not _wanted(s))
+    found: list[set[int]] = [set()]
+    for i in segment.at:
+        if i in starts:
+            found.append(set())
+        found[-1].add(i)
+        if marks and words[i].text.endswith(marks):
+            found.append(set())
+    return [clause for clause in found if clause]
+
+
+def _said(segment: _Segment, values: Mapping[str, Sequence[str]], within: set[int]) -> str | None:
+    return next((v for v in sorted(values) if any(set(h) <= within for h in segment.find(values[v]))), None)
+
+
+def _carried(
+    words: Sequence[PageWord], segments: Sequence[_Segment], rules: SweepRules
+) -> dict[_Segment, dict[str, str]]:
+    """What the heading above each segment says of it. A heading, or a line with a colon, ends the one before."""
+    cues = [p for f in _CARRIED for phrases in rules.context.get(f, {}).values() for p in phrases]
+    found: dict[_Segment, dict[str, str]] = {}
+    under: dict[str, str] = {}
+    for segment in segments:
+        found[segment] = under
+        if segment.only(cues) or _is_heading(words, segment) or any(words[i].text.endswith(":") for i in segment.at):
+            said = {f: _said(segment, rules.context.get(f, {}), set(segment.at)) for f in _CARRIED}
+            under = {f: v for f, v in said.items() if v is not None}
+    return found
+
+
+def _context(
+    words: Sequence[PageWord], region: _Region, carried: Mapping[str, str], rules: SweepRules
+) -> dict[str, str]:
+    """What the region's own clauses say, else its heading. A feature nothing says, or that its clauses disagree
+    about, takes the default and is named under `defaulted`."""
+    segment, at = region.segment, set(region.at)
+    focus = {h.at[0] for h in segment.hits if set(h.at) <= at} or at
+    clauses = [c for c in _clauses(words, segment, rules) if c & focus]
     found = dict(_DEFAULTS)
+    unsaid = set(_DEFAULTS)
     for feature, values in rules.context.items():
-        for value in sorted(values):
-            hits = segment.find(values[value])
-            if feature == "action_status":
-                hits = [h for h in hits if set(h) <= status_in]
-            if hits:
-                found[feature] = value
-                break
+        if feature == "action_status" and region.status_in is not None:
+            said = {_said(segment, values, region.status_in)}
+        else:
+            said = {_said(segment, values, clause) for clause in clauses}
+        value = said.pop() if len(said) == 1 else None
+        value = value or (carried.get(feature) if not said else None)
+        if value is not None:
+            found[feature] = value
+            unsaid.discard(feature)
+    if unsaid:
+        found["defaulted"] = ",".join(sorted(unsaid))
     return found
 
 
@@ -256,9 +379,10 @@ def _row_checks(
     for segment in segments:
         inside = set(segment.at)
         figures = {i for i, unit in _numbers_with_unit(words, segment, dated) if unit in _RESULT_CLASSES}
+        figures = figures - _in_ranges(words, segment) or figures  # a reference range is not a result of its own
         not_names = {i for name in _UNIT_CLASSES for h in segment.named(name) for i in h.at}
         names = {i for atom, i in segment.stream if atom.isalpha()} - not_names - figures
-        if figures and segment.kind != "clause" and not segment.listed:
+        if figures and segment.kind != "clause":
             tied = all(
                 any(fact.kind in results and figure in at and at & names for fact, at in facts) for figure in figures
             )
@@ -290,7 +414,7 @@ def _medication_list_checks(
             continue
         for row in block if len(block) > 1 else []:
             named = {i for h in row.named("drug") for i in h.at}
-            if not row.listed and _numbers(words, row, dated):
+            if not row.exempt and _numbers(words, row, dated):
                 if not any(fact.kind in drugs and at & named for fact, at in facts):
                     failed.append((row, "medication_row_without_fact", drugs))
         block = []
@@ -382,6 +506,11 @@ def candidates(
         tuple(position[w] for w in printed.word_ids)
         for printed in dates.find([(w.word_id, w.text) for w in words if not w.struck], pack)
     ]
+    live = [i for i, w in enumerate(words) if not w.struck]
+    for span in _month_dates([words[i] for i in live], pack):
+        at = tuple(live[n] for n in span)
+        if not any(set(at) & set(other) for other in dated_spans):
+            dated_spans.append(at)
     dated = {i for span in dated_spans for i in span}
 
     found: dict[_Segment, _Region] = {}
@@ -411,10 +540,17 @@ def candidates(
         raised.kinds.update(kinds)
         raised.check = raised.check or check
     pairs = _uncovered_pairs(words, segments, placed, rules)
-    paired = {p.segment for p in pairs}
-    regions = [
-        r for s, r in found.items() if r.at and not (s in paired and not r.check and r.classes <= {"action"})
-    ] + pairs
+    paired: dict[_Segment, set[int]] = {}
+    for pair in pairs:
+        paired.setdefault(pair.segment, set()).update(pair.at)
+
+    def told_by_pairs(segment: _Segment, r: _Region) -> bool:
+        """Its pairs hold every uncited action: the segment's own region would only say them again."""
+        uncited = [set(h.at) for h in segment.named("action") if not set(h.at) <= cited]
+        return not r.check and r.classes <= {"action"} and all(h <= paired.get(segment, set()) for h in uncited)
+
+    regions = [r for s, r in found.items() if r.at and not (s in paired and told_by_pairs(s, r))] + pairs
+    carried = _carried(words, segments, rules)
 
     out = [
         (
@@ -424,7 +560,7 @@ def candidates(
                 kinds=tuple(sorted(r.kinds)),
                 word_ids=tuple(words[i].word_id for i in r.at),
                 occurrence_id=r.segment.occurrence_id,
-                context=_context(r.segment, rules, r.status_in or set(r.segment.at)),
+                context=_context(words, r, carried[r.segment], rules),
                 check=r.check,
                 rank=_rank(r),
             ),
