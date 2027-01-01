@@ -214,6 +214,23 @@ async def test_one_paused_while_off_hold_does_not_stand_in_when_the_case_is_held
     assert [s for _, s, _ in jobs_of(h, "reconcile_review")] == ["paused", "queued"]
 
 
+async def test_one_an_old_worker_set_aside_for_the_hold_does_not_stand_in(
+    h: Harness,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A worker from before 0186 does not know the kind runs on a held case, so it leaves the job for the hold."""
+    await before_the_upgrade(h, monkeypatch)
+    hold(h)
+    await sweep(h)
+    h.admin.execute(
+        "update app.jobs set error_code = 'case_on_hold' where case_id = %s and kind = 'reconcile_review'",
+        (h.case_id,),
+    )
+    await sweep(h)
+    await sweep(h)  # one more is queued, and no more than one
+    assert [why for _, _, why in jobs_of(h, "reconcile_review")] == ["case_on_hold", None]
+
+
 async def test_reconciling_a_held_case_again_changes_nothing(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     await before_the_upgrade(h, monkeypatch)
     hold(h)
