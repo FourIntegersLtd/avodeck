@@ -279,3 +279,35 @@ async def test_a_window_takes_the_revision_lock_before_it_writes_a_page(
     await h.upload(text_pdf(lines(2)))
     await cut_only(h)
     assert locks and all(locks)
+
+
+# --- 7: a bad verdict while another worker numbers or finishes the same file -------------------------
+
+
+@pytest.mark.parametrize("step", ["set_media_type", "mark_split"])
+async def test_a_verdict_waits_its_turn_while_the_file_is_numbered_or_finished(
+    h: Harness, flag: None, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    contexts = keep_ctx(monkeypatch)
+    real_run = ingest._number_one
+    real = getattr(repo, step)
+    verdicts: list[asyncio.Task[None]] = []
+
+    async def number(ctx: Any, *args: Any) -> None:
+        contexts.append(ctx)
+        await real_run(ctx, *args)
+
+    async def held(conn: Any, document_id: uuid.UUID, *args: Any) -> None:
+        await real(conn, document_id, *args)  # the scan's row is now held
+        if not verdicts:
+            verdicts.append(asyncio.create_task(ingest._refuse(contexts[0], document_id, "Synthetic-Signature")))
+            await asyncio.wait(verdicts, timeout=0.5)
+
+    monkeypatch.setattr(ingest, "_number_one", number)
+    monkeypatch.setattr(repo, step, held)
+    await h.upload(text_pdf(lines(3)))
+    await cut_only(h)
+    await asyncio.gather(*verdicts)  # neither is the victim of a deadlock
+    row = h.admin.execute("select clean from app.document_scans where document_id = %s", (document_of(h),)).fetchone()
+    assert verdicts and row is not None and row[0] is False
+    assert all(p["quarantined"] for p in h.pages())
