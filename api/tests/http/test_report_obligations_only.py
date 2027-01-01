@@ -173,3 +173,11 @@ async def test_a_stored_run_holding_a_check_that_is_gone_is_out_of_date_and_does
     run = await latest(client_for, ready)
     assert run["current"] is False
     assert "zz_retired" not in {r["key"] for r in [*run["results"], *run["passed_checks"]]}
+
+    # a signed version keeps what it was signed with, the row included
+    admin.execute(
+        "update app.report_versions set status = 'locked', sha256 = %s where case_id = %s and status = 'draft'",
+        ("c" * 64, ready.case),
+    )
+    signed = await latest(client_for, ready)
+    assert "zz_retired" in {r["key"] for r in [*signed["results"], *signed["passed_checks"]]}
