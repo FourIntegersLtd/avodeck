@@ -30,9 +30,8 @@ def new(fields: dict[str, tuple[str, str]]) -> PointedFact:
 
 
 def same(old: repo.HeldFact, fact: PointedFact) -> bool:
-    return bool(
-        lane_extract._Run.already_held(SimpleNamespace(rules=RULES, date_of=merge.as_text), fact, [old], TEXTS, set())
-    )  # type: ignore[arg-type]
+    run: Any = SimpleNamespace(rules=RULES, date_of=merge.as_text)
+    return bool(lane_extract._Run.already_held(run, fact, [old], TEXTS, set()))
 
 
 MORE = {"test": ("Potassium", "w1"), "value": ("5.9", "w2"), "reference_range": ("3.5-5.3", "w3")}
