@@ -45,7 +45,7 @@ Statuses: not started, running, in review, merged, blocked.
 | P2e pages read and extracted as they arrive | `slice/a-page-events` | pipeline-owner | P1f, P2a | first round of fixes running (P2e-fixes-1.md) |
 | P2b reader states | `slice/b-page-states` | reader-owner | P2s | **Merged**, #497 |
 | P2c report manifest | `slice/f-page-manifest` | report-owner | P2s, and step 1 of P2b | Merged (#496) |
-| P2c-supplementary the same gate for supplementary reports | `slice/g-supplementary-gate` | after-serving-owner | P2c | running (P2c-supplementary.md) |
+| P2c-supplementary the same gate for supplementary reports | `slice/g-supplementary-gate` | after-serving-owner | P2c | #499 open, fixes running (P2c-supplementary-fixes.md) |
 | P2d capacity simulation | `slice/0-capacity-sim` | foundation-owner | none | merged (PR 491) |
 
 P1a to P1d are pure modules that touch no shared file, so they run at the same time, coded against the slot names in P1e's brief. P2s owns every database change. P1f then connects them in `service.py` behind `PIPELINE_LANES`. Where the file lists below differ from a brief, the brief is right.
