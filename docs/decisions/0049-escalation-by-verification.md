@@ -84,10 +84,14 @@ Checks (each is a configurable threshold with a code default):
   cites different words in each, unless the first was refused there and the second is not. Where either is
   faulted, a shared word such as a unit does not make two values one: one citation must hold the other. So a
   second value is a second fact, whatever the kind. The sweep's sound facts are counted before its faulted
-  ones, so its order changes nothing, and a faulted reading never replaces a sound one. A sweep answer with a
+  ones, so a faulted reading never replaces a sound one, whatever order the sweep gave them in. A sweep answer with a
   field that cites a word the page does not have is offered and faulted, and counts beside a fact the page
   answer already had right. Known limits: a fact named only by its date, told twice with two printings of that
   date, counts twice; a faulted fact that differs from a sound one only by its date is not counted;
+  where the page answer gave only a name and the sweep gave two values that are both faulted, one of them
+  may go uncounted; a sound second reading that lacks the value, or gives another value where the first was
+  refused, replaces a faulted first reading, which is then not counted; and two overlapping citations that
+  each run past the other count as two facts where either is faulted, which can only send more pages up;
 - coverage below the floor in `coverage.py` (unchanged). For the router, `no_facts` fails
   only when entries cover less than half the countable words or a sweep region is open. A region the
   sweep answered "no fact" counts as closed. So a page with no fact from the main call and every region
