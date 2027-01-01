@@ -158,6 +158,46 @@ def test_purge_case_removes_every_row_of_the_case_and_nothing_else(
     assert rows_left(admin, other.case) == before_other
 
 
+PAGE_REVIEW_TABLES = (
+    "page_source_versions",
+    "page_text_versions",
+    "page_review_obligations",
+    "page_review_obligation_transfers",
+    "page_review_dispositions",
+    "case_review_ledgers",
+    "focus_runs",
+    "focus_run_events",
+    "focus_run_results",
+)
+
+
+def test_purge_case_removes_page_versions_obligations_and_ai_runs(
+    admin: psycopg.Connection, seed: Seed, worker_dsn: str, world: CaseWorld
+) -> None:
+    fill_every_case_table(admin, seed, world)
+    jobs = [r[0] for r in admin.execute("select id from app.jobs where case_id = %s", (world.case,)).fetchall()]
+
+    def measured() -> tuple[int, ...]:
+        row = admin.execute(
+            "select (select count(*) from app.focus_job_marks where job_id = any(%s)),"
+            " (select count(*) from app.focus_batch_usage where job_id = any(%s))",
+            (jobs, jobs),
+        ).fetchone()
+        assert row is not None
+        return tuple(row)
+
+    assert measured() == (1, 1)
+    counts = purge_as_worker(worker_dsn, world.case, world.case)
+    assert {t: counts.get(t) for t in PAGE_REVIEW_TABLES} == {
+        **dict.fromkeys(PAGE_REVIEW_TABLES, 1),
+        "page_review_obligations": 2,
+        "focus_run_results": 2,
+    }
+    left = rows_left(admin, world.case)
+    assert {t: left[t] for t in PAGE_REVIEW_TABLES} == dict.fromkeys(PAGE_REVIEW_TABLES, 0)
+    assert measured() == (0, 0)  # they go with their jobs (0183)
+
+
 def test_the_case_row_is_left_as_a_tombstone(admin: psycopg.Connection, worker_dsn: str, world: CaseWorld) -> None:
     admin.execute(
         "update app.cases set subject_status = 'zz_living', party_role = 'zz_party', stage = 'zz_stage',"

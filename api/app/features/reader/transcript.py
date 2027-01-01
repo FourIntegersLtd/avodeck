@@ -580,5 +580,6 @@ async def record_seen(
         (page_id, person_id),
     )
     total = int((await cur.fetchone() or (0,))[0])
-    await repo.record_read(conn, case_id, page_id, person_id, round(total / 1000), via="transcript")
+    shown = await repo.version_shown(conn, case_id, page_id, person_id)  # None when read from the words alone
+    await repo.record_read(conn, case_id, page_id, person_id, round(total / 1000), via="transcript", version=shown)
     return [int(number)]

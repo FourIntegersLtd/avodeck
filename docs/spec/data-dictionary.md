@@ -573,6 +573,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | at / dwell_seconds | When, and how long they spent on it |
 | counts_for_citing | Whether it was the named expert's read (only those let a fact be cited) |
 | via | How the page was read: `page` (on its own screen), `transcript` (by reading its entries, 0215) or `entry` ("I've read this" on a group entry, after its picture was shown, 0233) |
+| source_version_id | The version of the page's picture the person had been sent (0250). Empty on reads made before, and on a transcript or typing read of a page whose current picture they were never sent |
 | prev_hash / hash | Links to the previous entry so any tampering is obvious |
 
 ### second_readings
@@ -788,10 +789,13 @@ A joint expert is one with two or more current instructing parties; no separate 
 | started_at / finished_at | When it ran |
 
 ### page_pictures_served
+The receipt: written before a full-size page picture is sent, so a read can only name a picture the person was sent.
+
 | Field | In plain words |
 |---|---|
-| page_id / person_id | Which page, and the person it was sent to (full size; thumbnails do not count) |
-| created_at | When it was first sent, with focused review on or off. Needed before "I've read this" on a group entry is accepted (0233); the report's "What I reviewed" counts these as the pages opened |
+| page_id / person_id / source_version_id | Which page, who it was sent to, and which picture of it (thumbnails do not count). One row for each |
+| case_id | The case that holds the page's versions (cases can share a bundle) |
+| first_served_at / created_at | When it was first sent, with focused review on or off. Needed before a page is marked read; the report's "What I reviewed" counts these as the pages opened |
 
 ### focus_spot_checks
 | Field | In plain words |
@@ -1560,9 +1564,9 @@ Switching it off deletes nothing: confirmed focus versions, scores and spot chec
 | Field | In plain words |
 |---|---|
 | page_id / source_version_id | The picture that has to be read |
-| origin | core, processing_exception or ai_positive (later) |
+| origin | core, processing_exception or ai_positive (a grade of the AI screening that needs a read) |
 | label_key | A short key saying why |
-| issue_id / run_id | The issue and screening run, later |
+| issue_id / run_id | The issue, for ai_positive, and the screening run that wrote it; empty otherwise |
 | entry_id, entry_kind, entry_first_n, entry_last_n | What the record entry was at the time; the entry itself may be gone |
 | text_version_id | The words it was judged on, where any |
 | created_at | When it was written |

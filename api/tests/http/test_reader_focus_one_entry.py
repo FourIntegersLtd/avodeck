@@ -16,6 +16,7 @@ import pytest
 
 from tests.http.test_reader_focus_piles_routes import aconn, app, base, storage, world  # noqa: F401
 from tests.repository.test_pipeline_record_entries import add_entry
+from tests.support.page_versions import read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -61,7 +62,7 @@ async def test_its_reasons_wait_for_the_read(
     before = await ask(client, world, world["entries"][1])
     assert before["entries"][0]["locked"] is True
     assert "w7" not in str(before) and "zz_secret_reason" not in str(before)
-    assert (await client.post(f"{base(world)}/pages/1/read", json={"dwell_seconds": 9})).status_code == 200
+    assert (await client.post(f"{base(world)}/pages/1/read", json=read_body(world["case"], 1, 9))).status_code == 200
     after = (await ask(client, world, world["entries"][1]))["entries"][0]
     assert after["locked"] is False and after["raises"][0]["word_ids"] == ["w7"]
 

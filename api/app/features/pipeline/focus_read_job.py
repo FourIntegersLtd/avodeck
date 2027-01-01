@@ -13,7 +13,9 @@ any call is not asked about and its page is owed a read. Each call waits for the
 
 It can only raise. An entry without a usable answer is stored as `not_read` and counted as not covered: the run is then
 `partial` or `failed`, never taken for "no link". It is asked about in at most `focus_read_repo.MOST_SORTS` sorts of the
-version, because every decision about a page sorts again and each call costs money. The try is counted, and the entry
+version, because every decision about a page sorts again and each call costs money. One answered wrongly twice, or cut
+off on its own, is final at once. Every entry with no answer and no try left owes its page a read, and so does one the
+model could not assess. The try is counted, and the entry
 marked as being asked about, in a transaction that ends before the call: a second job that runs beside this one leaves
 those entries alone and asks about the others, and a job that dies has used the tries it may have paid for. Only a
 request that cannot have reached the model gives its try back: a busy service, a timeout and a refusal do not. When the
@@ -48,7 +50,7 @@ from app.core.ai import pii
 from app.core.ai.cell import EndpointNotAllowed, ModelNotAllowed
 from app.core.ai.kit import AiKit, AiTask, OutputTruncated, UsageEvent
 from app.core.ai.limiter import Reservation, TokenLimiter
-from app.core.config import focus_batch_settings
+from app.core.config import ConfigError, FocusBatchSettings, focus_batch_settings
 from app.core.contracts.focus import (
     FocusIssue,
     current_focus_version,
@@ -98,6 +100,14 @@ def high_estimate(text: str) -> int:
     """Input tokens of a text, counted high (two characters a token, no tokeniser): a call that bills more than was
     asked for can pass the quota, and a batch counted low can pass the input limit."""
     return len(text) // 2 + 1
+
+
+def _check_quota(kit: AiKit, sizes: FocusBatchSettings) -> None:
+    """Refuses a token quota that cannot take one answer. Splitting a call only makes its input smaller, so every entry
+    would end as failed without having been asked about."""
+    quota, answer = kit.settings.limiter_tpm, sizes.output_cap * kit.settings.output_token_weight
+    if kit.direct is None and quota is not None and quota <= answer:
+        raise ConfigError("no call fits the token quota: raise AI_LIMITER_TPM or lower FOCUS_BATCH_OUTPUT_CAP_TOKENS")
 
 
 def _as_is(text: str) -> str:
@@ -285,6 +295,7 @@ async def read_focus_entries(ctx: JobContext) -> None:
     at_once = min(AT_ONCE, cap, kit.primary_limits.concurrency if kit else 1)
     run_id, config = None, None
     if kit is not None and asked and rows:  # something to screen, with a model to ask
+        _check_quota(kit, sizes)
         direct = kit.settings.direct_models.get(task.model) if kit.direct else None
         config = focus_runs.RunConfig(
             focus_version_id=version.id,
@@ -368,9 +379,11 @@ async def read_focus_entries(ctx: JobContext) -> None:
         sent: set[uuid.UUID],
         billed: set[uuid.UUID],
         estimates: list[int],
+        partly: dict[uuid.UUID, list[tuple[uuid.UUID, focus_read.IssueRead]]],
     ) -> BatchRead:
         """Each group of issues in turn. An entry is answered only when every group has answered for it; one that has
-        failed for a group is not asked about for the next."""
+        failed for a group is not asked about for the next. `partly`: what was said of the entries only some groups
+        answered for."""
         parts: dict[uuid.UUID, list[focus_read.Read]] = {}
         paused, asked, unanswered, failed = None, set[uuid.UUID](), set[uuid.UUID](), set[uuid.UUID]()
         for group in groups:
@@ -384,6 +397,7 @@ async def read_focus_entries(ctx: JobContext) -> None:
             got = await focus_read.read_batch(ask_group, waiting, reasons, len(group))
             for entry_id, read in got.reads.items():
                 parts.setdefault(entry_id, []).append(read)
+                partly.setdefault(entry_id, []).extend(zip((issue.id for issue in group), read.issues, strict=True))
             paused, asked, unanswered = got.paused, asked | got.asked, unanswered | got.unanswered
             failed |= got.failed
             if paused is not None or not (got.reads or got.failed):
@@ -393,6 +407,8 @@ async def read_focus_entries(ctx: JobContext) -> None:
             for entry_id, found in parts.items()
             if len(found) == len(groups) and entry_id not in failed
         }
+        for entry_id in reads:
+            del partly[entry_id]
         return BatchRead(reads, paused, frozenset(asked), frozenset(unanswered - asked), frozenset(failed))
 
     async def record(conn: AsyncConnection) -> None:
@@ -407,6 +423,7 @@ async def read_focus_entries(ctx: JobContext) -> None:
         batch_run = run_id
         claim, sent, billed = Claim(uuid.uuid4(), frozenset()), set[uuid.UUID](), set[uuid.UUID]()
         spent: BatchCost | None = None
+        partly: dict[uuid.UUID, list[tuple[uuid.UUID, focus_read.IssueRead]]] = {}
         if kit is not None and not stop.now:
             async with ctx.transaction() as conn:
                 stop.now = stop.now or not await _wanted(conn, ctx.case_id, version.id)
@@ -449,7 +466,7 @@ async def read_focus_entries(ctx: JobContext) -> None:
                 estimates: list[int] = []
                 started = time.monotonic()
                 with steplog.batch_usage(()) as used, steplog.call_cost() as cost:
-                    done = await read_groups(kit, items, models, sent, billed, estimates)
+                    done = await read_groups(kit, items, models, sent, billed, estimates, partly)
                 spent = BatchCost(
                     batch_id=claim.batch_id,
                     entries=len(items),
@@ -481,6 +498,7 @@ async def read_focus_entries(ctx: JobContext) -> None:
                 issue_ids=[issue.id for issue in issues],
                 requires_read=requires_read,
                 failed=done.failed,
+                partly=partly,
                 run_id=batch_run,
             )
             stale.update(went_stale or ())

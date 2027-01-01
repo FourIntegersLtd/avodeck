@@ -53,6 +53,7 @@ from tests.security.test_pipeline_ai_injection import (  # noqa: F401  (fixtures
 )
 from tests.support.ai_injection import CANARY
 from tests.support.db import scope_for
+from tests.support.page_versions import read_body
 
 pytestmark = pytest.mark.anyio
 
@@ -447,7 +448,7 @@ async def test_I11_no_route_of_this_slice_shows_a_suggestion_before_the_page_is_
         shown = await h.client.get(base + route)
         assert shown.status_code == 200, route
         assert CANARY not in shown.text and "cough today" not in shown.text, route
-    read = await h.client.post(base + "/pages/1/read", json={"dwell_seconds": 30})
+    read = await h.client.post(base + "/pages/1/read", json=read_body(h.case_id, 1))
     assert read.status_code == 200, read.status_code
     opened = await h.client.get(base + "/pages/1/facts")
     assert opened.status_code == 200, "positive control: the page opens once it is read"
