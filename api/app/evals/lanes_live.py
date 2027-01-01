@@ -15,7 +15,8 @@ every open one could cost, must fit the limit; the first request for each model,
 
 Request refusals (a 4xx: an empty balance arrives as one) stop the run after `REFUSALS_IN_A_ROW`, or past
 `REFUSAL_SHARE` of the requests, and are asked again by --resume. A saved file is resumed once: FILE.resumed names
-the file that carried it on.
+the file that carried it on. A resumed file's header names that one, and holds its answers and charges only once a
+"carried" line follows them: without it the copy was cut short, and the file it came from is the one to resume.
 
 FILE is one JSON object a line: a header, each answer as it arrives (requests as hashes), what the job stored, and
 the figures. A crash or a stop keeps every answer already paid for. FILE.spend notes each call before it is sent
@@ -276,19 +277,31 @@ def check_not_resumed(saved: Path) -> None:
         raise ValueError(f"{saved.name} was already resumed into {newer}: resume that one, or its spend is forgotten")
 
 
+def check_carried(saved: Path) -> None:
+    """A resumed file whose copy was cut short is missing answers that would be paid for again."""
+    records = read_lines(saved)
+    older = next(records, {}).get("carried_from")
+    if older and not any(x.get("type") == "carried" for x in records):
+        raise ValueError(f"{saved.name} was not carried whole from {older}: resume {older} instead")
+
+
 def mark_resumed(saved: Path, newer: Path) -> None:
     check_not_resumed(saved)
     with resumed_path(saved).open("x") as marker:
         marker.write(f"{newer}\n")
 
 
+def _charge_of(record: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "lane": LANE_OF.get(record.get("model", "")),
+        "pounds": record["charged_usd"] / USD_PER_GBP,
+        "pages": [no for no, _ in record.get("pages") or []],
+    }
+
+
 def failed_charges(path: Path) -> list[dict[str, Any]]:
-    """What a saved run was charged for calls that gave no answer: {lane, pounds}."""
-    return [
-        {"lane": LANE_OF.get(x.get("model", "")), "pounds": x["charged_usd"] / USD_PER_GBP}
-        for x in read_lines(path)
-        if x.get("type") == "failed" and x.get("charged_usd")
-    ]
+    """What a saved run was charged for calls that gave no answer: {lane, pounds, pages}."""
+    return [_charge_of(x) for x in read_lines(path) if x.get("type") == "failed" and x.get("charged_usd")]
 
 
 def _unrecorded(path: Path, spent: float) -> float:
@@ -298,9 +311,20 @@ def _unrecorded(path: Path, spent: float) -> float:
     return left if left > 1e-6 else 0.0
 
 
+def _lost_charges(path: Path, spent: float) -> list[dict[str, Any]]:
+    lost = _unrecorded(path, spent)
+    return [{"lane": None, "pounds": lost, "pages": []}] if lost else []
+
+
+def replay_charges(path: Path) -> list[dict[str, Any]]:
+    """The charges of a saved run that a replay of its answers does not work out again."""
+    return failed_charges(path) + _lost_charges(path, spent_usd(path))
+
+
 # --- saved answers -----------------------------------------------------------------------------------
 
 _PAGE = re.compile(r"^=== PAGE (\d+) ===$", re.MULTILINE)
+_REGION_PAGE = re.compile(r"^p(\d+)w\d+:", re.MULTILINE)  # a sweep question names its regions by word id
 _PLACEHOLDER = re.compile(r"\[([A-Z][A-Z_]*)_\d+\]")
 
 
@@ -363,6 +387,7 @@ class Saved:
     def __init__(self, path: Path, *, resume: bool = False) -> None:
         self.answers: dict[str, list[tuple[Any, Usage, float]]] = collections.defaultdict(list)
         self.asked: collections.Counter[str] = collections.Counter()
+        self.path = path
         for record in read_lines(path):
             # A model's own refusal is its answer. A request it turned away is asked again by a resume; a replay,
             # which asks nothing, reads it as the run did.
@@ -371,7 +396,7 @@ class Saved:
             )
             if record.get("type") != "answer" and not refused:
                 continue
-            usage = Usage(**record["usage"])
+            usage = Usage() if refused else Usage(**record["usage"])  # a refusal's charge stays on its own line
             pages = record.get("pages") or []
             output = {} if refused else record["output"]
             if not pages:
@@ -474,6 +499,7 @@ class MeteredClient:
         ledger: Ledger | None = None,
         *,
         resume: Saved | None = None,
+        header: Mapping[str, Any] | None = None,
     ) -> None:
         self.inner, self.meter, self.saver = inner, meter, saver
         self.ledger, self.resume = ledger, resume
@@ -491,6 +517,35 @@ class MeteredClient:
         self._first: dict[tuple[str, str, str], asyncio.Lock] = collections.defaultdict(asyncio.Lock)
         if isinstance(inner, LiveAnthropic):
             self._watch(inner)
+        if header is not None:  # the first line: what --resume reads the file's kind from
+            self.saver.write(header)
+        if resume is not None:
+            self._carry(resume.path)
+
+    def _carry(self, path: Path) -> None:
+        """Every answer and charge of the run being resumed, on disk in this file before anything is asked, so a
+        resume that stops at once loses nothing."""
+        for record in read_lines(path):
+            if record.get("type") == "answer":
+                self.saver.write({**record, "served": True})
+                self.records.append({k: v for k, v in record.items() if k not in ("type", "output", "served")})
+            elif record.get("type") == "failed" and record.get("refused"):  # the model's answer, and its charge
+                self.saver.write(record)
+                if record.get("charged_usd"):
+                    self.failed.append(_charge_of(record))
+            elif record.get("type") == "failed" and record.get("charged_usd"):
+                self.carry_charge(_charge_of(record))
+        if ledger_path(path).is_file():
+            for charge in _lost_charges(path, spent_usd(path)):
+                self.carry_charge(charge)
+        self.saver.write({"type": "carried"})
+
+    def carry_charge(self, charge: Mapping[str, Any]) -> None:
+        model = next((m for m, lane in LANE_OF.items() if lane == charge["lane"]), "")
+        pages = [(no, "") for no in charge["pages"]]
+        usd = charge["pounds"] * USD_PER_GBP
+        self.saver.write({"type": "failed", "model": model, "charged_usd": usd, "pages": pages, "carried": True})
+        self.failed.append(dict(charge))
 
     def _watch(self, client: LiveAnthropic) -> None:
         messages = client.client.messages
@@ -516,8 +571,6 @@ class MeteredClient:
         if self.resume is None:
             return await self._send(request)
         served = self.resume.take(request, repeat=False)
-        if served.found:
-            self._keep(request, served)
         if served.missing is None:
             self.texts.append(request.text)
             return _response(request, served.output, served.usage)
@@ -532,21 +585,6 @@ class MeteredClient:
             model_id=request.model_id,
         )
 
-    def _keep(self, request: ModelRequest, served: Served) -> None:
-        """An answer served from the run being resumed, saved again so this file holds everything."""
-        record = {
-            "key": request_id(request),
-            "task": request.task_id,
-            "model": request.model_id,
-            "pages": served.pages,
-            "lane": LANE_OF[request.model_id],
-            "usage": asdict(served.usage),
-            "seconds": round(served.seconds, 3),
-            "pounds": cost_usd(request.model_id, served.usage) / USD_PER_GBP,
-        }
-        self.records.append(record)
-        self.saver.write({"type": "answer", "served": True, **record, "output": served.output})
-
     async def _send(self, request: ModelRequest) -> ModelResponse:
         pair = (request.model_id, str(request.task_id), _mapping_sha(request.schema))
         if pair not in self._proven:
@@ -557,7 +595,8 @@ class MeteredClient:
 
     def _note_failed(self, request: ModelRequest, charged: float) -> None:
         if charged:
-            self.failed.append({"lane": LANE_OF[request.model_id], "pounds": charged / USD_PER_GBP})
+            pages = [no for no, _ in _blocks(request)]
+            self.failed.append({"lane": LANE_OF[request.model_id], "pounds": charged / USD_PER_GBP, "pages": pages})
 
     def _may_go_on(self) -> bool:
         """Count a request refusal. An empty balance refuses every page: stop while a resume can still ask them."""
@@ -682,19 +721,30 @@ class ReplayClient:
     def __init__(self, path: Path) -> None:
         self.saved = Saved(path)
         self.unanswered = 0
-        self._answered: set[int] = set()
-        self._missed: set[int] = set()
+        self._answered: dict[str | None, set[int]] = collections.defaultdict(set)
+        self._missed: dict[str | None, set[int]] = collections.defaultdict(set)
+        self._unswept: set[int] = set()  # a page has several such questions: one answered does not cover another
+
+    def _unasked(self, lane: str) -> set[int]:
+        return self._missed[lane] - self._answered[lane]
 
     def never_asked(self) -> set[int]:
-        """This run's page numbers that no saved answer covers at all."""
-        return self._missed - self._answered
+        """This run's page numbers whose first-lane question no saved answer covers."""
+        return self._unasked("lane1")
+
+    def not_finished(self) -> set[int]:
+        """The others with a second-lane or sweep question that was needed and never answered."""
+        return (self._unasked("lane2") | self._unswept) - self.never_asked()
 
     async def invoke(self, request: ModelRequest) -> ModelResponse:
         served = self.saved.take(request, repeat=True)
+        lane = LANE_OF.get(request.model_id)
         if served.missing is not None:  # a changed threshold asks something the run never paid for
             self.unanswered += 1
-            self._missed.update(no for no, _ in _blocks(served.missing))
-        self._answered.update(no for no, _ in served.pages)
+            self._missed[lane].update(no for no, _ in _blocks(served.missing))
+            if request.task_id == "T-07s":
+                self._unswept.update(int(no) for no in _REGION_PAGE.findall(request.text))
+        self._answered[lane].update(no for no, _ in served.pages)
         if served.found and (call := _CALL.get()):
             call.usage, call.seconds = served.usage, served.seconds
         return _response(request, served.output, served.usage)
@@ -1043,6 +1093,7 @@ async def execute(
         wanted = len(pages) if pages is not None else before.get("pages")
         if before.get("mode") != mode or before.get("pages") != wanted or not ledger_path(resume).is_file():
             raise ValueError("--resume takes a saved run of the same kind and pages, with its .spend file beside it")
+        check_carried(resume)
         check_not_resumed(resume)
         carried = spent_usd(resume)
     cell = run_env(env, limit_usd=limit, pages=len(pages) if pages is not None else 900)
@@ -1062,21 +1113,17 @@ async def execute(
     meter = Meter(math.inf if replay is not None else limit, spent=carried)  # a replay costs nothing
     saver = Saver(out)
     ledger = None if replay is not None else Ledger(out, carried)
-    client = MeteredClient(inner, meter, saver, ledger, resume=Saved(resume, resume=True) if resume else None)
-    saver.write(
-        {"type": "header", "mode": mode, "pages": len(numbers),
-         "limit_pounds": limit_pounds, "usd_per_gbp": USD_PER_GBP, "priced_on": PRICED_ON, "prices_usd": PRICES,
-         "thresholds": {k: v for k, v in cell.items() if _THRESHOLDS.match(k)}}
-    )  # fmt: skip
-    earlier = resume or replay
-    if earlier is not None:  # the charges of the run carried on, which gave no answer to serve
-        client.failed += failed_charges(earlier)
-        if lost := _unrecorded(earlier, carried if resume else spent_usd(earlier)):
-            client.failed.append({"lane": None, "pounds": lost})
-        for charge in client.failed:
-            model = next((m for m, lane in LANE_OF.items() if lane == charge["lane"]), "")
-            usd = charge["pounds"] * USD_PER_GBP
-            saver.write({"type": "failed", "model": model, "charged_usd": usd, "carried": True})
+    header = {
+        "type": "header", "mode": mode, "pages": len(numbers),
+        "limit_pounds": limit_pounds, "usd_per_gbp": USD_PER_GBP, "priced_on": PRICED_ON, "prices_usd": PRICES,
+        "thresholds": {k: v for k, v in cell.items() if _THRESHOLDS.match(k)},
+        **({"carried_from": resume.name} if resume else {}),
+    }  # fmt: skip
+    saved = Saved(resume, resume=True) if resume else None
+    client = MeteredClient(inner, meter, saver, ledger, resume=saved, header=header)
+    if replay is not None:
+        for charge in replay_charges(replay):
+            client.carry_charge(charge)
     try:
         if resume is not None:
             mark_resumed(resume, out)
@@ -1139,9 +1186,18 @@ async def execute(
         )
         unfinished = sorted(set(statuses.values()) - {"done"})
         stopped = meter.stopped or (f"job_{unfinished[0]}" if unfinished else None)
-        skipped = {numbers[n - 1] for n in inner.never_asked()} if isinstance(inner, ReplayClient) else set()
-        if stopped or skipped:  # only what was read is scored
-            state["read"] = sorted(_finished(state["reports"]) - skipped)
+        skipped: set[int] = set()
+        waiting: set[int] = set()
+        if isinstance(inner, ReplayClient):
+            skipped = {numbers[n - 1] for n in inner.never_asked()}
+            waiting = {numbers[n - 1] for n in inner.not_finished()}
+        if stopped or skipped or waiting:  # only what was read to the end is scored
+            finished = _finished(state["reports"])
+            waiting = (waiting | ({r["page"] for r in state["reports"]} - finished)) - skipped
+            state["read"] = sorted(finished - skipped - waiting)
+            state["not_finished"] = sorted(waiting)
+            asked = [n for c in client.records for n, _ in c["pages"]] + [n for c in client.failed for n in c["pages"]]
+            state["paid_for"] = sorted({numbers[n - 1] for n in asked})
         saver.write({"type": "state", **state})
         unanswered = getattr(inner, "unanswered", 0)
         stopped = stopped or ("unanswered_in_replay" if unanswered else None)
@@ -1152,6 +1208,7 @@ async def execute(
             "spent_pounds": meter.spent / USD_PER_GBP if replay is None else 0.0,
             "unanswered": unanswered,
             "pages_never_asked": len(skipped),
+            "pages_not_finished": len(waiting),
             "refused": client.refused,
             "not_sent": dict(client.not_sent),
             "figures": lanes_report.figures(state, client.records, _truth(numbers), failed=client.failed),
@@ -1200,6 +1257,7 @@ def command(args: argparse.Namespace, env: Mapping[str, str] | None) -> int:
         if args.resume and not (args.resume.is_file() and ledger_path(args.resume).is_file()):
             raise ValueError("the --resume file, or its .spend file, is not there")
         if args.resume:
+            check_carried(args.resume)
             check_not_resumed(args.resume)
         scratch = _scratch_from(args.scratch_dir)
     except (ConfigError, ValueError) as problem:
@@ -1236,10 +1294,13 @@ def command(args: argparse.Namespace, env: Mapping[str, str] | None) -> int:
             why += f", {report['unanswered']} requests had no saved answer"
         if report["pages_never_asked"]:
             why += f", {report['pages_never_asked']} pages never asked and not scored"
+        if report["pages_not_finished"]:
+            why += f", {report['pages_not_finished']} pages not finished and not scored"
     print(lanes_report.render(report["figures"], partial=why))
     print(
         f"partial={report['partial']} stopped={report['stopped']} spent_pounds={report['spent_pounds']:.2f}"
         f" unanswered={report['unanswered']} pages_never_asked={report['pages_never_asked']}"
+        f" pages_not_finished={report['pages_not_finished']}"
         f" refused={report['refused']} not_sent={report['not_sent']}"
     )
     if not args.confirm_paid:

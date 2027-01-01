@@ -1228,7 +1228,7 @@ def _new_facts(
 ) -> list[repo.NewFact]:
     """The page's facts to store, one for each of `kept` (already checked against their words): result rows checked,
     dates repaired and judged, fields kept only where the page supports them. A fact `from_lanes` may cite words that
-    stand apart, so its date never adds the words in between."""
+    stand apart: when its own words do, its date adds no words to those it cites."""
     width, height = size
     facts: list[repo.NewFact] = []
     results = pack.focus_rule_facts().results

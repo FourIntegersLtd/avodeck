@@ -44,6 +44,17 @@ class Rules(Protocol):
 
 
 @dataclass(frozen=True)
+class Offered:
+    """One fact an answer offered, as the router counts it. Crossed-out ones are not in the count."""
+
+    kind: str
+    words: frozenset[str]  # the words of the page it cited
+    record: str  # its record anchor
+    sound: bool
+    fact: PointedFact | None = None  # None when refused whole
+
+
+@dataclass(frozen=True)
 class PointResult:
     facts: tuple[PointedFact, ...]
     refused: int  # facts and fields refused
@@ -51,6 +62,7 @@ class PointResult:
     codes: tuple[str, ...]  # why: distinct fixed codes, in order of first appearance
     refused_whole: int = 0  # offered facts refused whole, each once
     crossed_whole: int = 0  # offered facts of crossed-out words only: refused or dropped, never counted
+    offered: tuple[Offered, ...] = ()  # the others, in the answer's order
 
 
 @cache
@@ -231,6 +243,10 @@ class _Page:
         self.crossed_out += 1
         self.codes[extract.CROSSED_OUT] = None
 
+    def known(self, ids: Sequence[str]) -> frozenset[str]:
+        """The cited words that are on the page, a name placeholder standing for the whole name."""
+        return frozenset(w for i in ids if i in self.words for w in self.runs.get(i, (i,)))
+
     def in_order(self, ids: Sequence[str]) -> tuple[str, ...]:
         return tuple(sorted(set(ids), key=self.order.__getitem__))
 
@@ -373,14 +389,25 @@ def read_page(
     anchored = {str(f.get("record_anchor")) for f in answer.get("facts") or []}
     facts: list[PointedFact] = []
     refused_whole = crossed_whole = 0
+    counted: list[Offered] = []
 
-    def lose(item: Mapping[str, Any]) -> None:
-        nonlocal refused_whole, crossed_whole
-        cited = [str(i) for f in item.get("fields") or [] for i in f.get("word_ids") or []]
+    def cited_by(item: Mapping[str, Any]) -> list[str]:
+        return [str(i) for f in item.get("fields") or [] for i in f.get("word_ids") or []]
+
+    def count(item: Mapping[str, Any], sound: bool, fact: PointedFact | None = None) -> None:
+        nonlocal crossed_whole
+        cited = cited_by(item)
         if cited and page.struck.issuperset(cited):
             crossed_whole += 1
         else:
-            refused_whole += 1
+            kind, record = str(item.get("kind")), str(item.get("record_anchor"))
+            counted.append(Offered(kind, page.known(cited), record, sound, fact))
+
+    def lose(item: Mapping[str, Any]) -> None:
+        nonlocal refused_whole
+        before = len(counted)
+        count(item, False)
+        refused_whole += len(counted) - before
 
     for item in answer.get("facts") or []:
         before = page.refused
@@ -419,26 +446,31 @@ def read_page(
             ids = page.in_order(cited) or page.unmask([i for i in offered[record].word_ids if i not in page.struck])
             if not ids:
                 page.drop_struck()
-                crossed_whole += 1
+                if page.refused > before:  # a field was refused too: not only crossed out
+                    lose(item)
+                else:
+                    crossed_whole += 1
                 continue
             value = page.value(ids)
         except _Refused as exc:
             page.refuse(exc.code)
             lose(item)
             continue
-        facts.append(
-            PointedFact(
-                kind=kind,
-                entry_anchor=entry,
-                occurrence_id=record,
-                fields=fields,
-                value=value,
-                word_ids=ids,
-                clinician_role=page.role(item.get("clinician_role")),
-                answer_ids=(answer_id,),
-                incomplete=any(name not in fields for name in rules.mandatory_fields.get(kind, ())),
-                field_refused=page.refused > before,
-            )
+        fact = PointedFact(
+            kind=kind,
+            entry_anchor=entry,
+            occurrence_id=record,
+            fields=fields,
+            value=value,
+            word_ids=ids,
+            clinician_role=page.role(item.get("clinician_role")),
+            answer_ids=(answer_id,),
+            incomplete=any(name not in fields for name in rules.mandatory_fields.get(kind, ())),
+            field_refused=page.refused > before,
         )
+        facts.append(fact)
+        count(item, not (fact.field_refused or fact.incomplete), fact)
     codes = tuple(page.codes)
-    return PointResult(tuple(facts), page.refused, page.crossed_out, codes, refused_whole, crossed_whole)
+    return PointResult(
+        tuple(facts), page.refused, page.crossed_out, codes, refused_whole, crossed_whole, tuple(counted)
+    )

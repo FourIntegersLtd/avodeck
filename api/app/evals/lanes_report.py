@@ -7,6 +7,8 @@ Definitions the run fixes, because B9 leaves them open:
 - a fact's lane is the model that first stored it;
 - a stored fact is an expected one when its value, or failing that one of its text fields, is the expected value or
   printed words: a lane's value joins every field it cited. `recall.blended.whole_value` counts by the value alone;
+- a fact whose fields contradict the expected text, or lack the expected test or drug name, is not a match; the
+  `.lenient` figures count it, and field association is taken over those pairs so a wrong field stays in it;
 - the gold misses for the sweep are the expected facts not stored, plus those stored only because its question
   pointed at them;
 - router recall from the blind sample is A / (A + p x N): A pages a check or the sweep escalated that then gained a
@@ -60,11 +62,15 @@ def _number(value: float) -> str:
 
 def render(figures: Sequence[Figure], *, partial: str | None = None) -> str:
     lines = [f"PARTIAL: {partial}"] if partial else []
+    twinned = {f["name"].removesuffix(".lenient") for f in figures if f["name"].endswith(".lenient")}
     for f in figures:
         gate = "gate 0" if f["kind"] == "zero" else (f"gate {f['gate']:.2f}" if f["gate"] is not None else "")
-        name = LABELS.get(f["name"], f["name"])
+        name = str(LABELS.get(f["name"], f["name"]))
+        if name.endswith(".lenient"):
+            name = f"{name.removesuffix('.lenient')} (lenient)"
+        strict = " [strict]" if f["name"] in twinned else ""
         if f["value"] is None:
-            lines.append(f"{name}: not measured" + (f" ({gate})" if gate else ""))
+            lines.append(f"{name}: not measured" + (f" ({gate})" if gate else "") + strict)
             continue
         if f["kind"] == "total":
             text = f"{name} = {_number(f['value'])} (over {_number(f['whole'])} {f['of']})"
@@ -73,7 +79,7 @@ def render(figures: Sequence[Figure], *, partial: str | None = None) -> str:
         ok = passed(f)
         if ok is not None:
             text += f" {gate} {'ok' if ok else 'FAIL'}"
-        lines.append(text.replace(" )", ")"))
+        lines.append(text.replace(" )", ")") + strict)
     return "\n".join(lines)
 
 
@@ -90,7 +96,7 @@ def _fields(
     """Over matched facts' text fields: (right, filled by the pipeline where the gold has one, in the gold).
     A gold date is matched by the printed words that read as it."""
     right = filled = expected = 0
-    for got, want in live_score.match_facts(found, wanted, by_field=True)[0]:
+    for got, want in live_score.match_facts(found, wanted, by_field=True, strict=False)[0]:
         have = got.get("fields") or {}
         for name, value in (want.get("fields") or {}).items():
             name = live_score._ALIASES.get(name, name)
@@ -117,25 +123,35 @@ def _accuracy(state: Mapping[str, Any], truth: Mapping[str, Any]) -> list[Figure
     found, wanted = list(state.get("facts") or []), list(truth.get("facts") or [])
     whole = len(wanted) if state.get("pages") else 0
     score = recorded_score.score(found, wanted, by_field=True) if whole else recorded_score.Score()
-    strict = recorded_score.score(found, wanted).matched if whole else 0
+    by_value = recorded_score.score(found, wanted).matched if whole else 0
+    loose = recorded_score.score(found, wanted, by_field=True, strict=False) if whole else recorded_score.Score()
     out = [
         figure("recall.blended", score.matched, whole, gate=0.90),
         figure("precision.blended", score.matched, score.matched + score.extra, gate=0.95),
-        figure("recall.blended.whole_value", strict, whole),
+        figure("recall.blended.whole_value", by_value, whole),
+        figure("recall.blended.lenient", loose.matched, whole),
+        figure("precision.blended.lenient", loose.matched, loose.matched + loose.extra),
     ]
+    for kind in GATED_KINDS:
+        counts = loose.by_kind.get(kind, recorded_score.Counts())
+        out.append(figure(f"recall.kind.{kind}.lenient", counts.matched, counts.matched + counts.missed))
     for lane in LANES:
-        counts = score.by_lane.get(lane, recorded_score.Counts())
-        out.append(figure(f"recall.{lane}", counts.matched, whole if counts.matched + counts.extra else 0))
-        out.append(figure(f"precision.{lane}", counts.matched, counts.matched + counts.extra, gate=0.95))
+        for scored, tail, floor in ((score, "", 0.95), (loose, ".lenient", None)):
+            counts = scored.by_lane.get(lane, recorded_score.Counts())
+            stored = counts.matched + counts.extra
+            out.append(figure(f"recall.{lane}{tail}", counts.matched, whole if stored else 0))
+            out.append(figure(f"precision.{lane}{tail}", counts.matched, stored, gate=floor))
     kinds = sorted({str(f["kind"]) for f in wanted} | set(score.by_kind) | set(GATED_KINDS))
     for kind in kinds:
         counts = score.by_kind.get(kind, recorded_score.Counts())
         floor = 0.90 if kind in GATED_KINDS else None
         out.append(figure(f"recall.kind.{kind}", counts.matched, counts.matched + counts.missed, gate=floor))
         out.append(figure(f"precision.kind.{kind}", counts.matched, counts.matched + counts.extra))
-    actions = [c for k, c in score.by_kind.items() if k in set(truth.get("action_kinds") or ())]
-    matched = sum(c.matched for c in actions)
-    out.append(figure("recall.clinical_actions", matched, matched + sum(c.missed for c in actions), gate=0.90))
+    for scored, tail, floor in ((score, "", 0.90), (loose, ".lenient", None)):
+        actions = [c for k, c in scored.by_kind.items() if k in set(truth.get("action_kinds") or ())]
+        matched = sum(c.matched for c in actions)
+        of_all = matched + sum(c.missed for c in actions)
+        out.append(figure(f"recall.clinical_actions{tail}", matched, of_all, gate=floor))
     right, filled, expected_fields = (
         _fields(found, wanted, truth.get("read_date") or (lambda text: None)) if whole else (0, 0, 0)
     )
@@ -254,8 +270,20 @@ def _sweep(state: Mapping[str, Any], truth: Mapping[str, Any]) -> list[Figure]:
     return out
 
 
+def _spent_over(state: Mapping[str, Any]) -> tuple[int, int]:
+    """The pages the whole spend, and the second lane's, were for. A run that stopped paid for some pages it did
+    not finish; one still waiting for the second lane has cost it nothing."""
+    if state.get("read") is None:
+        return len(state.get("pages") or {}), len(state.get("pages") or {})
+    paid = set(state.get("paid_for", state["read"]))
+    return len(paid), len(paid - set(state.get("not_finished") or ()))
+
+
 def _lanes(
-    state: Mapping[str, Any], calls: Sequence[Mapping[str, Any]], failed: Sequence[Mapping[str, Any]]
+    state: Mapping[str, Any],
+    calls: Sequence[Mapping[str, Any]],
+    failed: Sequence[Mapping[str, Any]],
+    spent_over: tuple[int, int],
 ) -> list[Figure]:
     rates = lane_report.summarise(list(state.get("reports") or []))
     pages = rates["pages"]
@@ -283,12 +311,14 @@ def _lanes(
     out.append(figure("cost_pounds.blind_sample", sample_cost, sampled_only, kind="total", of="sample-only pages"))
     lost = sum(c["pounds"] for c in failed)
     out.append(figure("cost_pounds.retries_and_failed", lost, len(failed), kind="total", of="charged calls"))
-    source_pages = len(state.get("pages") or {}) if calls else 0
     every = [*calls, *failed]  # each charge, answered or not
     sonnet = sum(c["pounds"] for c in every if c["lane"] == "lane2")
     everything = sum(c["pounds"] for c in every)
-    for name, pounds in (("cost_per_1000_pages", everything), ("sonnet_cost_per_1000_pages", sonnet)):
-        out.append(figure(name, pounds * 1000, source_pages, kind="rate", of="source pages"))
+    for name, pounds, over in (
+        ("cost_per_1000_pages", everything, spent_over[0]),
+        ("sonnet_cost_per_1000_pages", sonnet, spent_over[1]),
+    ):
+        out.append(figure(name, pounds * 1000, over if every else 0, kind="rate", of="source pages"))
     return out
 
 
@@ -334,12 +364,14 @@ def figures(
     failed: Sequence[Mapping[str, Any]] = (),
 ) -> list[Figure]:
     every = len(state.get("pages") or {})
+    spent_over, waiting = _spent_over(state), len(state.get("not_finished") or ())
     state, truth = _only(state, truth)
     return [
         figure("pages_read", len(state.get("pages") or {}), every, of="pages"),
+        figure("pages_not_finished", waiting, every, of="pages"),
         *_accuracy(state, truth),
         *_router(state, truth),
         *_sweep(state, truth),
-        *_lanes(state, calls, failed),
+        *_lanes(state, calls, failed, spent_over),
         *_pages(state),
     ]
