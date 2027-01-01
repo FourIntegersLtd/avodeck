@@ -8,6 +8,7 @@
 -- holding up the queue. `LaneQuota` (`core/ai/lane_quota.py`) states the same rules in Python.
 
 set role app_migrator;
+set lock_timeout = '3s'; -- a busy queue is never held up: the migration fails and is run again
 
 alter table app.ai_request_slots drop constraint ai_request_slots_provider_known;
 alter table app.ai_request_slots
@@ -191,4 +192,5 @@ revoke all on function app.ai_lane_admit(uuid, int, int, int, int, bigint, int, 
 grant execute on function app.ai_lane_admit(uuid, int, int, int, int, bigint, int, int, int, int, int, timestamptz)
   to app_worker;
 
+reset lock_timeout;
 reset role;
