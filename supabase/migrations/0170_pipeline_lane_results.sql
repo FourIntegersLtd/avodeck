@@ -115,7 +115,9 @@ begin
   if tg_op = 'UPDATE' and old.status <> 'rejected' and new.status in ('verified', 'edited')
      and cardinality(new.needs_resolution) > 0 and (
        new.status is distinct from old.status
-       or (session_user = 'app_api' and new.needs_resolution = old.needs_resolution)
+       or (session_user = 'app_api' and new.needs_resolution = old.needs_resolution
+           -- a check again, or a change of what was checked; not `app.set_fact_availability`
+           and (changed or coalesce(current_setting('app.fact_availability_write', true), '') <> new.id::text))
      ) then
     perform app.refuse('a fact that needs resolving cannot be verified');
   end if;
@@ -124,6 +126,24 @@ end
 $$;
 create trigger facts_resolution_guard before insert or update on app.facts
   for each row execute function app.facts_resolution_guard();
+
+-- A job's fact write takes the revision lock before it locks any fact row, the order `resolve_fact` uses. Only for
+-- a case processed progressively.
+create function app.facts_revision_lock() returns trigger
+  language plpgsql
+  set search_path = ''
+as $$
+begin
+  if session_user = 'app_worker' and exists (
+    select 1 from app.cases c where c.id = app.current_job_case_id() and c.processing_state is not null
+  ) then
+    perform pg_advisory_xact_lock(hashtextextended('processing_revision:' || app.current_job_case_id()::text, 0));
+  end if;
+  return null;
+end
+$$;
+create trigger facts_revision_lock before insert or update on app.facts
+  for each statement execute function app.facts_revision_lock();
 
 -- Processing revisions ---------------------------------------------------------------------------
 
@@ -195,6 +215,50 @@ end
 $$;
 revoke all on function app.record_page_moves(uuid[]) from public, app_api, app_worker;
 grant execute on function app.record_page_moves(uuid[]) to app_worker;
+
+-- The same for regions added or superseded: they belong to the bundle, so every case on it reads them. One
+-- `r:region_id` line for each, with `:superseded` once it is.
+create function app.record_region_changes(p_regions uuid[]) returns void
+  language plpgsql
+  security definer
+  set search_path = ''
+as $$
+declare
+  job_bundle uuid := (select c.bundle_id from app.cases c where c.id = app.current_job_case_id());
+  changes text;
+  the_case uuid;
+  last_number integer;
+  last_hash text;
+begin
+  if job_bundle is null or exists (
+    select 1 from unnest(p_regions) m(region_id)
+     where not exists (select 1 from app.page_regions r where r.id = m.region_id and r.bundle_id = job_bundle)
+  ) then
+    perform app.refuse('a job records the regions of its own bundle only');
+  end if;
+  select string_agg('r:' || r.id::text || case when r.superseded_at is null then '' else ':superseded' end,
+                    E'\n' order by m.ord) into changes
+    from unnest(p_regions) with ordinality m(region_id, ord)
+    join app.page_regions r on r.id = m.region_id;
+  if changes is null then
+    return;
+  end if;
+  for the_case in
+    select c.id from app.cases c where c.bundle_id = job_bundle and c.status <> 'deleted' order by c.id
+  loop
+    perform pg_advisory_xact_lock(hashtextextended('processing_revision:' || the_case::text, 0));
+    last_number := 0;
+    last_hash := '';
+    select r.number, r.hash into last_number, last_hash
+      from app.processing_revisions r where r.case_id = the_case order by r.number desc limit 1;
+    insert into app.processing_revisions (case_id, number, hash)
+    values (the_case, coalesce(last_number, 0) + 1,
+            encode(sha256(convert_to(coalesce(last_hash, '') || E'\n' || changes, 'UTF8')), 'hex'));
+  end loop;
+end
+$$;
+revoke all on function app.record_region_changes(uuid[]) from public, app_api, app_worker;
+grant execute on function app.record_region_changes(uuid[]) to app_worker;
 
 -- Lane results: page children, so they belong to the page's bundle (ADR 0034) -------------------------
 

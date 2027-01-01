@@ -154,7 +154,8 @@ async def concordance(conn: AsyncConnection, bundle_id: uuid.UUID) -> list[dict[
     rows = await many(
         conn,
         "select k.*, p.source_type, (select min(f.event_date) from app.facts f where f.page_id = k.page_id"
-        " and f.status = any(%s)) as document_date from app.concordance k join app.pages p on p.id = k.page_id"
+        " and f.status = any(%s) and cardinality(f.needs_resolution) = 0) as document_date"
+        " from app.concordance k join app.pages p on p.id = k.page_id"
         " where k.court_bundle_id = %s order by k.page_no",
         (sorted(CITABLE_STATUSES), bundle_id),
     )
