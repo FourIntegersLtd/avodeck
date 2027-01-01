@@ -17,7 +17,7 @@ SECOND = Candidate("w4:region", ("diagnosis",), ("measurement",), ("w4",), "w4",
 
 
 def region(candidate_id: str, has_fact: bool = False, **more: Any) -> dict[str, Any]:
-    empty = {"kind": None, "entry_anchor": None, "record_anchor": None, "fields": []}
+    empty: dict[str, Any] = {"kind": None, "entry_anchor": None, "record_anchor": None, "fields": []}
     return {"candidate_id": candidate_id, "has_fact": has_fact, **empty, **more}
 
 
