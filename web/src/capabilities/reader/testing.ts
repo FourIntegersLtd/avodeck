@@ -31,6 +31,9 @@ export interface ReaderApi {
   /** Page-state actions sent (ADR 0050): the path after the case, and the body. */
   reviewPosts: Array<{ path: string; body: Record<string, unknown> }>;
   reviewRequests: number;
+  /** What `GET /reading-state` answers now (a test may change it), and how often it was asked. */
+  readingState: Schemas["ReadingState"] | undefined;
+  readingRequests: number;
   sets: { page: number; facts: { id: string; version: number }[] }[];
   undos: { id: string; ifMatch: string | null }[];
   factRequests: number;
@@ -82,6 +85,8 @@ export interface ReaderOpts {
   review?: Partial<Schemas["PageReviewOut"]>;
   /** Every page-state action is refused with this status and code (default: they work). */
   reviewRefused?: { status: number; code: string };
+  /** The page's words cannot be loaded. */
+  wordsRefused?: boolean;
   page?: number;
   alreadyRead?: boolean;
   reassigned?: boolean;
@@ -161,6 +166,8 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
   const api: ReaderApi = {
     reviewPosts: [],
     reviewRequests: 0,
+    readingState: opts.readingState,
+    readingRequests: 0,
     factRequests: 0,
     wordRequests: 0,
     reads: [],
@@ -201,7 +208,10 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
   const c = `/v1/cases/${CASE_ID}`;
   signedIn({ pack });
   server.use(
-    http.get(`${c}/reading-state`, () => json(opts.readingState ?? { enabled: false, total: 0, processed: 0, pages_with_facts: 0, complete: true, pages: [] })),
+    http.get(`${c}/reading-state`, () => {
+      api.readingRequests += 1;
+      return json(api.readingState ?? { enabled: false, total: 0, processed: 0, pages_with_facts: 0, complete: true, pages: [], unsorted_pages: [] });
+    }),
     http.get(`${c}/pages/:n/review`, () => {
       api.reviewRequests += 1;
       if (!api.read) return apiError(423, "blind_read");
@@ -211,7 +221,7 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       http.post(`${c}/${path}`, async ({ request }) => {
         api.reviewPosts.push({ path: new URL(request.url).pathname.split(`${CASE_ID}/`)[1]!, body: (await request.json()) as Record<string, unknown> });
         if (opts.reviewRefused) return apiError(opts.reviewRefused.status, opts.reviewRefused.code);
-        return json({ new_information: false });
+        return json({});
       }),
     ),
     http.get("/v1/feature-flags", () => (opts.flags === "error" ? apiError(500, "internal") : json({ flags: opts.flags ?? {} }))),
@@ -296,6 +306,7 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
     }),
     http.get(`${c}/pages/:n/words`, ({ params }) => {
       api.wordRequests += 1;
+      if (opts.wordsRefused) return apiError(500, "internal");
       const clearer = opts.clearer && Number(params.n) === opts.clearer.page ? opts.clearer : null;
       if (clearer) return clearer.read ? json({ words: clearer.words, reading: clearer.words.map((x) => x.text).join(" ") }) : apiError(423, "blind_read");
       const words = opts.words ?? pageWords();

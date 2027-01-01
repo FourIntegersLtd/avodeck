@@ -46,7 +46,7 @@ create table app.late_fact_acknowledgements (
   person_id uuid not null references app.people (id),
   revision integer not null check (revision >= 0),
   at timestamptz not null default clock_timestamp(),
-  fact_ids uuid[] not null check (cardinality(fact_ids) > 0),
+  fact_ids uuid[] not null,  -- empty when the system has since withdrawn every fact the note was about
   fact_versions integer[] not null,
   result_hash text not null check (result_hash ~ '^[0-9a-f]{64}$'),
   check (cardinality(fact_versions) = cardinality(fact_ids))

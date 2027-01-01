@@ -9,7 +9,7 @@ import json
 import re
 import uuid
 from array import array
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, NamedTuple
 
@@ -502,6 +502,18 @@ async def save_correction(
     return correction_id
 
 
+def shows_unchanged(value: str, word_ids: Sequence[str], words: Mapping[str, str]) -> bool:
+    """Rule 2 for a value nobody is changing: one unbroken run of the cited words shows it, or it is all the cited
+    words joined in page order with nothing left over (the reading job keeps a fact whose words are apart on the
+    page, `pipeline/point.py`). `words` is the page's, in page order. A value the expert types needs the run."""
+    if provenance.supported(value, word_ids, words):
+        return True
+    if provenance.has_hidden_characters(value) or any(w not in words for w in word_ids):
+        return False
+    cited, wanted = set(word_ids), provenance.atoms(value)
+    return bool(wanted) and wanted == provenance.atoms(" ".join(words[w] for w in words if w in cited))
+
+
 async def flag_unsupported(
     conn: AsyncConnection,
     crypto: CaseCrypto,
@@ -526,9 +538,7 @@ async def flag_unsupported(
     words, corrections = await page_reading(conn, crypto, case_id, page_id)
     for fact_id, cited, plain, sealed in rows:
         value = await open_value(conn, crypto, case_id, fact_id, plain, sealed)
-        if value is not None and not provenance.supported(
-            value, cited, apply_corrections(words, corrections, cited=cited)
-        ):
+        if value is not None and not shows_unchanged(value, cited, apply_corrections(words, corrections, cited=cited)):
             await set_flag(conn, case_id, fact_id, RECHECK, person_id, on=True)
 
 

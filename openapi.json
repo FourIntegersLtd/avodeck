@@ -37,20 +37,6 @@
         "title": "AccountClosed",
         "type": "object"
       },
-      "AcknowledgeIn": {
-        "properties": {
-          "result_hash": {
-            "pattern": "^[0-9a-f]{64}$",
-            "title": "Result Hash",
-            "type": "string"
-          }
-        },
-        "required": [
-          "result_hash"
-        ],
-        "title": "AcknowledgeIn",
-        "type": "object"
-      },
       "Acknowledged": {
         "properties": {
           "acknowledged": {
@@ -5632,15 +5618,8 @@
         "type": "object"
       },
       "Done": {
-        "properties": {
-          "new_information": {
-            "title": "New Information",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "new_information"
-        ],
+        "description": "Recorded. The page's review says what is still open.",
+        "properties": {},
         "title": "Done",
         "type": "object"
       },
@@ -5781,7 +5760,7 @@
         "type": "object"
       },
       "DuplicateOut": {
-        "description": "The other fact of a possible pair. Both are null while its page is unread (rule 3).",
+        "description": "The other fact of a possible pair. All null while its page is unread (rule 3).",
         "properties": {
           "fact_id": {
             "anyOf": [
@@ -5805,6 +5784,18 @@
               }
             ],
             "title": "Page No"
+          },
+          "result_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Send it back: 409 when the fact has changed.",
+            "title": "Result Version"
           }
         },
         "required": [
@@ -18094,6 +18085,21 @@
             "default": 0,
             "title": "Total",
             "type": "integer"
+          },
+          "unsorted_pages": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pages the sorting has not finished with; absent where nothing is to be sorted.",
+            "title": "Unsorted Pages"
           }
         },
         "required": [
@@ -18271,6 +18277,18 @@
       },
       "RegionOut": {
         "properties": {
+          "checked_by_you": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "You recorded your own look at this part of the picture.",
+            "title": "Checked By You"
+          },
           "disposition": {
             "anyOf": [
               {
@@ -19046,6 +19064,17 @@
               }
             ],
             "title": "Other Fact Id"
+          },
+          "other_result_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Other Result Version"
           },
           "result_hash": {
             "pattern": "^[0-9a-f]{64}$",
@@ -19998,6 +20027,20 @@
           "version"
         ],
         "title": "SectionText",
+        "type": "object"
+      },
+      "Seen": {
+        "properties": {
+          "result_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Result Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result_hash"
+        ],
+        "title": "Seen",
         "type": "object"
       },
       "SeenIn": {
@@ -37898,7 +37941,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AcknowledgeIn"
+                "$ref": "#/components/schemas/Seen"
               }
             }
           },

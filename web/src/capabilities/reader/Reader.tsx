@@ -304,27 +304,29 @@ function ReadPage({ pageNo, find, lists: { queue, clipList, states } }: { pageNo
     }
   }, [caseId, pageNo, factFromUrl]);
 
+  // Page states and the expert's record of them (ADR 0050); null and nothing drawn while switched off.
+  const pageState = states.data?.pages?.find((x) => x.page_no === pageNo);
+  const reviewing = usePageReview(caseId, pageNo, !!states.data && read, states.data?.complete === false, () => {
+    void loadFacts();
+    states.reload();
+  });
   // The words behind "we weren't sure": asked for only when a suggestion has some (the page is then read).
   const unsureIds = (facts ?? []).flatMap((f) => (f.status !== "rejected" ? (f.unsure_word_ids ?? []) : []));
-  const wantWords = unsureIds.length > 0 && pageWords === null;
+  const [wordsFailed, setWordsFailed] = useState(false);
+  const wantWords = (unsureIds.length > 0 || reviewing.needsWords) && pageWords === null;
   useEffect(() => {
     if (!wantWords) return;
     let live = true;
     unwrap(api.GET("/v1/cases/{case_id}/pages/{page_no}/words", { params: { path: { case_id: caseId, page_no: String(pageNo) } } })).then(
       ({ words }) => live && setPageWords(words),
-      () => undefined, // the card still says to check the words against the page
+      () => live && setWordsFailed(true), // a card with unsure words still says to check them against the page
     );
     return () => {
       live = false;
     };
   }, [wantWords, caseId, pageNo]);
 
-  // Page states and the expert's record of them (ADR 0050); null and nothing drawn while switched off.
-  const pageState = states.data?.pages?.find((x) => x.page_no === pageNo);
-  const reviewing = usePageReview(caseId, pageNo, !!states.data && read, () => {
-    void loadFacts();
-    states.reload();
-  });
+  const held = { words: pageWords, failed: wordsFailed };
   const canSettle = (item.allowed_actions ?? []).includes("fact.verify");
   // The system moved this page on while it was open: its suggestions may have too.
   const stateSeen = useRef(pageState?.state);
@@ -920,7 +922,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList, states } }: { pageNo
       }}
       onCancelTimelineDate={() => { setTimelineDraft(null); setFormError(null); }}
     />
-    <FactChoices factId={f.id} state={reviewing} canSettle={canSettle} />
+    <FactChoices factId={f.id} kind={f.kind} pack={pack} state={reviewing} held={held} canSettle={canSettle} />
     </Fragment>
   );
   // Only while it is on this page and still checked: turning the page drops it with the page's facts.
@@ -1281,7 +1283,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList, states } }: { pageNo
                   {renderCard}
                 </FactList>
               )}
-              <PagePanel key={pageNo} state={reviewing} canSettle={canSettle} />
+              <PagePanel state={reviewing} held={held} canSettle={canSettle} />
             </>
           )}
           {tab === "clips" && <ClipsTray caseId={caseId} clips={clipList.clips} reload={clipList.reload} onOpen={openClipFrom} loading={clipList.loading} failed={!!clipList.error} />}

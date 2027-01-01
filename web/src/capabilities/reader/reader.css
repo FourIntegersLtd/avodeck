@@ -498,7 +498,8 @@
 .rd-open p, .rd-open h2, .rd-counts { margin: 0; }
 .rd-open__why { font-weight: 700; }
 .rd-open__choices { display: grid; gap: var(--space-2); justify-items: start; }
-.rd-open textarea { width: min(100%, 420px); }
+.rd-open textarea { width: min(100%, 420px); min-height: 96px; }
+.rd-open .av-button[aria-pressed="true"] { background: var(--green-tint); }
 .rd-counts { color: var(--ink-soft); }
 .rd-unsorted ul { display: flex; flex-wrap: wrap; gap: var(--space-2); max-height: 240px; overflow: auto; margin: 0; padding: 0; list-style: none; }
 .rd-unsorted a { display: inline-flex; align-items: center; min-height: 52px; padding: 0 var(--space-2); }

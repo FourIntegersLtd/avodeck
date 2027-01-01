@@ -178,7 +178,7 @@ them through `app/core/contracts/page_reviews.py` (`page_reviews`), never the ta
 
 Endpoints: `GET /v1/cases/{id}/reading-state`, `GET /v1/cases/{id}/pages/{n}/review`,
 `POST /v1/cases/{id}/pages/{n}/late-facts/acknowledge` `{result_hash}`,
-`POST /v1/cases/{id}/facts/{fact_id}/resolve` `{result_hash, item, choice, field?, word_ids?, other_fact_id?}`,
+`POST /v1/cases/{id}/facts/{fact_id}/resolve` `{result_hash, item, choice, field?, word_ids?, other_fact_id?, other_result_version?}`,
 `POST /v1/cases/{id}/pages/{n}/regions/{region_id}/disposition` `{result_hash, disposition}` and
 `POST /v1/cases/{id}/pages/{n}/own-eyes` `{result_hash, outcome, region_id?, fact_ids?, region_ids?, limitation?}`.
 
@@ -186,6 +186,20 @@ Endpoints: `GET /v1/cases/{id}/reading-state`, `GET /v1/cases/{id}/pages/{n}/rev
   expert's own check), so checking a fact does not bring the note back.
 - A fact that was acknowledged and whose page the system changed again is refused (409 `new_information`) until
   acknowledged again.
-- `keep_other` sets the fact to what the chosen words say, under the same checks as a change typed by hand; a
-  checked fact becomes `edited` with its log row.
+- `keep_other` builds the fact's text and fields from the chosen words, and the new value is checked as a value
+  marked right is (below); a checked fact becomes `edited` with its log row.
+- A value nobody is changing (marking right, checking a set, the recheck after an undo, flagging after a new
+  reading) may be all its cited words joined in page order, even where they are apart on the page. A value the
+  expert types must be shown by one unbroken run.
+- A part whose words all also show another part cannot be swapped, whichever is answered first. If a word is
+  corrected after a reading was kept, so that it can no longer be swapped in, the last answer is refused (409
+  `changed`) and that field is asked again.
+- Unsorted: pages waiting to be processed, or with an entry the current focus has not scored.
 - `same_record` records the answer; neither fact is changed or removed.
+
+Answering two readings: each answer is an event and changes nothing else. With the last one the note is cleared and
+every other reading kept goes into the fact in one change, its text and its fields both built from the page's words.
+Refused when chosen: `served_use_supplementary`, and `cannot_swap` where the two cannot be made to agree. A checked
+fact with another note open refuses the last answer (`other_note_first`). For a possible pair the answer names the
+`result_version` of the other fact that was seen (409 `changed` if it moved). `complete` is true only when the case is
+`ready`, or was never processed progressively. Until then the screen reloads from the case stream's job progress.
