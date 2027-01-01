@@ -1,7 +1,7 @@
--- 9030 foundation: the page versions, obligations and ledger of focused review (0180 to 0182) join
+-- 9030 foundation: the page versions, obligations, ledger and AI runs of focused review (0180 to 0182, 0184) join
 -- app.case_purge_order(), just before `pages`, in the same place as `PURGE_ORDER` in
 -- api/app/core/contracts/case_tables.py. Their foreign keys are `on delete restrict`, so each goes before what it
--- points at: transfers and dispositions, obligations, then the versions. `focus_ai_reads`, which also names a text
+-- points at: transfers and dispositions, obligations, runs, then the versions. `focus_ai_reads`, which also names a text
 -- version, comes earlier in the order already. Idempotent. Written in the last foundation range so no later fixed-list
 -- replacement of the function can wipe it.
 
@@ -11,6 +11,7 @@ do $do$
 declare
   mine text[] := array[
     'page_review_obligation_transfers', 'page_review_dispositions', 'page_review_obligations',
+    'focus_run_results', 'focus_run_events', 'focus_runs',
     'page_text_versions', 'page_source_versions', 'case_review_ledgers'
   ];
   rest text[];
