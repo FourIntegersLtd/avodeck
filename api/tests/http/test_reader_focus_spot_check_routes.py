@@ -32,6 +32,7 @@ from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.db import Database
 from app.features.reader import focus_spot_check, focus_words
 from app.features.reader.focus_spot_check import draw_entries
+from tests.http.test_reader_focus_piles_routes import version_words
 from tests.repository.test_pipeline_record_entries import add_entry
 from tests.support.files import build_app
 from tests.support.focus import add_focus_version
@@ -116,13 +117,22 @@ def url(w: dict[str, Any], tail: str = "") -> str:
     return f"/v1/cases/{w['case']}/focus/spot-check{tail}"
 
 
+def read_page(admin: psycopg.Connection, case: uuid.UUID, page: uuid.UUID, person: uuid.UUID) -> None:
+    """The person has read the page's current picture (a row in the read log, as the reader writes it)."""
+    current = "select id from app.page_source_versions where page_id = %s and superseded_at is null"
+    if admin.execute(current, (page,)).fetchone() is None:
+        version_words(admin, case, page)
+    admin.execute(
+        "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds, source_version_id)"
+        " select %s, %s, %s, 20, id from app.page_source_versions where page_id = %s and superseded_at is null",
+        (case, page, person, page),
+    )
+
+
 def read_pages(admin: psycopg.Connection, w: dict[str, Any], person: uuid.UUID, entry_ids: list[str]) -> None:
-    """The person has read the pages of these entries (a row in the read log, as the reader writes it)."""
+    """The person has read the pages of these entries."""
     for entry_id in entry_ids:
-        admin.execute(
-            "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds) values (%s, %s, %s, 20)",
-            (w["case"], w["page_of"][uuid.UUID(entry_id)], person),
-        )
+        read_page(admin, w["case"], w["page_of"][uuid.UUID(entry_id)], person)
 
 
 def test_the_draw_is_seeded_and_repeatable() -> None:
@@ -155,6 +165,7 @@ async def test_a_draw_comes_only_from_the_none_pile_and_is_kept(
         *("id", "kind", "event_date", "date_basis", "first_page", "last_page", "answer", "read"),
     }
     assert all(e["read"] is False for e in made["entries"])
+    assert all(e["kind"] is None and e["event_date"] is None and e["date_basis"] is None for e in made["entries"])
     again = (await client.post(url(world))).json()
     assert {e["id"] for e in again["entries"]} == drawn
     assert (await client.get(url(world))).json()["entries"] == made["entries"]
@@ -352,4 +363,15 @@ async def test_a_drawn_entry_whose_date_needs_checking_says_so(
         admin.execute("update app.record_entries set date_basis = 'please_check' where id = %s", (entry_id,))
     client = await client_for(world["expert"])
     made = (await client.post(url(world))).json()
-    assert {e["date_basis"] for e in made["entries"]} == {"please_check"}
+    assert {(e["kind"], e["date_basis"]) for e in made["entries"]} == {(None, None)}  # not before the page is read
+    for drawn in made["entries"]:
+        page = world["page_of"][uuid.UUID(drawn["id"])]
+        version_words(admin, world["case"], page)
+        admin.execute(
+            "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds, source_version_id)"
+            " select %s, page_id, %s, 20, id from app.page_source_versions where page_id = %s"
+            " and superseded_at is null",
+            (world["case"], world["expert"], page),
+        )
+    got = (await client.get(url(world))).json()["entries"]
+    assert {e["date_basis"] for e in got} == {"please_check"} and all(e["kind"] for e in got)

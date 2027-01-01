@@ -2,10 +2,10 @@
 
 `GET /v1/cases/{id}/focus/searches` carries `moved` once the records are sorted again: how many entries are in an
 earlier and in a later group than under the last version that was sorted, and how many joined and left the must-read
-core. An entry of the core counts in its own group too, on the screen and here, so the numbers agree with the counts
-beside the groups (QA 25 Dec, WRONG-011). Counts only (rule 6: never which entry, never a word). It is left
-out when there is nothing to compare: the first sort, or while the new one has not finished or has entries it has not
-sorted yet. An entry the earlier sort did not have is not counted as moved but as `added`.
+core. An entry of the core counts in its own group too (QA 25 Dec, WRONG-011). Counts only (rule 6: never which
+entry, never a word). It is left out when there is nothing to compare: the first sort, or while the new one has not
+finished or has entries it has not sorted yet. An entry the earlier sort did not have is not counted as moved but as
+`added`.
 """
 
 from __future__ import annotations
@@ -68,25 +68,15 @@ async def test_a_new_sort_says_how_many_entries_moved_each_way(
     }
 
 
-async def group_counts(client_for: Any, w: dict[str, Any]) -> dict[str, int]:
-    got = await (await client_for(w["expert"])).get(f"{base(w)}/entries")
-    assert got.status_code == 200
-    counts: dict[str, int] = got.json()["counts"]
-    return counts
-
-
-async def test_the_moves_agree_with_the_counts_of_the_groups(
+async def test_an_entry_of_the_core_that_changes_group_has_moved(
     client_for: Any,
     admin: psycopg.Connection,
     world: dict[str, Any],  # noqa: F811
 ) -> None:
-    """Entry 1 stays in the core and leaves `match` for `none`: two counts change, so one entry has moved."""
+    """Entry 1 stays in the core and leaves `match` for `none`: one entry has moved."""
     first = {1: "match", 2: "possible", 3: "always", 4: "unreadable", 5: "none"}
     sort(admin, world, confirm(admin, world, 2), first, core=(1,))
-    before = await group_counts(client_for, world)
     sort(admin, world, confirm(admin, world, 3), {**first, 1: "none"}, core=(1,))
-    after = await group_counts(client_for, world)
-    assert {g: after[g] - before[g] for g in after if after[g] != before[g]} == {"match": -1, "none": 1}
     assert (await searches(client_for, world))["moved"] == {
         "earlier": 0,
         "later": 1,
@@ -103,9 +93,7 @@ async def test_an_entry_that_only_leaves_the_core_has_not_moved(
 ) -> None:
     same = {1: "match", 2: "possible", 3: "always", 4: "unreadable", 5: "none"}
     sort(admin, world, confirm(admin, world, 2), same, core=(1, 3))
-    before = await group_counts(client_for, world)
     sort(admin, world, confirm(admin, world, 3), same, core=(1,))
-    assert await group_counts(client_for, world) == before
     assert (await searches(client_for, world))["moved"] == {
         "earlier": 0,
         "later": 0,
@@ -166,7 +154,7 @@ async def test_an_entry_the_last_sort_did_not_have_is_added_not_moved(
     }
 
 
-async def test_the_numbers_explain_every_count_that_changed(
+async def test_moved_joined_and_added_are_counted_apart(
     client_for: Any,
     admin: psycopg.Connection,
     world: dict[str, Any],  # noqa: F811

@@ -319,3 +319,26 @@ async def test_an_entry_added_to_a_read_page_is_locked_for_no_one_who_read_it(
     late = add_entry(admin, found["case"], found["pages"][1], 2, kind="note")
     body = await _listed(client, found, entry_id=str(late))
     assert [(e["read"], e["sort_order"]) for e in body["entries"]] == [(True, 5)]
+
+
+async def test_the_spot_check_asks_for_a_new_picture_to_be_read_before_an_answer(
+    client_for: Any,
+    admin: psycopg.Connection,
+    serve: Any,  # noqa: F811
+    found: dict[str, Any],
+) -> None:
+    client = await client_for(found["expert"])
+    url = f"{base(found)}/focus/spot-check"
+    drawn = (await client.post(url)).json()["entries"]
+    assert drawn, "the world has an entry with no link found"
+    page = drawn[0]["first_page"]
+    await _read(client, serve, admin, found, found["expert"], page)
+    admin.execute(
+        "update app.page_source_versions set superseded_at = now() where page_id = %s", (found["pages"][page],)
+    )
+    admin.execute("update app.page_text_versions set superseded_at = now() where page_id = %s", (found["pages"][page],))
+    _versions(admin, found, page)
+    entry = (await client.get(url)).json()["entries"][0]
+    assert (entry["read"], entry["kind"], entry["event_date"]) == (False, None, None)
+    refused = await client.put(f"{url}/answers/{entry['id']}", json={"answer": "relevant"})
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "not_read"
