@@ -10,3 +10,15 @@ Required keys per layer are listed in `docs/architecture.md` 3.7. Pack lint rule
 - every `{placeholder}` resolves after merging;
 - every registry key has an i18n label in `web/src/foundation/i18n/`;
 - `version` is bumped when any file in the pack changes.
+
+## `ai_screening` (optional)
+
+In a case-type `pack.yaml`; an overlay `pack.yaml` may carry it too, and each key it states replaces the case type's.
+A case type that `extends:` another keeps the other's keys in the same way.
+
+- `requires_read`: the screening grades whose pages must be read before sign-off, a non-empty list of unique values from
+  `none`, `may`, `clear`, `cannot_assess`. Default `[clear]`.
+- `clear_share_warning`: a number from 0 to 1. The share of entries graded `clear` above which the expert is warned. Left
+  out means no warning. The launch packs do not set it.
+
+A pack without the block gets the defaults. A block that is wrong stops the load with the file and key.
