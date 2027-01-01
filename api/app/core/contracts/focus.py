@@ -59,6 +59,10 @@ the reader and the report read what was confirmed through these functions:
   `question.confirm`); None when the caller may not. It does not read the flag: the route gates on it. Nothing here
   deletes anything: switching a case off keeps every focus row, and switching it on again picks up the same version.
 
+- `priority_level(evidence, levels)` and `entry_priorities(conn, case_id, version=None)`: the neutral level, 1 to 5,
+  each entry of a version is ordered by before its page is read (seventh review C.1). The levels and what puts an entry
+  on each are the pack's (`focus_priority_levels`); none is named here. An entry with no evidence takes the last.
+
 They run on the caller's connection under row-level security: someone who cannot see the case's content gets
 None, False and []. The words are the case's own, so nothing here is logged.
 """
@@ -67,6 +71,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Collection, Iterable, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Annotated, Any, Literal, Self, get_args
 
@@ -988,3 +993,54 @@ async def _unfinished(conn: AsyncConnection, case_id: uuid.UUID, kind: str) -> L
     assert row is not None
     under_way, newest = row
     return "scoring" if under_way else "failed" if newest == "failed" else None
+
+
+LEVELS = 5  # the pack lists this many (seventh review C.1); the last is where an entry with no evidence goes
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """One thing that was found about an entry, in the closed keys the pack's levels match on."""
+
+    route: str | None = None
+    strength: str | None = None
+    grade: str | None = None
+
+
+def priority_level(evidence: Iterable[Evidence], levels: Sequence[Sequence[dict[str, str]]]) -> int:
+    """The first level (1 first) that lists any of `evidence`; `LEVELS` when none does. A matcher matches when every
+    key it names has that value."""
+    found = list(evidence)
+    for number, matchers in enumerate(levels, start=1):
+        if any(all(getattr(e, key) == value for key, value in m.items()) for m in matchers for e in found):
+            return number
+    return LEVELS
+
+
+async def entry_priorities(
+    conn: AsyncConnection, case_id: uuid.UUID, version: int | None = None
+) -> dict[uuid.UUID, int]:
+    """The level of every entry of `version` (default: the current one) that has any evidence: a search's raise (a word
+    at the strength of its term) or the latest screening grade. An entry not listed is on `LEVELS`. The level is all
+    a caller may show before the page is read; it says nothing of what put the entry there."""
+    pack = await _pack_for_case(conn, case_id)
+    levels = () if pack is None else pack.focus_priority_levels()
+    version_id = await _version_id(conn, case_id, version)
+    evidence: dict[uuid.UUID, list[Evidence]] = {}
+    cur = await conn.execute(
+        "select r.entry_id, r.route, t.strength from app.entry_focus_raises r"
+        " left join app.focus_terms t on t.id = r.term_id and t.case_id = r.case_id"
+        " where r.case_id = %s and r.focus_version_id = %s",
+        (case_id, version_id),
+    )
+    for entry_id, route, strength in await cur.fetchall():
+        evidence.setdefault(entry_id, []).append(Evidence(route=route, strength=strength))
+    cur = await conn.execute(
+        "select distinct on (r.entry_id) r.entry_id, r.grade from app.focus_run_results r"
+        " join app.focus_runs f on f.id = r.run_id"
+        " where r.case_id = %s and f.focus_version_id = %s and r.status = 'read' order by r.entry_id, r.seq desc",
+        (case_id, version_id),
+    )
+    for entry_id, grade in await cur.fetchall():
+        evidence.setdefault(entry_id, []).append(Evidence(grade=grade))
+    return {entry_id: priority_level(found, levels) for entry_id, found in evidence.items()}
