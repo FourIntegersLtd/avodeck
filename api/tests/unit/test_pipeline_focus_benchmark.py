@@ -583,3 +583,33 @@ def test_a_timeout_counts_in_the_worst_latency_and_as_its_own_class(
     assert arm["latency_s"]["worst"] == first["latency_s"]
     assert arm["timed_out"] == 1 and arm["busy"] == 0 and arm["errors"] == 0 and arm["rate_limited"] == 0
     assert "timed_out" in out.with_suffix(".md").read_text()
+
+
+def test_a_model_the_cell_may_not_call_is_reported_and_the_other_arm_runs(
+    stand_in: Callable[..., Boto], tmp_path: Path
+) -> None:
+    boto = stand_in()
+    out = tmp_path / "b.json"
+
+    assert bench(out, env={**ENV, "PIPELINE_LANES": "false"}) == 0
+
+    assert {p["modelId"] for p in boto.sent} == {SONNET}
+    found = report(out)
+    assert found["failed"] is None and found["partial"] is False
+    assert found["models"]["haiku"] == {"run": False, "why": "the cell may not call it: is PIPELINE_LANES on?"}
+    assert [r["role"] for r in found["requests"] if r["role"] == "haiku"] == []
+    assert boto.counted == 1  # not even the token count is asked of it
+    assert len(rows(out, "arm")) == len(ARMS) * 2
+
+
+def test_a_first_model_of_no_known_family_leaves_the_second_to_run(
+    stand_in: Callable[..., Boto], tmp_path: Path
+) -> None:
+    boto = stand_in()
+    out = tmp_path / "b.json"
+
+    assert bench(out, env={**ENV, "BEDROCK_SONNET_MODEL_ID": "anthropic.claude-mystery-test-v1:0"}) == 0
+
+    assert {p["modelId"] for p in boto.sent} == {HAIKU}
+    assert report(out)["models"]["sonnet"] == {"run": False, "why": "no known request shape for its family"}
+    assert len(rows(out, "arm", "haiku")) == len(ARMS) * 2
