@@ -2,15 +2,20 @@
 -- state-machines.md "Page"). States and short codes only, never text (rule 6).
 
 set role app_migrator;
+-- Give up soon rather than queue every later write behind a table lock. The checks are added without a scan
+-- (every existing row passes by the new columns' defaults); the backfill is 0173.
+set lock_timeout = '3s';
 
 alter table app.pages
-  add column state text not null default 'cut'
-    check (state in ('cut', 'words_available', 'extracted', 'checked', 'failed')),
-  add column state_reason text check (state_reason in ('ocr_failed', 'extraction_failed')),
+  add column state text not null default 'cut',
+  add column state_reason text,
   add column state_changed_at timestamptz not null default now(),
-  add constraint pages_failed_has_a_reason check ((state = 'failed') = (state_reason is not null));
+  add constraint pages_state_check
+    check (state in ('cut', 'words_available', 'extracted', 'checked', 'failed')) not valid,
+  add constraint pages_state_reason_check check (state_reason in ('ocr_failed', 'extraction_failed')) not valid,
+  add constraint pages_failed_has_a_reason check ((state = 'failed') = (state_reason is not null)) not valid;
 
--- The state a page already has by what was stored for it: used once below, for the rows that exist.
+-- The state a page already has by what was stored for it: used by 0173, for the rows that exist.
 create function app.page_state_from_data(p_page uuid, out state text, out reason text)
   language sql
   stable
@@ -33,11 +38,6 @@ as $$
    where p.id = p_page
 $$;
 revoke all on function app.page_state_from_data(uuid) from public, app_api, app_worker;
-
-update app.pages p
-   set (state, state_reason) = (select f.state, f.reason from app.page_state_from_data(p.id) f)
- where p.text_source is not null or p.unreadable
-    or exists (select 1 from app.page_analysis a where a.page_id = p.id);
 
 create function app.pages_state_guard() returns trigger
   language plpgsql
@@ -64,9 +64,11 @@ create trigger pages_state_guard before update of state on app.pages
   for each row execute function app.pages_state_guard();
 
 -- Progress of the case's processing. It never replaces `cases.status`; null for a case not processed this way.
-alter table app.cases add column processing_state text check (processing_state in
-  ('uploading', 'security_check', 'pages_available', 'reading', 'extracting', 'checking', 'ready',
-   'attention_needed'));
+alter table app.cases
+  add column processing_state text,
+  add constraint cases_processing_state_check check (processing_state in
+    ('uploading', 'security_check', 'pages_available', 'reading', 'extracting', 'checking', 'ready',
+     'attention_needed')) not valid;
 
 create function app.cases_processing_state_guard() returns trigger
   language plpgsql
@@ -82,4 +84,5 @@ $$;
 create trigger cases_processing_state_guard before update of processing_state on app.cases
   for each row execute function app.cases_processing_state_guard();
 
+reset lock_timeout;
 reset role;

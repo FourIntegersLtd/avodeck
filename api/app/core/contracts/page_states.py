@@ -2,7 +2,16 @@
 
 Every function runs on the caller's connection, so row-level security applies, and inside the caller's
 transaction. Whoever changes a case's facts or regions calls `record_revision` in the same transaction;
-`advance_page` and `resolve_fact` do so themselves. States, ids, word ids and codes only: never page text (rule 6).
+`resolve_fact` does so itself, and `advance_pages` / `advance_page` record their moves.
+
+A revision's `number` is what is compared. Its `hash` is for the audit trail and is one of two kinds:
+- full manifest (`record_revision`): sha256 of every page state, fact version and live region of the case.
+- chained (a page move): sha256 of the previous hash and one `page_id:new state` line for each move, so a move
+  costs the same on a large bundle. It does not describe the whole case; the next full hash does.
+
+A transaction that moves pages and also writes facts or regions moves the pages first: a move locks every case on
+the bundle, in one order, and taking one case's lock before that can deadlock with a sibling case's job.
+States, ids, word ids and codes only: never page text (rule 6).
 """
 
 from __future__ import annotations
@@ -10,7 +19,7 @@ from __future__ import annotations
 import hashlib
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict
@@ -42,6 +51,12 @@ class PageRegion(BaseModel):
     word_ids: list[str]
     reason: RegionReason
     created_at: datetime
+
+
+class PageMove(NamedTuple):
+    page_id: uuid.UUID
+    to: PageStateName
+    reason: FailureReason | None = None
 
 
 class ProcessingRevision(BaseModel):
@@ -96,22 +111,26 @@ async def record_revision(conn: AsyncConnection, case_id: uuid.UUID) -> Processi
     return ProcessingRevision(case_id=case_id, number=number, hash=digest)
 
 
+async def advance_pages(conn: AsyncConnection, moves: list[PageMove]) -> None:
+    """Move pages (state-machines.md "Page"; the database refuses any other move) and record the whole batch as one
+    chained revision of each case that reads the bundle. Worker only. Raises LookupError for a page the caller
+    cannot see."""
+    if not moves:
+        return
+    for page_id, to, reason in moves:
+        cur = await conn.execute(
+            "update app.pages set state = %s, state_reason = %s where id = %s", (to, reason, page_id)
+        )
+        if cur.rowcount == 0:
+            raise LookupError("no such page")
+    await conn.execute("select app.record_page_moves(%s::uuid[])", ([m.page_id for m in moves],))
+
+
 async def advance_page(
     conn: AsyncConnection, page_id: uuid.UUID, to: PageStateName, reason: FailureReason | None = None
 ) -> None:
-    """Move a page (state-machines.md "Page"; the database refuses any other move) and record the revision of
-    each case that reads its bundle. Raises LookupError for a page the caller cannot see."""
-    cur = await conn.execute(
-        "update app.pages set state = %s, state_reason = %s where id = %s returning bundle_id", (to, reason, page_id)
-    )
-    row = await cur.fetchone()
-    if row is None:
-        raise LookupError("no such page")
-    cases = await conn.execute(
-        "select id from app.cases where bundle_id = %s and status <> 'deleted' order by id", (row[0],)
-    )
-    for (case_id,) in await cases.fetchall():
-        await record_revision(conn, case_id)
+    """`advance_pages` for one page."""
+    await advance_pages(conn, [PageMove(page_id, to, reason)])
 
 
 async def set_processing_state(conn: AsyncConnection, case_id: uuid.UUID, state: ProcessingState) -> None:

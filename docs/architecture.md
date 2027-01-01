@@ -326,7 +326,7 @@ A bundle's pages and documents belong to the bundle, not to any one case (ADR 00
 | `page_regions` | ADR 0049 rule 3: parts of a page that look like facts and that no fact cites. Word ids and a reason code, never text. | bundle_id, page_id, word_ids[], reason, created_at, superseded_at |
 | `fact_possible_duplicates` | ADR 0049 rule 4: two facts that may be the same record, until the expert says. | case_id, fact_id, other_fact_id, resolved_at |
 
-**Progressive readiness (ADR 0050, migrations 0169 and 0170).** `pages` also has `state`, `state_reason` and `state_changed_at` (state-machines.md "Page"); `cases` has `processing_state`, internal progress that never replaces `status`; `facts` has `occurrence_id`, `entry_anchor`, `field_word_ids`, `alternate_word_ids`, `conflict_word_ids`, `answer_ids` (field names and word ids, never values) and `needs_resolution` (`incomplete`, `conflict`, `possible_duplicate`, `late`): a fact whose set is not empty cannot be verified or cited.
+**Progressive readiness (ADR 0050, migrations 0169, 0170 and 0173).** `pages` also has `state`, `state_reason` and `state_changed_at` (state-machines.md "Page"); `cases` has `processing_state`, internal progress that never replaces `status`; `facts` has `occurrence_id`, `entry_anchor`, `field_word_ids`, `alternate_word_ids`, `conflict_word_ids`, `answer_ids` (field names and word ids, never values) and `needs_resolution` (`incomplete`, `conflict`, `possible_duplicate`, `late`): a fact whose set is not empty cannot be verified or cited.
 
 ### 4.5 Understand
 

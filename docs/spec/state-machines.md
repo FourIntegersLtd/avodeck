@@ -71,11 +71,13 @@ A new page is `cut`. Only the worker moves it (database trigger `pages_state_gua
 | failed → cut | Retry from the start |
 | failed → words_available | Retry with the words it has |
 
+Existing pages take their state from what was stored for them (migration 0173). Each move, or batch of moves, adds one processing revision to every live case on the bundle.
+
 `cases.processing_state` (`uploading`, `security_check`, `pages_available`, `reading`, `extracting`, `checking`, `ready`, `attention_needed`) is an internal progress marker set by the worker. It is not the case's status and has no fixed order.
 
 ### Facts that need resolving (`facts.needs_resolution`, migration 0170)
 
-A set drawn from `incomplete`, `conflict`, `possible_duplicate`, `late`, empty by default. While it is not empty the fact cannot move to `verified` or `edited` (nor be checked again) and is not citable; it can still be marked not right. The worker adds `late` when it adds or changes a fact on a page the named expert has already read, for a case with a `processing_state`. An entry is removed only when `app.fact_resolution_settled(fact, entry)` finds the event that settles it; that function says no until the reader package supplies its event.
+A set drawn from `incomplete`, `conflict`, `possible_duplicate`, `late`, empty by default. While it is not empty the fact cannot move to `verified` or `edited` (nor be checked again) and is not citable; it can still be marked not right. Undoing "Not right" or a set-aside page puts back the check the fact had before; it keeps the entry and stays not citable. The worker adds `late` when it adds or changes a fact on a page the named expert has already read, for a case with a `processing_state`. An entry is removed only when `app.fact_resolution_settled(fact, entry)` finds the event that settles it; that function says no until the reader package supplies its event.
 
 ## Fact (`facts.status`)
 

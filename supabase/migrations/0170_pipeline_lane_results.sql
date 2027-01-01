@@ -2,6 +2,8 @@
 -- ADR 0050 section 2). Every new column holds ids, word ids, field names or short codes, never page text (rule 6).
 
 set role app_migrator;
+-- Give up soon rather than queue every later write behind a table lock; checks on `facts` are not scanned.
+set lock_timeout = '3s';
 
 -- Shapes -----------------------------------------------------------------------------------------
 
@@ -39,16 +41,22 @@ grant execute on function app.is_word_id(text), app.are_word_ids(jsonb), app.is_
 -- Facts ------------------------------------------------------------------------------------------
 
 alter table app.facts
-  add column occurrence_id text
-    check (occurrence_id ~ '^[a-z]{0,3}[0-9]{1,9}([_.:-]?[a-z]{0,3}[0-9]{1,9}){0,3}$'),
-  add column entry_anchor text check (app.is_word_id(entry_anchor)),
-  add column field_word_ids jsonb not null default '{}' check (app.is_field_word_ids(field_word_ids, false)),
-  add column alternate_word_ids jsonb not null default '{}' check (app.is_field_word_ids(alternate_word_ids, true)),
-  add column conflict_word_ids jsonb not null default '{}' check (app.is_field_word_ids(conflict_word_ids, true)),
+  add column occurrence_id text,
+  add column entry_anchor text,
+  add column field_word_ids jsonb not null default '{}',
+  add column alternate_word_ids jsonb not null default '{}',
+  add column conflict_word_ids jsonb not null default '{}',
   add column answer_ids uuid[] not null default '{}',
-  add column needs_resolution text[] not null default '{}'
+  add column needs_resolution text[] not null default '{}',
+  add constraint facts_occurrence_id_check
+    check (occurrence_id ~ '^[a-z]{0,3}[0-9]{1,9}([_.:-]?[a-z]{0,3}[0-9]{1,9}){0,3}$') not valid,
+  add constraint facts_entry_anchor_check check (app.is_word_id(entry_anchor)) not valid,
+  add constraint facts_field_word_ids_check check (app.is_field_word_ids(field_word_ids, false)) not valid,
+  add constraint facts_alternate_word_ids_check check (app.is_field_word_ids(alternate_word_ids, true)) not valid,
+  add constraint facts_conflict_word_ids_check check (app.is_field_word_ids(conflict_word_ids, true)) not valid,
+  add constraint facts_needs_resolution_check
     check (needs_resolution <@ array['incomplete', 'conflict', 'possible_duplicate', 'late']
-           and cardinality(needs_resolution) <= 4);
+           and cardinality(needs_resolution) <= 4) not valid;
 
 -- The hook for the event that settles an item. The reader package replaces this function to look for its own
 -- event (the acknowledgement, or the resolution the expert recorded). Until then nothing is settled.
@@ -88,13 +96,24 @@ begin
   -- "late": the system added or changed a fact on a page the named expert had already read. Only for a case
   -- processed progressively (`processing_state` set), so nothing changes for the others.
   if session_user = 'app_worker' and changed and 'late' <> all (new.needs_resolution) and exists (
-    select 1 from app.cases c
-      join app.page_reads r on r.case_id = c.id and r.person_id = c.named_expert_id
-     where c.id = new.case_id and c.processing_state is not null and r.page_id = new.page_id
+    select 1 from app.cases c where c.id = new.case_id and c.processing_state is not null
   ) then
-    new.needs_resolution := array_append(new.needs_resolution, 'late');
+    -- Wait for a read being recorded now (the lock of `page_reads_chain`), then look in a new statement. The
+    -- revision lock comes first, everywhere, so that the two cannot deadlock.
+    perform pg_advisory_xact_lock(hashtextextended('processing_revision:' || new.case_id::text, 0));
+    perform pg_advisory_xact_lock(7410202, hashtext(new.case_id::text));
+    if exists (
+      select 1 from app.cases c
+        join app.page_reads r on r.case_id = c.id and r.person_id = c.named_expert_id
+       where c.id = new.case_id and r.page_id = new.page_id
+    ) then
+      new.needs_resolution := array_append(new.needs_resolution, 'late');
+    end if;
   end if;
-  if tg_op = 'UPDATE' and new.status in ('verified', 'edited') and cardinality(new.needs_resolution) > 0 and (
+  -- Undoing "Not right" or a set-aside page puts back a check made before the item arose (`facts_guard` allows
+  -- no other way out of `rejected`); the fact keeps the item, so it is still not citable.
+  if tg_op = 'UPDATE' and old.status <> 'rejected' and new.status in ('verified', 'edited')
+     and cardinality(new.needs_resolution) > 0 and (
        new.status is distinct from old.status
        or (session_user = 'app_api' and new.needs_resolution = old.needs_resolution)
      ) then
@@ -132,6 +151,50 @@ end
 $$;
 create trigger processing_revisions_guard before insert on app.processing_revisions
   for each row execute function app.processing_revisions_guard();
+
+-- A page move, as a revision of every live case on the bundle. A job sees only its own case (RLS), so this runs as
+-- the owner, limited to pages of the job's own bundle. The hash is chained: sha256 of the case's previous hash
+-- and one `page_id:state` line for each move. The full manifest hash is `record_revision`'s.
+create function app.record_page_moves(p_pages uuid[]) returns void
+  language plpgsql
+  security definer
+  set search_path = ''
+as $$
+declare
+  job_bundle uuid := (select c.bundle_id from app.cases c where c.id = app.current_job_case_id());
+  moves text;
+  the_case uuid;
+  last_number integer;
+  last_hash text;
+begin
+  if job_bundle is null or exists (
+    select 1 from unnest(p_pages) m(page_id)
+     where not exists (select 1 from app.pages p where p.id = m.page_id and p.bundle_id = job_bundle)
+  ) then
+    perform app.refuse('a job records the moves of its own bundle only');
+  end if;
+  select string_agg(p.id::text || ':' || p.state, E'\n' order by m.ord) into moves
+    from unnest(p_pages) with ordinality m(page_id, ord)
+    join app.pages p on p.id = m.page_id;
+  if moves is null then
+    return;
+  end if;
+  for the_case in
+    select c.id from app.cases c where c.bundle_id = job_bundle and c.status <> 'deleted' order by c.id
+  loop
+    perform pg_advisory_xact_lock(hashtextextended('processing_revision:' || the_case::text, 0));
+    last_number := 0;
+    last_hash := '';
+    select r.number, r.hash into last_number, last_hash
+      from app.processing_revisions r where r.case_id = the_case order by r.number desc limit 1;
+    insert into app.processing_revisions (case_id, number, hash)
+    values (the_case, coalesce(last_number, 0) + 1,
+            encode(sha256(convert_to(coalesce(last_hash, '') || E'\n' || moves, 'UTF8')), 'hex'));
+  end loop;
+end
+$$;
+revoke all on function app.record_page_moves(uuid[]) from public, app_api, app_worker;
+grant execute on function app.record_page_moves(uuid[]) to app_worker;
 
 -- Lane results: page children, so they belong to the page's bundle (ADR 0034) -------------------------
 
@@ -263,4 +326,7 @@ create policy fact_possible_duplicates_change on app.fact_possible_duplicates fo
 create policy fact_possible_duplicates_job on app.fact_possible_duplicates to app_worker
   using (case_id = app.current_job_case_id()) with check (case_id = app.current_job_case_id());
 
+select app.use_accessible_id_sets();
+
+reset lock_timeout;
 reset role;

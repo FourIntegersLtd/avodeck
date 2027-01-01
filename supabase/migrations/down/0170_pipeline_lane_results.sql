@@ -7,6 +7,7 @@ drop function if exists app.fact_possible_duplicates_guard();
 drop function if exists app.page_regions_guard();
 drop function if exists app.page_child_bundle();
 drop function if exists app.processing_revisions_guard();
+drop function if exists app.record_page_moves(uuid[]);
 drop trigger if exists facts_resolution_guard on app.facts;
 drop function if exists app.facts_resolution_guard();
 drop function if exists app.fact_resolution_settled(uuid, text);
