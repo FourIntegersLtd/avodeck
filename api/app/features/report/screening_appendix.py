@@ -35,6 +35,7 @@ class Screening:
     dropped: frozenset[uuid.UUID]
     clear: int
     screened: int
+    may_by_issue: Mapping[uuid.UUID, frozenset[uuid.UUID]]  # issue id: its `may` pages
 
     def above(self, threshold: float | None) -> bool:
         return threshold is not None and self.screened > 0 and self.clear / self.screened > threshold
@@ -47,8 +48,14 @@ async def screening(conn: AsyncConnection, case_id: uuid.UUID) -> Screening:
     latest = {r.entry_id: r for r in results}
     current = [r for r in latest.values() if r.entry_id in live and r.words_current and r.status == "read"]
     clear = {r.page_id for r in current if r.grade == "clear"}
+    by_issue: dict[uuid.UUID, set[uuid.UUID]] = {}
+    for r in current:
+        for issue_id, grade in r.issue_grades:
+            if grade == "may":
+                by_issue.setdefault(issue_id, set()).add(r.page_id)
     return Screening(
-        may=frozenset(r.page_id for r in current if r.grade == "may"),
+        may=frozenset(r.page_id for r in current if r.grade == "may").union(*by_issue.values()),
+        may_by_issue={issue: frozenset(pages) for issue, pages in by_issue.items()},
         dropped=frozenset(r.page_id for r in results if r.grade == "clear" and r.run_finished) - clear,
         clear=sum(1 for r in current if r.grade == "clear"),
         screened=len(current),
@@ -62,16 +69,17 @@ async def appendix_lines(
     *,
     page_nos: Mapping[uuid.UUID, int],
     seen: Collection[uuid.UUID],
+    by_issue: bool = False,
 ) -> list[str]:
     """`page_nos`: every page of the records, those set aside included. `seen`: the pages the named expert read or
-    opened."""
+    opened. `by_issue`: also list the `may` pages under each issue, for the served appendix only."""
     language = pack.language
     out: list[str] = []
+    issues = {i.id: i.number for i in await focus.focus_issues(conn, case_id)}
     history = await obligation_history(conn, case_id)
     if not await ledger_state(conn, case_id):
         out.append(word(language, "screening_incomplete"))
     if history:
-        issues = {i.id: i.number for i in await focus.focus_issues(conn, case_id)}
         out.append(word(language, "screening_rows_head"))
         in_page_order = sorted(history, key=lambda o: page_nos.get(o.page_id, 0))  # then the order they arose
         out += [_row(o, pack, page_nos, issues) for o in in_page_order]
@@ -80,11 +88,30 @@ async def appendix_lines(
     if unopened:
         pages = counted(language, "page", len(unopened))
         out.append(word(language, "screening_may", pages=pages, numbers=page_ranges(unopened)))
+        if by_issue:
+            out += _may_by_issue(found, language, issues, page_nos, seen)
     dropped = sorted(page_nos[p] for p in found.dropped if p in page_nos)
     if dropped:
         out.append(word(language, "screening_earlier", numbers=page_ranges(dropped)))
     if found.above(pack.ai_screening().clear_share_warning):
         out.append(word(language, "screening_share", clear=found.clear, screened=found.screened))
+    return out
+
+
+def _may_by_issue(
+    found: Screening,
+    language: str,
+    issues: Mapping[uuid.UUID, int],
+    page_nos: Mapping[uuid.UUID, int],
+    seen: Collection[uuid.UUID],
+) -> list[str]:
+    """One line for each confirmed issue with an unopened `may` page; a page under two issues is in both."""
+    out = []
+    for issue_id, number in sorted(issues.items(), key=lambda i: i[1]):
+        pages = found.may_by_issue.get(issue_id, frozenset())
+        numbers = sorted(page_nos[p] for p in pages - set(seen) if p in page_nos)
+        if numbers:
+            out.append(word(language, "screening_may_issue", number=number, numbers=page_ranges(numbers)))
     return out
 
 

@@ -729,7 +729,7 @@ async def served_screening_appendix(
     if reads is not None and row is not None:
         seen = await reads.read_page_ids(conn, case_id, row[0]) | await opened_pages(conn, case_id, row[0])
     page_nos = {pid: s.no for pid, s in states.items()}
-    return await appendix_lines(conn, case_id, pack, page_nos=page_nos, seen=seen)
+    return await appendix_lines(conn, case_id, pack, page_nos=page_nos, seen=seen, by_issue=True)
 
 
 async def _spot_check_line(conn: AsyncConnection, case_id: uuid.UUID, language: str, gone: str) -> str:

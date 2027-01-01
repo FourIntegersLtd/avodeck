@@ -75,4 +75,7 @@ async def obligation_history(conn: AsyncConnection, case_id: uuid.UUID) -> list[
         " where o.case_id = %s order by o.created_at, o.id",
         (case_id,),
     )
-    return [ObligationRecord(*row[:8], tuple(row[8])) for row in await cur.fetchall()]
+    return [
+        ObligationRecord(i, page, origin, label, issue, read_at, kind, at, tuple(moved))
+        for i, page, origin, label, issue, read_at, kind, at, moved in await cur.fetchall()
+    ]

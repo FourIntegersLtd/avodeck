@@ -225,6 +225,7 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "screening_why_other": "it was listed for reading",
         "screening_may": "Pages the screening marked as possibly linked to an issue that I did not open ({pages}):"
         " {numbers}.",
+        "screening_may_issue": "Possibly linked to issue {number}, and not opened: pages {numbers}.",
         "screening_earlier": "Flagged by an earlier screening, not by the final one: pages {numbers}.",
         "screening_share": "The screening marked {clear} of the {screened} entries it looked at as clearly linked to an"
         " issue. That is more than the limit set for this kind of case.",

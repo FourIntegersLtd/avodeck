@@ -1058,6 +1058,7 @@ class ScreeningResult(BaseModel):
     status: str
     grade: str | None
     words_current: bool
+    issue_grades: tuple[tuple[uuid.UUID, str], ...] = ()  # the grade for each issue asked about
 
 
 async def screening_results(conn: AsyncConnection, case_id: uuid.UUID) -> list[ScreeningResult]:
@@ -1068,7 +1069,9 @@ async def screening_results(conn: AsyncConnection, case_id: uuid.UUID) -> list[S
         " exists (select 1 from app.focus_run_events e where e.run_id = a.run_id and e.kind = 'run_finished'),"
         " a.entry_id, a.page_id, a.status, a.grade,"
         " coalesce((select v.superseded_at is null from app.page_text_versions v where v.id = a.text_version_id),"
-        " false)"
+        " false),"
+        " coalesce((select jsonb_agg(jsonb_build_array(i ->> 'issue_id', i ->> 'grade'))"
+        " from jsonb_array_elements(a.issue_results) i), '[]'::jsonb)"
         " from app.focus_run_results a where a.case_id = %s order by a.seq",
         (case_id,),
     )
