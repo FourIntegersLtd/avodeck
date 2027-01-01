@@ -35,12 +35,13 @@ class ModelRequest:
     context: Mapping[str, Any] = field(repr=False)
     text: str = field(repr=False)
     schema: Mapping[str, Any] = field(repr=False)
-    temperature: float = 0.0
+    temperature: float | None = 0.0  # None: not sent, as for a lane (Haiku 5.5 refuses any value but 1)
     max_tokens: int = 4096
     task_id: str | None = None
     subject: str | None = None
     image_sha256: str | None = None  # a masked page picture (T-10): its hash is part of the recording key
     image: MaskedImage | None = field(default=None, repr=False, compare=False)  # never recorded, never logged
+    thinking: str = "off"  # "off", or the effort a model lane pins (`LaneConfig.thinking`)
 
 
 @dataclass(frozen=True)
@@ -48,7 +49,7 @@ class ModelResponse:
     output: dict[str, Any] = field(repr=False)
     input_tokens: int
     output_tokens: int
-    model_id: str | None = None  # the model that answered, when not the one asked for (an overflow model, ADR 0036)
+    model_id: str | None = None  # the model that answered, when not the one asked for
 
 
 _SAFE_FIELD = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
@@ -68,6 +69,7 @@ class ModelCallFailure(Exception):
     error_code: str | None = None
     request_id: str | None = None
     cause: str | None = None
+    timed_out: bool = False  # the call may have run and been charged, so a lane keeps its reservation
 
     def annotated(
         self,
@@ -127,6 +129,8 @@ def _request_record(request: ModelRequest) -> dict[str, Any]:
     record = {f.name: getattr(request, f.name) for f in fields(request) if f.name not in _NOT_RECORDED}
     if request.image_sha256 is None:
         del record["image_sha256"]  # keeps every recording made before pictures existed
+    if request.thinking == "off":
+        del record["thinking"]  # keeps every recording made before lanes could pin thinking
     record["context"] = dict(request.context)
     record["schema"] = dict(request.schema)
     return record
