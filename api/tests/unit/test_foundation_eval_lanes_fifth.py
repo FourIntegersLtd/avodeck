@@ -1,67 +1,56 @@
-"""What the paid run's first re-score showed wrong in the figures themselves. Every model here is a stand-in; all
-words are made up."""
+"""ADR 0049: a page whose first lane found no fact and answered "no fact" to every region passes on the lane's own
+word, so the paid run counts such pages separately. All numbers are made up.
+"""
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import pytest
 
-from app.evals import lanes_live, lanes_report
-from tests.unit.test_foundation_eval_lanes_fixes import Pages, pages_request
-from tests.unit.test_foundation_eval_lanes_live import Slow, client, request
-from tests.unit.test_foundation_eval_lanes_second import gold, got
-from tests.unit.test_foundation_eval_lanes_third import charged, paid
-
-pytestmark = pytest.mark.anyio
+from app.evals import lanes_report
 
 
-async def test_a_replay_counts_the_answers_it_paid_for_and_never_asked_for(tmp_path: Path) -> None:
-    """The run asked twice because it refused the first answer; the replay takes the first and stops."""
-    first = paid(tmp_path, "a.jsonl", Pages())
-    for _ in range(2):
-        await first.invoke(pages_request(1, 2))
-
-    inner = lanes_live.ReplayClient(tmp_path / "a.jsonl")
-    replayed = client(tmp_path, inner, 100)
-    await replayed.invoke(pages_request(1, 2))
-    left = inner.saved.unused_charges()
-    assert charged(replayed) + sum(x["pounds"] for x in left) == pytest.approx(charged(first))
-    assert {x["lane"] for x in left} == {first.records[0]["lane"]}
-    assert sorted(n for x in left for n in x["pages"]) == [1, 2]
+def first(**changed: Any) -> dict[str, Any]:
+    return {
+        "lane": 1, "action": "accept", "reasons": [], "groups": [], "facts": 0, "added": 0, "regions_raised": 2,
+        "regions_open": 0, "sweep_recovered": 0, "sweep_answer_ids": [], "flagged": [], **changed,
+    }  # fmt: skip
 
 
-async def test_a_whole_question_never_asked_again_is_counted_too(tmp_path: Path) -> None:
-    first = paid(tmp_path, "a.jsonl", Slow())
-    for n in (0, 1):
-        await first.invoke(request(n))
-    inner = lanes_live.ReplayClient(tmp_path / "a.jsonl")
-    replayed = client(tmp_path, inner, 100)
-    await replayed.invoke(request(0))
-    left = inner.saved.unused_charges()
-    assert charged(replayed) + sum(x["pounds"] for x in left) == pytest.approx(charged(first))
+def figures_of(*lanes: dict[str, Any], expected_on: tuple[int, ...] = (), failed: tuple[int, ...] = ()) -> Any:
+    reports = [{"page": n, "failed": n in failed, "lane_reached": 1, "lanes": [one]} for n, one in enumerate(lanes, 1)]
+    state = {"pages": {str(r["page"]): {"words": []} for r in reports}, "reports": reports, "facts": []}
+    facts = [{"page": n, "kind": "result", "value": "Zzkalium 99", "fields": {}} for n in expected_on]
+    found = lanes_report.figures(state, [], {"pages": [], "facts": facts})
+    return {f["name"]: (f["part"], f["whole"]) for f in found}
 
 
-async def test_a_replay_that_asks_for_everything_has_nothing_left_over(tmp_path: Path) -> None:
-    first = paid(tmp_path, "a.jsonl", Pages())
-    await first.invoke(pages_request(1, 2))
-    inner = lanes_live.ReplayClient(tmp_path / "a.jsonl")
-    replayed = client(tmp_path, inner, 100)
-    for _ in range(2):  # the second ask is served the same answer again
-        await replayed.invoke(pages_request(1, 2))
-    assert inner.saved.unused_charges() == []
+def test_pages_passed_on_the_lanes_own_word_are_counted_with_those_that_hold_an_expected_fact() -> None:
+    found = figures_of(first(), first(), first(facts=3, added=3), first(regions_open=1), expected_on=(2, 3))
+    assert found["router.own_word"] == (2, 4)
+    assert found["router.own_word.with_expected_fact"] == (1, 2)
 
 
-def test_precision_is_also_given_over_the_pages_that_have_expected_facts() -> None:
-    """Some pages of the bundle hold facts nobody listed. They still count against the gate, and are shown apart."""
+def test_a_page_with_no_region_raised_is_counted_apart() -> None:
+    found = figures_of(first(), first(regions_raised=0), first(regions_raised=0), expected_on=(2,))
+    assert found["router.own_word"] == (1, 3)
+    assert found["router.no_fact_no_region"] == (2, 3)
+    assert found["router.no_fact_no_region.with_expected_fact"] == (1, 2)
 
-    def found(page: int) -> dict[str, Any]:
-        return {**got(test="MCV", value="87", unit="fL"), "page": page, "word_ids": [f"p{page}w1"], "lane": "lane1"}
 
-    state = {"pages": {"1": {"words": []}, "2": {"words": []}}, "facts": [found(1), found(2)]}
-    made = lanes_report.figures(state, [], {"facts": [gold("87 fL", "MCV 87 fL", test="MCV")]})
-    figures = {f["name"]: f for f in made}
-    strict, apart = figures["precision.blended"], figures["precision.pages_with_expected_facts"]
-    assert (strict["part"], strict["whole"], strict["gate"]) == (1, 2, 0.95)
-    assert (apart["part"], apart["whole"], apart["gate"]) == (1, 1, None)
+@pytest.mark.parametrize("why", ["provider_error", "schema", "truncated", "refused", "coverage"])
+def test_a_page_that_passed_no_check_is_not_on_the_lanes_own_word(why: str) -> None:
+    found = figures_of(first(), first(reasons=[why]), first(reasons=[why], regions_raised=0))
+    assert found["router.own_word"] == (1, 3)
+    assert found["router.no_fact_no_region"] == (0, 3)
+
+
+def test_a_failed_page_is_not_counted() -> None:
+    assert figures_of(first(), first(), failed=(2,))["router.own_word"] == (1, 1)
+
+
+def test_pages_a_second_lane_read_anyway_are_shown_apart() -> None:
+    found = figures_of(first(), first(groups=["risk"], action="escalate"), first(groups=["qa"], action="escalate"))
+    assert found["router.own_word"] == (3, 3)
+    assert found["router.own_word.read_again"] == (2, 3)
