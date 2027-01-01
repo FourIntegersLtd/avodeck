@@ -9,13 +9,19 @@ import psycopg
 import pytest
 from psycopg import sql
 
-from app.core.contracts.review_obligations import OpenObligation, ledger_state, open_obligations
+from app.core.contracts.review_obligations import (
+    OpenObligation,
+    ledger_state,
+    obligation_history,
+    open_obligations,
+    sign_off_counts,
+)
 from app.core.db import Database
 from tests.repository.test_pipeline_review_ledger import h, read, storage  # noqa: F401 - fixtures
 from tests.repository.test_pipeline_support import Harness
 from tests.support.case_rows import CaseWorld, fill_every_case_table
 from tests.support.db import scope_for
-from tests.support.review_rows import add_read, new_page_version, owe
+from tests.support.review_rows import add_read, new_page_version, owe, set_quarantine
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -273,3 +279,62 @@ async def test_a_read_made_before_the_person_was_the_named_expert_ends_nothing(
     assert [o.obligation_id for o in await open_for(api_db, case, second)] == [owed]
     add_read(admin, case, page, second, version)
     assert await open_for(api_db, case, second) == []
+
+
+# A quarantined page ("not this person's record") is not one to read while it is held; that is reversible ------------
+
+
+async def test_a_quarantined_page_is_not_open_until_the_quarantine_is_undone(
+    api_db: Database, admin: psycopg.Connection, seed: Seed
+) -> None:
+    expert = seed.person()
+    case = seed.case(seed.org(members={expert: "owner"}), expert)
+    document = seed.document(case)
+    held, other = seed.page(case, document, 1), seed.page(case, document, 2)
+    first = owe(admin, case, held, new_page_version(admin, case, held))
+    second = owe(admin, case, other, new_page_version(admin, case, other))
+    set_quarantine(admin, held)
+    assert [o.obligation_id for o in await open_for(api_db, case, expert)] == [second]
+    assert admin.execute("select 1 from app.page_review_dispositions where case_id = %s", (case,)).fetchall() == []
+    set_quarantine(admin, held, False)
+    assert [o.obligation_id for o in await open_for(api_db, case, expert)] == [first, second]
+
+
+async def test_a_page_held_for_an_unclean_scan_is_not_open_either(
+    api_db: Database, admin: psycopg.Connection, seed: Seed
+) -> None:
+    """That kind has no reason and no person."""
+    expert = seed.person()
+    case = seed.case(seed.org(members={expert: "owner"}), expert)
+    page = seed.page(case, seed.document(case), 1)
+    owe(admin, case, page, new_page_version(admin, case, page))
+    set_quarantine(admin, page)
+    assert admin.execute(
+        "select quarantine_reason, quarantined_by from app.pages where id = %s", (page,)
+    ).fetchone() == (None, None)
+    assert await open_for(api_db, case, expert) == []
+
+
+async def test_at_sign_off_a_quarantined_page_is_neither_open_nor_read_unless_it_was_read(
+    api_db: Database, admin: psycopg.Connection, seed: Seed
+) -> None:
+    expert = seed.person()
+    case = seed.case(seed.org(members={expert: "owner"}), expert)
+    document = seed.document(case)
+    pages = [seed.page(case, document, n) for n in range(1, 5)]
+    versions = [new_page_version(admin, case, page) for page in pages]
+    owe(admin, case, pages[0], versions[0])  # held unread
+    owe(admin, case, pages[1], versions[1])  # read, then held
+    add_read(admin, case, pages[1], expert, versions[1])
+    owe(admin, case, pages[2], versions[2])  # still to read
+    owe(admin, case, pages[3], versions[3], origin="processing_exception", label_key="ocr_failed")  # read of one of
+    add_read(admin, case, pages[3], expert, versions[3])  # two pictures, then held: something on it was never read
+    owe(admin, case, pages[3], new_page_version(admin, case, pages[3]))
+    for page in (pages[0], pages[1], pages[3]):
+        set_quarantine(admin, page)
+    async with api_db.request(scope_for(expert)) as conn:
+        counts = await sign_off_counts(conn, case)
+        history = await obligation_history(conn, case)
+    assert counts.open_pages == (3,)
+    assert counts.read_by_origin == {"core": 1, "processing_exception": 0, "ai_positive": 0}
+    assert {o.page_id for o in history if o.quarantined_at is not None} == {pages[0], pages[1], pages[3]}

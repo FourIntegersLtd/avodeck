@@ -83,3 +83,11 @@ def owe(
         origin,
         label_key,
     )
+
+
+def set_quarantine(admin: psycopg.Connection, page: uuid.UUID, on: bool = True) -> None:
+    """The page held as "not this person's record", or let back, as the quarantine writers leave `app.pages`."""
+    admin.execute(
+        "update app.pages set quarantined = %s, quarantined_at = case when %s then now() end where id = %s",
+        (on, on, page),
+    )

@@ -39,6 +39,7 @@ from tests.http.test_report_focus_second_pass import (  # noqa: F401
     world,
 )
 from tests.support.db import ClientFor
+from tests.support.review_rows import set_quarantine
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -245,6 +246,27 @@ async def test_the_new_check_passes_but_todays_focused_check_blocks(
     refused = await sign(client_for, ready)
     assert refused.status_code == 409 and code(refused) == "final_check_failed", refused.text
     assert unsigned(admin, ready)
+
+
+@pytest.mark.usefixtures("on")
+async def test_a_quarantined_page_no_longer_blocks_signing_but_another_owed_page_still_does(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    ledger(admin, ready)
+    owe(admin, ready, ready.pages[0])
+    owe(admin, ready, ready.pages[2])
+    set_quarantine(admin, ready.pages[2])  # "not this person's record": the reader no longer serves it
+    run = await checked(steps)
+    result = found(run)
+    assert result is not None and result["fixes"] == [{"screen": "S09", "item": "1"}], failures(run)
+    assert (await sign(client_for, ready)).status_code == 409
+    read_version(admin, ready, ready.pages[0], ready.expert)
+    run = await checked(steps)
+    assert run["passed"] is True, failures(run)
+    assert (await sign(client_for, ready)).status_code == 200
 
 
 # (t) not reconciled ---------------------------------------------------------------------------------------------

@@ -9,6 +9,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from app.core.contracts.review_obligations import open_obligations
 from app.core.db import Database
 from app.core.packs import default_library
 from app.features.pipeline import focus_read_repo, focus_repo, review_obligations, review_reconcile
@@ -16,6 +17,7 @@ from tests.repository.test_pipeline_page_versions_support import World, make_wor
 from tests.support.db import scope_for
 from tests.support.focus import add_focus_version
 from tests.support.packs import FIXTURE
+from tests.support.review_rows import set_quarantine
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -351,3 +353,51 @@ async def test_the_flag_is_off_by_default_and_read_nowhere_else() -> None:
 
     assert focus_obligations_on({}) is False
     assert focus_obligations_on({"FOCUS_OBLIGATIONS": "true"}) is True
+
+
+# A quarantine ends no obligation: the movers still carry it, so undoing the quarantine leaves it open --------------
+
+
+async def open_pages(w: World) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    async with w.job() as conn:
+        return [(o.page_id, o.source_version_id) for o in await open_obligations(conn, w.case_id)]
+
+
+async def test_a_new_picture_of_a_quarantined_page_still_carries_what_is_owed(w: World) -> None:
+    page = w.pages[0]
+    await owe(w, page, await w.version(page))
+    set_quarantine(w.admin, page)
+    assert await open_pages(w) == []
+    new = await w.version(page, "straighten:2", "b")
+    assert await open_pages(w) == []
+    set_quarantine(w.admin, page, False)
+    assert await open_pages(w) == [(page, new)]
+
+
+async def test_splitting_a_quarantined_page_still_carries_what_is_owed(w: World) -> None:
+    parent = w.pages[0]
+    await owe(w, parent, await w.version(parent))
+    set_quarantine(w.admin, parent)
+    assert await open_pages(w) == []
+    halves = w.halves(parent, 4, 5)
+    versions = [await w.version(h, "split:9", str(n)) for n, h in enumerate(halves)]
+    async with w.job() as conn:
+        await review_obligations.carry_to_split(conn, w.case_id, parent, halves)
+    set_quarantine(w.admin, parent, False)
+    assert await open_pages(w) == list(zip(halves, versions, strict=True))
+
+
+async def test_a_quarantined_page_confirmed_a_copy_still_carries_what_is_owed(w: World) -> None:
+    kept, copy = w.pages[0], w.pages[1]
+    for page in (kept, copy):
+        await w.version(page, "ingest:1", "a")
+        await w.text(page, "zzalpha")
+    version = uuid.UUID(str(w.rows("select id from app.page_source_versions where page_id = %s", copy)[0][0]))
+    await owe(w, copy, version)
+    confirm_copy(w, copy, kept)
+    set_quarantine(w.admin, copy)
+    assert await open_pages(w) == []
+    async with w.job() as conn:
+        assert await review_obligations.transfer_duplicate(conn, w.case_id, copy, kept) is True
+    set_quarantine(w.admin, copy, False)
+    assert [page for page, _ in await open_pages(w)] == [kept]
