@@ -6,8 +6,8 @@ dispositions, and `case_review_ledgers` (one exception: the named expert's `page
 reads them here.
 
 - `open_obligations(conn, case_id)`: the obligations still open (2.5). One is open while it has no disposition, the
-  case's named expert has no read that counts for citing of its source version, and its page is not quarantined. Nobody
-  else's read ends one, and a read with no version never does.
+  case's named expert has no read that counts for citing of its source version, and its page is not quarantined, split
+  or replaced. Nobody else's read ends one, and a read with no version never does.
 - A quarantine ("not this person's record", or a file not scanned clean) ends nothing, because it can be undone: no
   disposition is written, and the same obligation is open again once it is. `UNENDED` is "not disposed of and not
   read", for the pipeline to use on the rows it moves, so that a held page's obligations move with it.
@@ -15,12 +15,14 @@ reads them here.
   still unread, whether or not the copy has been undone, and down a chain of copies to the nearest page not
   quarantined. It is the copy's obligation that is open again, on the copy's current picture, until the named expert
   reads the copy. Nothing is written: let the page kept back and it owes the read again.
-- A confirmed copy is asked the same way, whether or not it ever had a duty of its own. What an original holds is
-  every obligation on it or on a piece of it (a half, and a half's halves). While any of that is unread on a removed
-  page (and not already answered by the page that gave it), each leaf of each confirmed copy owes it: the copy itself,
-  or its halves once split. Where a copy's leaf is removed or has no picture, that copy's own copies are asked too; a
-  suggested or superseded one takes no part. A leaf with no picture yet is listed, under the original's picture, only
-  while no leaf to be asked has one: it stays open until it does. These are derived on each read, each under an id of
+- What a removed page owed is asked of every page that holds its words and can be read. A page is removed when it is
+  quarantined, split or replaced by a clearer copy. Pages are joined by links followed both ways: a confirmed copy and
+  its original, a split page and its halves, a replaced page and its replacement (a suggested or superseded copy is no
+  link). From a removed page with an unread duty the links are walked, through removed pages too. The walk goes down
+  from a page it came up to from a piece only once it has crossed a copy link: the other half does not hold those
+  words. Every page reached that is not quarantined, split or replaced owes it, under its current picture; one with no
+  picture yet is listed only while none reached has one. Asking a page too many is accepted; losing a duty, or listing
+  a page nobody can open, is not. A removed page is never listed. These are derived on each read, each under an id of
   its own, and never change what is said of the stored rows.
 - `page_obligations(conn, case_id, page_ids=None)`: every obligation of the current picture of those pages (default:
   every page), satisfied or not, those that came back to a copy included, for a screen that says why a page was
@@ -38,6 +40,7 @@ reads them here.
 from __future__ import annotations
 
 import uuid
+from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -70,10 +73,19 @@ _READ_AT = (
     " where r.case_id = o.case_id and r.page_id = o.page_id and r.counts_for_citing"
     " and r.source_version_id = {version})"
 )
-# One statement, so that every number made from it is one look: the obligations, then (no id) the pages duplicate review
-# has confirmed as copies and the halves of split pages, each with the named expert's read of its current picture.
+# One statement, so that every number made from it is one look: the obligations, then (no id) every page with a link to
+# another (confirmed copy, half of a split page, replaced page, and the other end of each), with the named expert's read
+# of its current picture.
 _LEDGER = (
-    "select o.id, o.page_id, p.bundle_page_no as page_no, o.origin, o.label_key, o.issue_id, o.entry_id,"  # noqa: S608
+    "with links as (select p.id as page_id,"  # noqa: S608
+    " case when a.duplicate_status = 'confirmed' then p.duplicate_of_page_id end as copy_of,"
+    " doc.split_of_page_id as half_of, p.superseded_by_page_id as replaced_by"
+    " from app.cases k join app.pages p on p.bundle_id = k.bundle_id"
+    " join app.documents doc on doc.id = p.document_id"
+    " left join app.page_analysis a on a.page_id = p.id"
+    " where k.id = %(case)s and (doc.split_of_page_id is not null or p.superseded_by_page_id is not null"
+    " or (a.duplicate_status = 'confirmed' and p.duplicate_of_page_id is not null)))"
+    " select o.id, o.page_id, p.bundle_page_no as page_no, o.origin, o.label_key, o.issue_id, o.entry_id,"
     " o.source_version_id, own.superseded_at is null, now_.id as current_id, p.quarantined, p.quarantined_at,"
     " d.kind, d.at,"
     f" {_READ_AT.format(version='o.source_version_id')}, {_READ_AT.format(version='now_.id')},"
@@ -81,7 +93,7 @@ _LEDGER = (
     f" where t.from_obligation_id = o.id and t.kind = '{_COPIED}'),"
     " array(select t.to_obligation_id from app.page_review_obligation_transfers t"
     f" where t.from_obligation_id = o.id and t.kind <> '{_COPIED}'),"
-    " null::uuid as of_page_id, null::uuid as split_of_page_id, o.created_at as made"
+    " null::uuid as copy_of, null::uuid as half_of, null::uuid as replaced_by, o.created_at as made"
     " from app.page_review_obligations o join app.pages p on p.id = o.page_id"
     " join app.page_source_versions own on own.id = o.source_version_id"
     " left join app.page_source_versions now_ on now_.page_id = o.page_id and now_.superseded_at is null"
@@ -91,21 +103,19 @@ _LEDGER = (
     " select null, p.id, p.bundle_page_no, null, null, null, null, null, null, now_.id, p.quarantined,"
     " null, null, null,"
     f" null, {_READ_AT.format(version='now_.id').replace('o.case_id', 'k.id').replace('o.page_id', 'p.id')},"
-    " '{}', '{}', case when a.duplicate_status = 'confirmed' then p.duplicate_of_page_id end,"
-    " doc.split_of_page_id, null"
-    " from app.cases k join app.pages p on p.bundle_id = k.bundle_id"
-    " join app.documents doc on doc.id = p.document_id"
-    " left join app.page_analysis a on a.page_id = p.id"
+    " '{}', '{}', l.copy_of, l.half_of, l.replaced_by, null"
+    " from (select page_id from links union select copy_of from links union select half_of from links"
+    " union select replaced_by from links) n"
+    " join app.cases k on k.id = %(case)s join app.pages p on p.id = n.page_id"
+    " left join links l on l.page_id = p.id"
     " left join app.page_source_versions now_ on now_.page_id = p.id and now_.superseded_at is null"
-    " where k.id = %(case)s and p.superseded_by_page_id is null and (doc.split_of_page_id is not null"
-    " or (a.duplicate_status = 'confirmed' and p.duplicate_of_page_id is not null))"
     " order by made, id, page_no, page_id"
 )
 
 
 @dataclass(frozen=True)
 class _Page:
-    """A confirmed copy, a half of a split page, or both."""
+    """A page linked to another."""
 
     page_id: uuid.UUID
     page_no: int
@@ -114,6 +124,7 @@ class _Page:
     read_at: datetime | None
     copy_of: uuid.UUID | None
     half_of: uuid.UUID | None
+    replaced_by: uuid.UUID | None
 
 
 @dataclass(frozen=True)
@@ -150,14 +161,18 @@ def _unsettled(r: _Row, fails: Callable[[uuid.UUID], bool]) -> bool:
 class _Ledger:
     """The case's obligations, and which of them came back to a confirmed copy."""
 
-    def __init__(self, rows: list[_Row]) -> None:
+    def __init__(self, rows: list[_Row], pages: list[_Page]) -> None:
         self.rows = rows
+        self._pages = {p.page_id: p for p in pages}
+        self._split = {p.half_of for p in pages if p.half_of is not None}
+        self._replaced = {p.page_id for p in pages if p.replaced_by is not None}
+        self._links = _links(pages)
         self._by_id = {r.id: r for r in rows}
         self._lost: dict[uuid.UUID, bool] = {}
 
     def lost(self, obligation_id: uuid.UUID) -> bool:
         """Whether this obligation, handed to this row, can no longer be met here or further on: the words are on a
-        quarantined page, unread."""
+        page that is quarantined or replaced, unread."""
         if obligation_id not in self._lost:
             self._lost[obligation_id] = False  # transfers cannot loop; this only keeps a bad row from recursing
             self._lost[obligation_id] = self._is_lost(self._by_id[obligation_id])
@@ -165,7 +180,7 @@ class _Ledger:
 
     def _is_lost(self, r: _Row) -> bool:
         if r.disposition is None:
-            return r.read_own is None and r.quarantined
+            return r.read_own is None and (r.quarantined or r.page_id in self._replaced)
         if r.disposition != "transferred" or r.read_own or r.read_current:  # `page_removed` is the expert's last word
             return False
         if r.copied_to and r.current_id is not None and not r.quarantined:  # it has come back here, and is met here
@@ -183,66 +198,61 @@ class _Ledger:
             return r.read_own is None and r.read_current is None
         return r.disposition is None and r.read_own is None
 
+    def removed(self, page_id: uuid.UUID, quarantined: bool) -> bool:
+        """Nobody can be asked to read it: quarantined, split or replaced."""
+        return quarantined or page_id in self._split or page_id in self._replaced
+
     def is_open(self, r: _Row) -> bool:
-        return self.unread(r) and not r.quarantined
+        return self.unread(r) and not self.removed(r.page_id, r.quarantined)
 
     def page_of(self, obligation_id: uuid.UUID) -> uuid.UUID:
         return self._by_id[obligation_id].page_id
 
-    def _answered(self) -> set[uuid.UUID]:
-        """Obligations on pages kept that need not be asked elsewhere: the page that gave them has them back, or has
-        passed them on to another page kept."""
-        answered: set[uuid.UUID] = set()
-        pending = [to for g in self.rows if g.copied_to and not self.lost(g.id) for to in g.copied_to if self.lost(to)]
-        while pending:
-            if (to := pending.pop()) not in answered:
-                answered.add(to)
-                pending += [further for further in self._by_id[to].copied_to if self.lost(further)]
-        return answered
+    def _readable_from(self, page_id: uuid.UUID) -> list[_Page]:
+        """The pages reached from a removed page that can be asked to read. One with no picture yet is asked only
+        while none reached has one."""
+        reached = [self._pages[i] for i in _walk(page_id, self._links) if i != page_id]
+        live = [p for p in reached if not self.removed(p.page_id, p.quarantined)]
+        return [p for p in live if p.current_id is not None] or live
 
-    def owed_by_copies(self, pages: list[_Page]) -> list[_Row]:
+    def owed_by_links(self) -> list[_Row]:
         """Rows that are not stored, each with an id of its own: what is unread on a removed page is asked of the
-        confirmed copies of it, and of each page it is a piece of."""
-        copies, halves = _Family(), _Family()
-        half_of: dict[uuid.UUID, uuid.UUID] = {}
-        for p in pages:
-            if p.copy_of is not None:
-                copies.setdefault(p.copy_of, []).append(p)
-            if p.half_of is not None:
-                halves.setdefault(p.half_of, []).append(p)
-                half_of[p.page_id] = p.half_of
+        pages linked to it."""
 
         def duty(page_id: uuid.UUID, r: _Row) -> tuple[object, ...]:
             return page_id, r.origin, r.label_key, r.issue_id, r.entry_id
 
-        asked = {duty(r.page_id, r) for r in self.rows if self.unread(r)}
-        answered = self._answered()
+        asked = {duty(r.page_id, r) for r in self.rows if self.is_open(r)}
+        read = {duty(r.page_id, r) for r in self.rows if r.read_own or (r.read_current and self.came_back(r))}
+        found: dict[uuid.UUID, list[_Page]] = {}
         derived: list[_Row] = []
         for r in self.rows:
-            if not (r.quarantined and self.unread(r)) or r.id in answered:
+            if not (self.unread(r) and self.removed(r.page_id, r.quarantined)):
                 continue
-            originals = [r.page_id]
-            while originals[-1] in half_of:
-                originals.append(half_of[originals[-1]])
-            for leaf in _leaves_to_ask(originals, copies, halves):
-                if duty(leaf.page_id, r) in asked:
+            if r.page_id not in self._links:
+                continue
+            if r.page_id not in found:
+                found[r.page_id] = self._readable_from(r.page_id)
+            for page in found[r.page_id]:
+                key = duty(page.page_id, r)
+                if key in asked or (page.read_at and key in read):  # one reading is told once
                     continue
-                asked.add(duty(leaf.page_id, r))
+                asked.add(key)
                 derived.append(
                     replace(
                         r,
-                        id=uuid.uuid5(r.id, str(leaf.page_id)),
-                        page_id=leaf.page_id,
-                        page_no=leaf.page_no,
-                        version_id=leaf.current_id or r.version_id,
+                        id=uuid.uuid5(r.id, str(page.page_id)),
+                        page_id=page.page_id,
+                        page_no=page.page_no,
+                        version_id=page.current_id or r.version_id,
                         version_current=True,
-                        current_id=leaf.current_id,
+                        current_id=page.current_id,
                         quarantined=False,
                         quarantined_at=None,
                         disposition=None,
                         disposed_at=None,
-                        read_own=leaf.read_at,
-                        read_current=leaf.read_at,
+                        read_own=page.read_at,
+                        read_current=page.read_at,
                         copied_to=[],
                         moved_to=[],
                     )
@@ -250,35 +260,48 @@ class _Ledger:
         return derived
 
 
-_Family = dict[uuid.UUID, list[_Page]]
+_COPY, _UP, _DOWN, _CLEARER = "copy", "up", "down", "clearer"
+_Links = dict[uuid.UUID, list[tuple[uuid.UUID, str]]]
 
 
-def _leaves_to_ask(originals: list[uuid.UUID], copies: _Family, halves: _Family) -> list[_Page]:
-    """The pages that can be asked for what an original holds: the leaves (the page, or its halves in turn) of each
-    confirmed copy of it. Where one of a copy's leaves cannot be read, the copies of that copy are asked too. A leaf
-    with no picture yet is asked only while none of them has one."""
+def _links(pages: list[_Page]) -> _Links:
+    """Every link, from both ends."""
+    links: _Links = {}
 
-    def pieces(page_id: uuid.UUID) -> list[uuid.UUID]:
-        return [page_id] + [q for half in halves.get(page_id, []) for q in pieces(half.page_id)]
+    def join(page: uuid.UUID, other: uuid.UUID, there: str, back: str) -> None:
+        links.setdefault(page, []).append((other, there))
+        links.setdefault(other, []).append((page, back))
 
-    def leaves(page: _Page) -> list[_Page]:
-        below = halves.get(page.page_id)
-        return [page] if not below else [leaf for half in below for leaf in leaves(half)]
+    for p in pages:
+        if p.copy_of is not None:
+            join(p.page_id, p.copy_of, _COPY, _COPY)
+        if p.half_of is not None:
+            join(p.page_id, p.half_of, _UP, _DOWN)
+        if p.replaced_by is not None:
+            join(p.page_id, p.replaced_by, _CLEARER, _CLEARER)
+    return links
 
-    found: dict[uuid.UUID, _Page] = {}
-    seen: set[uuid.UUID] = set()
-    pending = list(originals)
-    while pending:
-        for copy in copies.get(pending.pop(), []):
-            if copy.page_id in seen:
+
+def _walk(start: uuid.UUID, links: _Links) -> list[uuid.UUID]:
+    """The pages that may hold the words of `start`: what is reached before any copy link is crossed comes first, and
+    there a page come up to from its piece is not gone down from."""
+    queue = deque([(start, False, False)])  # page, a copy link crossed, come up to from a piece
+    seen: dict[uuid.UUID, None] = {}
+    while queue:
+        page_id, copied, from_piece = queue.popleft()
+        if page_id in seen:
+            continue
+        seen[page_id] = None
+        for other, how in links.get(page_id, []):
+            if how == _DOWN and from_piece and not copied:
                 continue
-            seen.add(copy.page_id)
-            mine = leaves(copy)
-            found.update({leaf.page_id: leaf for leaf in mine})
-            if any(leaf.quarantined or leaf.current_id is None for leaf in mine):
-                pending += pieces(copy.page_id)
-    live = [leaf for leaf in found.values() if not leaf.quarantined]
-    return [leaf for leaf in live if leaf.current_id is not None] or live
+            crossed = copied or how == _COPY
+            step = (other, crossed, how == _UP)
+            if crossed:
+                queue.append(step)
+            else:
+                queue.appendleft(step)
+    return list(seen)
 
 
 async def _ledger(conn: AsyncConnection, case_id: uuid.UUID) -> _Ledger:
@@ -287,13 +310,13 @@ async def _ledger(conn: AsyncConnection, case_id: uuid.UUID) -> _Ledger:
     pages: list[_Page] = []
     for row in await cur.fetchall():
         if row[0] is None:
-            _, page_id, page_no, *_, copy_of, half_of, _ = row
+            _, page_id, page_no, *_, copy_of, half_of, replaced_by, _ = row
             current_id, quarantined, read_at = row[9], row[10], row[15]
-            pages.append(_Page(page_id, page_no, quarantined, current_id, read_at, copy_of, half_of))
+            pages.append(_Page(page_id, page_no, quarantined, current_id, read_at, copy_of, half_of, replaced_by))
         else:
-            rows.append(_Row(*row[:-3]))
-    ledger = _Ledger(rows)
-    ledger.rows = rows + ledger.owed_by_copies(pages)
+            rows.append(_Row(*row[:-4]))
+    ledger = _Ledger(rows, pages)
+    ledger.rows = rows + ledger.owed_by_links()
     return ledger
 
 
