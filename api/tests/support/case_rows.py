@@ -774,7 +774,6 @@ def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> di
         w.case,
         page,
     )
-    served(admin, [page], w.expert)  # a receipt on that version (0250)
     text = one(
         "insert into app.page_text_versions (case_id, page_id, source_version_id, words_fingerprint, word_count,"
         " source_event) values (%s, %s, %s, %s, 0, 'zz:1') returning id",
@@ -783,6 +782,7 @@ def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> di
         source,
         bytes(32),
     )
+    served(admin, [page], w.expert)  # a receipt on that version (0250)
     run = one(
         "insert into app.focus_runs (case_id, focus_version_id, model_id, prompt_version, prompt_hash, pack_versions,"
         " max_output_tokens, batch_settings, config_hash) select %s, id, 'zz', '1', 'zz', '{}', 1, '{}', 'zz'"

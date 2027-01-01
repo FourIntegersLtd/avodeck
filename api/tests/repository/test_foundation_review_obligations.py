@@ -256,3 +256,20 @@ async def test_a_page_the_named_expert_removed_is_not_open(
             (gone, case, expert),
         )
     assert await open_for(api_db, case, expert) == []
+
+
+async def test_a_read_made_before_the_person_was_the_named_expert_ends_nothing(
+    api_db: Database, admin: psycopg.Connection, seed: Seed
+) -> None:
+    """It does not count for citing, so the obligation is still theirs to end."""
+    first, second = seed.person(), seed.person()
+    case = seed.case(seed.org(kind="team", members={first: "owner", second: "expert"}), first)
+    seed.case_member(case, second, "co_expert", added_by=first)
+    page = seed.page(case, seed.document(case), 1)
+    version = new_page_version(admin, case, page)
+    owed = owe(admin, case, page, version)
+    add_read(admin, case, page, second, version)
+    admin.execute("update app.cases set named_expert_id = %s where id = %s", (second, case))
+    assert [o.obligation_id for o in await open_for(api_db, case, second)] == [owed]
+    add_read(admin, case, page, second, version)
+    assert await open_for(api_db, case, second) == []
