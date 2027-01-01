@@ -164,14 +164,14 @@ The run was stopped part way, so it does not settle B9's gates. **The lanes stay
 
 **After tuning from the saved answers, with no new calls.** One row read twice by two lanes is now one record when the faulted reading adds nothing. The first version removed 97 extra facts but lost 14 true ones (13 tasks, 1 prescription), so it was made stricter: when in doubt both readings stay. Recall is unchanged at 467 of 699, precision is 0.390, and field association is 0.970, which only just meets its gate. Most of the 250 repeated rows therefore remain, in view.
 
-**Before any second paid run**, which needs a new yes from the founder:
+**Before any further paid run**, which needs a new yes from the founder:
 
 1. Done: the expected facts are complete (5,893, from 4,272), and the expected files and recorded answers were regenerated from them. A GP has not reviewed the key yet.
 2. Done in the key: one definition each for task, consultation, examination, letter and result is in `evals/README.md`. The packs' prompts are unchanged.
 3. Settle the source types that are confused, mainly letter and hospital.
 4. Pass the free rehearsal. On recorded answers it still misses field association (0.953) and sweep recall (0.249).
 
-The founder approved one paid comparison on 1 January 2027: the old pipeline and v4 on the same 150 pages. Items 3 and 4 were still open when it was approved. It ran once that day; the result is in `docs/spikes/pipeline-v4-comparison.md`. v4 did not win, so both switches stay off. Any further paid run needs a new yes.
+The founder approved one paid comparison on 1 January 2027: the old pipeline and v4 on the same 150 pages. Items 3 and 4 were still open when it was approved. It ran once that day; the result is in `docs/spikes/pipeline-v4-comparison.md`. v4 did not win, so both switches stay off.
 
 ## Before and after the merge to main
 
