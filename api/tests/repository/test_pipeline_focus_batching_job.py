@@ -52,7 +52,7 @@ async def test_a_call_closes_at_the_input_limit(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("FOCUS_BATCH_INPUT_TOKENS", "60")
-    await entries(admin, seed, h, *[" ".join(["zzword2"] * 5)] * 3)
+    await entries(admin, seed, h, *[" ".join(["zzfiller"] * 5)] * 3)
     await run(h)
     assert reader.asked() == [1, 1, 1]
 
@@ -73,7 +73,7 @@ async def test_an_entry_too_long_to_ask_about_owes_its_page_and_is_never_cut(
 ) -> None:
     monkeypatch.setenv("FOCUS_BATCH_INPUT_TOKENS", "60")
     monkeypatch.setenv("FOCUS_BATCH_ENTRY_CEILING_TOKENS", "60")
-    long, short = await entries(admin, seed, h, " ".join(["zzword2"] * 40), "zz zz")
+    long, short = await entries(admin, seed, h, " ".join(["zzfiller"] * 40), "zz zz")
     await run(h)
     assert reader.asked() == [1]
     assert reads(admin, h) == {long: ("not_eligible", None), short: ("read", "none")}

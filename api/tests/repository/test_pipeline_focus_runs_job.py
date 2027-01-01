@@ -89,7 +89,7 @@ async def test_every_batch_belongs_to_a_run_that_says_what_was_asked(
     assert made["model_id"] == request.model_id
     assert made["prompt_version"] and len(made["prompt_hash"]) == 64
     assert made["pack_versions"] and made["max_output_tokens"] == request.max_tokens
-    assert made["batch_settings"]["entries_per_call"] == 30
+    assert made["batch_settings"]["max_entries"] == 60
     found = events(admin, h)
     assert {e["run_id"] for e in found} == {made["id"]}
     sent = [e for e in found if e["kind"] == "batch_dispatched"]
