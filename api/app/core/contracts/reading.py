@@ -49,7 +49,7 @@ class PageReads:
     """`PageReadLog` on slice B's `page_reads`, for code with no app to ask (the worker).
 
     `has_read` is the person's own read, so an assistant who has read a page sees its suggestions. It holds only for a
-    read of the source version behind the page's current words (`app.current_read_page_ids`, 9032): a new picture shuts
+    read of the source version behind the page's current words (`app.current_read_page_ids`, 9033): a new picture shuts
     the page again, new words on the same picture do not.
     `read_page_ids` lists only reads that count for citing (the named expert's), so `citable_facts()`
     never unlocks a fact through anyone else's reading.

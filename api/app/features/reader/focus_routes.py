@@ -163,7 +163,7 @@ async def _pile_entries(
                 MatchedOut(
                     term_id=m.term_id,
                     page_no=page_nos[m.page_id],
-                    word_ids=list(m.word_ids) if row["read"] else [],
+                    word_ids=list(m.word_ids) if row["open"] else [],
                 )
                 for m in e.matched
                 if m.page_id in page_nos
@@ -171,8 +171,8 @@ async def _pile_entries(
             core=e.core_reason is not None,
             core_reason=e.core_reason,
             routes=list(dict.fromkeys(r.route for r in e.raises)),
-            locked=not row["read"],
-            raises=_reasons(e.raises, pack, read=row["read"]),
+            locked=not row["open"],
+            raises=_reasons(e.raises, pack, read=row["open"]),
         )
         for e in shown
         if (row := meta.get(e.entry_id)) is not None
@@ -246,14 +246,22 @@ async def _entry_rows(
 ) -> dict[uuid.UUID, dict[str, Any]]:
     cur = await conn.execute(
         "select e.id, e.kind, e.event_date, p.bundle_page_no, e.date_basis,"
-        " exists (select 1 from app.page_reads r where r.case_id = %s and r.page_id = p.id and r.person_id = %s)"
+        " exists (select 1 from app.page_reads r where r.case_id = %s and r.page_id = p.id and r.person_id = %s),"
+        " p.id in (select app.current_read_page_ids(%s, %s))"
         " from app.record_entries e join app.pages p on p.id = e.page_id"
         " where e.bundle_id = (select bundle_id from app.cases where id = %s)"
         " and e.id = any(%s)",
-        (case_id, person_id, case_id, entry_ids),
+        (case_id, person_id, case_id, person_id, case_id, entry_ids),
     )
     found = {
-        row[0]: {"kind": row[1], "event_date": row[2], "page": row[3], "date_basis": row[4], "read": bool(row[5])}
+        row[0]: {
+            "kind": row[1],
+            "event_date": row[2],
+            "page": row[3],
+            "date_basis": row[4],
+            "read": bool(row[5]),  # at any time: what the counts go by
+            "open": bool(row[6]),  # the picture its words come from now: what shows them (rule 3)
+        }
         for row in await cur.fetchall()
     }
     for entry_id in await checked_date_entries(conn, case_id, list(found)):
@@ -287,14 +295,10 @@ async def read_entry(
     if unreadable and image_path is None:  # lost to the parser: no picture, so it cannot have been seen
         raise ApiError("conflict", "This page has no picture to read yet.", 409)
     version = await repo.picture_version(conn, case_id, page_id)
-    if (
-        await repo.has_read(conn, case_id, page_no, scope.person_id)
-        if version is None
-        else await repo.has_read_version(conn, case_id, page_id, scope.person_id, version)
-    ):
-        return EntryReadOut(entry_id=entry_id, pages_read=[], read=True)
-    # Nobody reads a page whose present picture they were never sent (rule 3).
+    # Nobody reads a page whose present picture they were never sent (rule 3); an earlier read may still stand.
     if version is None or not await repo.was_served(conn, page_id, scope.person_id, version.id):
+        if await repo.has_read_before(conn, case_id, page_id, scope.person_id, version):
+            return EntryReadOut(entry_id=entry_id, pages_read=[], read=True)
         raise ApiError("not_seen", "Please open the page before saying you have read it.", 409)
     added = await repo.record_read_once(
         conn, case_id, page_id, scope.person_id, body.dwell_seconds, via="entry", version=version.id

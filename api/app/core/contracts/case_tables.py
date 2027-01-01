@@ -123,7 +123,6 @@ CASE_TABLES: frozenset[str] = frozenset(
         "ai_request_slots",
         "focus_settings",
         "focus_case_choices",
-        "page_pictures_served",
         "page_review_obligation_transfers",
         "page_review_dispositions",
         "page_review_obligations",
@@ -132,6 +131,7 @@ CASE_TABLES: frozenset[str] = frozenset(
         "focus_runs",
         "page_text_versions",
         "page_source_versions",
+        "page_pictures_served",
         "case_review_ledgers",
     }
 )
@@ -267,8 +267,7 @@ PURGE_ORDER: tuple[str, ...] = (
     "document_scans",
     "exhibits",
     # Focused review's page versions, obligations and AI runs (9030): foreign keys are restrict, so each row goes
-    # before the one it points at (a receipt names a version; an obligation names its run and versions).
-    "page_pictures_served",
+    # before the one it points at (an obligation names its run and its versions).
     "page_review_obligation_transfers",
     "page_review_dispositions",
     "page_review_obligations",
@@ -276,6 +275,7 @@ PURGE_ORDER: tuple[str, ...] = (
     "focus_run_events",
     "focus_runs",
     "page_text_versions",
+    "page_pictures_served",  # 0250: a receipt names the picture version it was for; ordered by 9032
     "page_source_versions",
     "case_review_ledgers",
     "pages",

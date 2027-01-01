@@ -6,9 +6,7 @@
 --   answer about the same entry points back at it (`supersedes_id`), and the old row is not touched.
 -- * All three are append-only; only the purge of a deleted case removes rows (P1a's trigger function).
 -- * Entries are deleted when a page is extracted again, so `entry_id` has no foreign key.
--- * They go with their focus version, page and text version (cascade), which only that purge can do: the trigger refuses it to
---   anyone else. A later 9000-range migration (P1c) also names them in the purge order: results, events, runs, after
---   obligations.
+-- * The purge of a deleted case removes them in the order of 9030: results, events, runs, after the obligations.
 
 set role app_migrator;
 set lock_timeout = '3s';
@@ -16,7 +14,7 @@ set lock_timeout = '3s';
 create table app.focus_runs (
   id uuid primary key default gen_random_uuid(),
   case_id uuid not null,
-  focus_version_id uuid not null references app.focus_versions (id) on delete cascade,
+  focus_version_id uuid not null references app.focus_versions (id) on delete restrict,
   model_id text not null,
   prompt_version text not null,
   prompt_hash text not null,
@@ -63,7 +61,7 @@ create table app.focus_run_events (
   at timestamptz not null default clock_timestamp(),
   check ((kind = 'entry_state') = (entry_id is not null and state is not null)),
   foreign key (case_id) references app.cases (id) on delete restrict,
-  foreign key (run_id, case_id) references app.focus_runs (id, case_id) on delete cascade
+  foreign key (run_id, case_id) references app.focus_runs (id, case_id) on delete restrict
 );
 create index focus_run_events_run on app.focus_run_events (run_id, seq);
 
@@ -73,7 +71,7 @@ create table app.focus_run_results (
   case_id uuid not null,
   run_id uuid not null,
   entry_id uuid not null,
-  page_id uuid not null references app.pages (id) on delete cascade,
+  page_id uuid not null references app.pages (id) on delete restrict,
   text_version_id uuid,
   batch_id uuid not null,
   status text not null check (status in ('read', 'not_read', 'not_eligible', 'stale')),
@@ -86,10 +84,10 @@ create table app.focus_run_results (
   unique (id, case_id),
   unique (run_id, batch_id, entry_id),
   foreign key (case_id) references app.cases (id) on delete restrict,
-  foreign key (run_id, case_id) references app.focus_runs (id, case_id) on delete cascade,
+  foreign key (run_id, case_id) references app.focus_runs (id, case_id) on delete restrict,
   foreign key (text_version_id, page_id, case_id)
-    references app.page_text_versions (id, page_id, case_id) on delete cascade,
-  foreign key (supersedes_id, case_id) references app.focus_run_results (id, case_id)
+    references app.page_text_versions (id, page_id, case_id) on delete restrict,
+  foreign key (supersedes_id, case_id) references app.focus_run_results (id, case_id) on delete restrict
 );
 create index focus_run_results_entry on app.focus_run_results (case_id, entry_id, seq);
 create trigger focus_run_results_page_in_case before insert on app.focus_run_results
@@ -110,11 +108,11 @@ grant select on app.focus_runs, app.focus_run_events, app.focus_run_results to a
 grant insert on app.focus_runs, app.focus_run_events, app.focus_run_results to app_worker;
 
 create policy focus_runs_view on app.focus_runs for select to app_api
-  using (case_id in (select app.accessible_case_ids('case.view')));
+  using (case_id in (select app.accessible_case_ids('case.view_content')));
 create policy focus_runs_job on app.focus_runs to app_worker
   using (case_id = app.current_job_case_id()) with check (case_id = app.current_job_case_id());
 create policy focus_run_events_view on app.focus_run_events for select to app_api
-  using (case_id in (select app.accessible_case_ids('case.view')));
+  using (case_id in (select app.accessible_case_ids('case.view_content')));
 create policy focus_run_events_job on app.focus_run_events to app_worker
   using (case_id = app.current_job_case_id()) with check (case_id = app.current_job_case_id());
 -- Grades and word ids, as in `focus_ai_reads`: content.

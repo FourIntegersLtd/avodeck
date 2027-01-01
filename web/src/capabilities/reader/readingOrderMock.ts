@@ -52,6 +52,7 @@ export function mockOrder(entries: Entry[], { terms = [], choice, status = "read
     }),
     http.post(`${C}/entries/:id/read`, ({ params }) => {
       now.entries = now.entries.map((e) => (e.id === params.id ? { ...e, read: true, locked: false } : e));
+      reader.read = true; // the server opens the suggestions once the entry's page is read
       return json({ entry_id: params.id, pages_read: [], read: true });
     }),
     http.get(`${C}/focus/spot-check`, () => json(NOT_DRAWN)),
