@@ -28,7 +28,7 @@ Statuses: not started, running, in review, merged, blocked.
 
 | Package | Branch | Owner | Needs | Status |
 |---|---|---|---|---|
-| P0a miss profile | `slice/0-miss-profile` | foundation-owner | none | findings to fix (PR 485) |
+| P0a miss profile | `slice/0-miss-profile` | foundation-owner | none | findings being fixed (PR 485) |
 | P0b stage timings | `slice/a-stage-timings` | pipeline-owner, foundation-owner for the named files | none | merged into build/pipeline-v4 (PR 481) |
 | P0c recall gate | `slice/0-recall-gate` | foundation-owner | none | merged into build/pipeline-v4 (PR 482) |
 | P0d scanner wake and worker sandbox | `slice/0-scan-wake` | foundation-owner | none | merged into build/pipeline-v4 (PR 484) |
@@ -38,12 +38,12 @@ Statuses: not started, running, in review, merged, blocked.
 | P1c merge, never replace | `slice/a-merge-rules` | pipeline-owner | P1e's slot names | merged into build/pipeline-v4 (PR 486) |
 | P1d lane router | `slice/a-lane-router` | pipeline-owner, foundation-owner for config | P1e's slot names | merged into build/pipeline-v4 (PR 487) |
 | P1g lane calls in the AI kit | `slice/0-lane-calls` | foundation-owner | P1d | running |
-| P1f wiring | `slice/a-lane-wiring` | pipeline-owner, foundation-owner for named files | P1a to P1e, P2s | not started |
+| P1f wiring | `slice/a-lane-wiring` | pipeline-owner, foundation-owner for named files | P1a to P1e, P2s | running |
 | P1h the paid run's command | `slice/0-lane-run` | foundation-owner | P1f, P1g | not started |
-| P2s storage and page-state contract | `slice/a-page-state-contract` | pipeline-owner, foundation-owner for named files | none | findings being fixed |
-| P2a one pass from scan to page files | `slice/a-streaming` | pipeline-owner, foundation-owner for named files | P2s | not started |
+| P2s storage and page-state contract | `slice/a-page-state-contract` | pipeline-owner, foundation-owner for named files | none | findings being fixed (adds migration 0175) |
+| P2a one pass from scan to page files | `slice/a-streaming` | pipeline-owner, foundation-owner for named files | P2s | running |
 | P2e pages read and extracted as they arrive | `slice/a-page-events` | pipeline-owner | P1f, P2a | not started |
-| P2b reader states | `slice/b-page-states` | reader-owner | P2s | not started |
+| P2b reader states | `slice/b-page-states` | reader-owner | P2s | running |
 | P2c report manifest | `slice/f-page-manifest` | report-owner | P2s, and step 1 of P2b | not started |
 | P2d capacity simulation | `slice/0-capacity-sim` | foundation-owner | none | findings being fixed (PR 491) |
 
