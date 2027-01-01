@@ -200,7 +200,16 @@ def _router(state: Mapping[str, Any], truth: Mapping[str, Any]) -> list[Figure]:
                 for n, p in pages.items()
             },
         }
-        measured = miss_profile.observability(run, wanted, truth.get("rules") or miss_profile.Rules())
+        # The matcher recall uses, so a fact it finds is no miss here.
+        missed = live_score.match_facts(list(state.get("facts") or []), wanted, by_field=True)[1]
+        at = miss_profile.occurrences(run, wanted)
+        index = {id(f): i for i, f in enumerate(wanted)}
+        misses = [
+            miss_profile.Miss(index[id(f)], int(f["page"]), str(f["kind"]), miss_profile.ABSENT, f, at[index[id(f)]])
+            for f in missed
+        ]
+        rules = truth.get("rules") or miss_profile.Rules()
+        measured = miss_profile.observability(run, wanted, rules, misses)
         seen, by_kind = measured, measured["by_kind"]
     out.append(figure("router.observability", seen["fired"], seen["counted"], of="misses on this run"))
     for kind, counts in sorted(by_kind.items()):
@@ -245,7 +254,9 @@ def _sweep(state: Mapping[str, Any], truth: Mapping[str, Any]) -> list[Figure]:
     return out
 
 
-def _lanes(state: Mapping[str, Any], calls: Sequence[Mapping[str, Any]]) -> list[Figure]:
+def _lanes(
+    state: Mapping[str, Any], calls: Sequence[Mapping[str, Any]], failed: Sequence[Mapping[str, Any]]
+) -> list[Figure]:
     rates = lane_report.summarise(list(state.get("reports") or []))
     pages = rates["pages"]
     out = [
@@ -270,9 +281,12 @@ def _lanes(state: Mapping[str, Any], calls: Sequence[Mapping[str, Any]]) -> list
     lane2 = sum(c["pounds"] for c in calls if c["lane"] == "lane2")
     sample_cost = lane2 * sampled_only / len(second) if second else 0.0
     out.append(figure("cost_pounds.blind_sample", sample_cost, sampled_only, kind="total", of="sample-only pages"))
+    lost = sum(c["pounds"] for c in failed)
+    out.append(figure("cost_pounds.retries_and_failed", lost, len(failed), kind="total", of="charged calls"))
     source_pages = len(state.get("pages") or {}) if calls else 0
-    sonnet = sum(c["pounds"] for c in calls if c["lane"] == "lane2")
-    everything = sum(c["pounds"] for c in calls)
+    every = [*calls, *failed]  # each charge, answered or not
+    sonnet = sum(c["pounds"] for c in every if c["lane"] == "lane2")
+    everything = sum(c["pounds"] for c in every)
     for name, pounds in (("cost_per_1000_pages", everything), ("sonnet_cost_per_1000_pages", sonnet)):
         out.append(figure(name, pounds * 1000, source_pages, kind="rate", of="source pages"))
     return out
@@ -289,7 +303,7 @@ def _pages(state: Mapping[str, Any]) -> list[Figure]:
     for reason in ("no_fact", "unreadable", "struck", "not_asked", "conflict", "unresolved_after_escalation"):
         out.append(figure(f"regions_per_1000_pages.{reason}", regions[reason] * 1000, len(pages), kind="rate"))
     out.append(figure("identifiers_sent", state.get("leaked", 0), state.get("texts_sent", 0), kind="zero", of="texts"))
-    seconds = state.get("seconds", 0.0)
+    seconds = state.get("seconds") or 0.0  # None: a resumed or replayed run has no one session to time
     out.append(figure("time_to_complete_seconds", seconds, 1 if seconds else 0, kind="total", of="run"))
     out.append(figure("time_to_first_use", 0, 0))
     out.append(figure("capacity_simulation", 0, 0))
@@ -312,7 +326,13 @@ def _only(state: Mapping[str, Any], truth: Mapping[str, Any]) -> tuple[Mapping[s
     )
 
 
-def figures(state: Mapping[str, Any], calls: Sequence[Mapping[str, Any]], truth: Mapping[str, Any]) -> list[Figure]:
+def figures(
+    state: Mapping[str, Any],
+    calls: Sequence[Mapping[str, Any]],
+    truth: Mapping[str, Any],
+    *,
+    failed: Sequence[Mapping[str, Any]] = (),
+) -> list[Figure]:
     every = len(state.get("pages") or {})
     state, truth = _only(state, truth)
     return [
@@ -320,6 +340,6 @@ def figures(state: Mapping[str, Any], calls: Sequence[Mapping[str, Any]], truth:
         *_accuracy(state, truth),
         *_router(state, truth),
         *_sweep(state, truth),
-        *_lanes(state, calls),
+        *_lanes(state, calls, failed),
         *_pages(state),
     ]

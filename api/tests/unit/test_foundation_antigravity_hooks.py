@@ -193,8 +193,13 @@ def test_the_configured_commands_answer_from_the_agents_folder(checkout: Checkou
 
     for handler in (*pre["hooks"], *post["hooks"], *group["Stop"]):
         proc = subprocess.run(
-            handler["command"], shell=True, cwd=checkout.root / ".agents", input="{}",
-            capture_output=True, text=True, check=False,
+            handler["command"],
+            shell=True,
+            cwd=checkout.root / ".agents",
+            input="{}",
+            capture_output=True,
+            text=True,
+            check=False,
         )
         assert proc.returncode == 0, proc.stderr
         json.loads(proc.stdout)

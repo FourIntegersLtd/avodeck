@@ -69,4 +69,3 @@ def test_a_test_that_loops_for_ever_fails_by_name_and_says_where_it_was(tmp_path
     )
     assert run.returncode == 1, run.stdout + run.stderr
     assert "test_zz_stuck" in run.stdout and "while True" in run.stdout and "Timeout" in run.stdout
-

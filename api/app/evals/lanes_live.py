@@ -13,6 +13,10 @@ they say nothing about a live model's accuracy.
 Spend bounds: only T-07b and T-07s are ever sent; before each request the money spent, plus the most this one and
 every open one could cost, must fit the limit; the first request for each model, task and schema goes alone.
 
+Request refusals (a 4xx: an empty balance arrives as one) stop the run after `REFUSALS_IN_A_ROW`, or past
+`REFUSAL_SHARE` of the requests, and are asked again by --resume. A saved file is resumed once: FILE.resumed names
+the file that carried it on.
+
 FILE is one JSON object a line: a header, each answer as it arrives (requests as hashes), what the job stored, and
 the figures. A crash or a stop keeps every answer already paid for. FILE.spend notes each call before it is sent
 and what it was charged, so a call that never came back still counts. Only counts are printed (rule 6).
@@ -80,6 +84,8 @@ LANE_OF = {"claude-haiku-5-5": "lane1", "claude-sonnet-4-6": "lane2"}
 # This run samples more pages than the default, so that router recall has `lanes_report.MIN_SAMPLE` to stand on.
 QA_SAMPLE_RATE = "0.1"
 SEND_SEED = "lanes-live"
+REFUSALS_IN_A_ROW = 5
+REFUSAL_SHARE, REFUSAL_MINIMUM = 0.02, 100  # the share is looked at once this many requests are sent
 _OVERHEAD = 2000  # tokens the API adds for the tool and framing, generously
 _LANE_NUMBERS = {
     "INPUT_TPM": 10_000_000, "RPM": 1000, "CONCURRENCY": 50, "BURST": 50, "MAX_TOKENS_BATCH": 16000,
@@ -260,6 +266,38 @@ def spent_usd(out: Path) -> float:
     return carried + sum(calls.values())
 
 
+def resumed_path(saved: Path) -> Path:
+    return saved.with_name(saved.name + ".resumed")
+
+
+def check_not_resumed(saved: Path) -> None:
+    if resumed_path(saved).exists():
+        newer = resumed_path(saved).read_text().strip()
+        raise ValueError(f"{saved.name} was already resumed into {newer}: resume that one, or its spend is forgotten")
+
+
+def mark_resumed(saved: Path, newer: Path) -> None:
+    check_not_resumed(saved)
+    with resumed_path(saved).open("x") as marker:
+        marker.write(f"{newer}\n")
+
+
+def failed_charges(path: Path) -> list[dict[str, Any]]:
+    """What a saved run was charged for calls that gave no answer: {lane, pounds}."""
+    return [
+        {"lane": LANE_OF.get(x.get("model", "")), "pounds": x["charged_usd"] / USD_PER_GBP}
+        for x in read_lines(path)
+        if x.get("type") == "failed" and x.get("charged_usd")
+    ]
+
+
+def _unrecorded(path: Path, spent: float) -> float:
+    """Pounds the run at `path` spent that no line of it names: calls that never came back."""
+    named = sum(x.get("pounds", 0.0) for x in read_lines(path) if x.get("type") == "answer")
+    left = spent / USD_PER_GBP - named - sum(c["pounds"] for c in failed_charges(path))
+    return left if left > 1e-6 else 0.0
+
+
 # --- saved answers -----------------------------------------------------------------------------------
 
 _PAGE = re.compile(r"^=== PAGE (\d+) ===$", re.MULTILINE)
@@ -322,11 +360,15 @@ class Saved:
     """A saved run's answers: T-07b's page by page, anything else by the whole request. The nth ask of one gets
     the nth answer."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, resume: bool = False) -> None:
         self.answers: dict[str, list[tuple[Any, Usage, float]]] = collections.defaultdict(list)
         self.asked: collections.Counter[str] = collections.Counter()
         for record in read_lines(path):
-            refused = record.get("type") == "failed" and record.get("refused")
+            # A model's own refusal is its answer. A request it turned away is asked again by a resume; a replay,
+            # which asks nothing, reads it as the run did.
+            refused = record.get("type") == "failed" and (
+                record.get("refused") or (not resume and record.get("request_refused"))
+            )
             if record.get("type") != "answer" and not refused:
                 continue
             usage = Usage(**record["usage"])
@@ -440,6 +482,8 @@ class MeteredClient:
         self.texts: list[str] = []
         self.not_sent: collections.Counter[str] = collections.Counter()
         self.refused = 0
+        self.failed: list[dict[str, Any]] = []  # charged calls that gave no answer
+        self._sent = self._refusals = self._in_a_row = 0
         self._running = 0
         self._idle = asyncio.Event()
         self._idle.set()
@@ -511,6 +555,19 @@ class MeteredClient:
                     return await self._one(request, pair, first=True)
         return await self._one(request, pair, first=False)
 
+    def _note_failed(self, request: ModelRequest, charged: float) -> None:
+        if charged:
+            self.failed.append({"lane": LANE_OF[request.model_id], "pounds": charged / USD_PER_GBP})
+
+    def _may_go_on(self) -> bool:
+        """Count a request refusal. An empty balance refuses every page: stop while a resume can still ask them."""
+        self._refusals += 1
+        self._in_a_row += 1
+        share = self._sent >= REFUSAL_MINIMUM and self._refusals > REFUSAL_SHARE * self._sent
+        if self._in_a_row >= REFUSALS_IN_A_ROW or share:
+            self.meter.stopped = self.meter.stopped or "request_refusals"
+        return self.meter.stopped != "request_refusals"
+
     async def _halt(self) -> ModelResponse:
         await self._idle.wait()  # pausing the job cancels its other calls: let the paid ones finish and be saved
         raise ProcessingPaused("model_unavailable")
@@ -520,6 +577,7 @@ class MeteredClient:
         if not await self.meter.reserve(worst):
             return await self._halt()
         number = self.ledger.sent(worst) if self.ledger else 0
+        self._sent += 1
         call = _Call(first=first)
         token = _CALL.set(call)
         started = time.monotonic()
@@ -541,25 +599,44 @@ class MeteredClient:
             except (ModelRequestRefused, ModelUnavailable) as failure:
                 usage = call.usage or Usage()
                 charged = _charge(request, call, failure, worst)
-                stops = first or isinstance(failure, ModelUnavailable)
-                failed = {"type": "failed", **head, "failure": type(failure).__name__, "usage": asdict(usage)}
-                self.saver.write({**failed, "refused": not stops, "charged_usd": charged})
-                if first:
+                status = getattr(failure, "status", None)
+                unavailable = isinstance(failure, ModelUnavailable)
+                turned_away = not unavailable and status is not None and 400 <= status < 500
+                declined = getattr(failure, "error_code", None) == "refusal"  # the model's own stop reason
+                stops = unavailable or (first and turned_away)  # unknown model, bad key or bad parameter
+                # The provider's type and short code, never its message.
+                failed: dict[str, Any] = {"type": "failed", **head, "failure": type(failure).__name__}
+                failed.update({k: getattr(failure, k, None) for k in ("status", "error_type", "error_code")})
+                failed.update(
+                    usage=asdict(usage),
+                    refused=declined,
+                    request_refused=turned_away and not stops,
+                    charged_usd=charged,
+                )
+                self.saver.write(failed)
+                self._note_failed(request, charged)
+                if first and stops:
                     self.meter.stopped = "first_call_refused"
-                elif stops:
+                elif stops or (first and not turned_away and not declined):  # a first answer broke: the job's own
                     raise
-                else:  # one page the model would not answer fails alone, not the run
+                else:  # one page that got no answer fails alone, unless refusals pile up
+                    if declined:
+                        self._proven.add(pair)
+                        self._in_a_row = 0
                     self.refused += 1
-                    return _response(request, {}, usage)
+                    if not turned_away or self._may_go_on():
+                        return _response(request, {}, usage)
             except BaseException as failure:
                 charged = _charge(request, call, failure, worst)
                 self.saver.write({"type": "failed", **head, "failure": type(failure).__name__, "charged_usd": charged})
+                self._note_failed(request, charged)
                 raise
             else:
                 usage = call.usage or Usage(answer.input_tokens, answer.output_tokens)
                 seconds = call.seconds if call.seconds is not None else time.monotonic() - started
                 charged = cost_usd(request.model_id, usage)
                 self._proven.add(pair)
+                self._in_a_row = 0
                 record = {
                     **head,
                     "lane": LANE_OF[request.model_id],
@@ -605,11 +682,19 @@ class ReplayClient:
     def __init__(self, path: Path) -> None:
         self.saved = Saved(path)
         self.unanswered = 0
+        self._answered: set[int] = set()
+        self._missed: set[int] = set()
+
+    def never_asked(self) -> set[int]:
+        """This run's page numbers that no saved answer covers at all."""
+        return self._missed - self._answered
 
     async def invoke(self, request: ModelRequest) -> ModelResponse:
         served = self.saved.take(request, repeat=True)
         if served.missing is not None:  # a changed threshold asks something the run never paid for
             self.unanswered += 1
+            self._missed.update(no for no, _ in _blocks(served.missing))
+        self._answered.update(no for no, _ in served.pages)
         if served.found and (call := _CALL.get()):
             call.usage, call.seconds = served.usage, served.seconds
         return _response(request, served.output, served.usage)
@@ -633,6 +718,7 @@ class CommittedClient:
         shaped = pack.extraction_rules().span_shapes
         self.mandatory = pack.extraction_rules().mandatory_fields
         self.dated = {k for k, shape in shaped.items() if shape == "date_like"}
+        self.fields_of = {k["key"]: tuple(k["fields"]) for k in pack.fact_kinds()}
         self.text_fields = {
             k["key"]: [n for n, t in k["fields"].items() if t == "string" and f"{k['key']}.{n}" not in shaped]
             for k in pack.fact_kinds()
@@ -720,6 +806,9 @@ class CommittedClient:
                     made_of = elsewhere
                     fields = [f for f in fields if not taken.intersection(f["word_ids"])]
             taken.update(made_of)
+            parts, name_words = self.split(fact, made_of, words, order)
+            if parts:
+                fields = [f for f in fields if f["name"] not in {p["name"] for p in parts}] + parts
             used = {f["name"] for f in fields}
             for name in self.mandatory.get(fact["kind"], []):
                 if name in used:
@@ -729,14 +818,14 @@ class CommittedClient:
                     ids = _date_words(printed, order, made_of, given)
                 else:
                     spare = [w for w in made_of if w not in {w for f in fields for w in f["word_ids"]}]
-                    ids = spare or made_of
+                    ids = name_words or spare or made_of
                     if not any(c.isalpha() for w in ids for c in words[w]):  # figures alone name nothing
                         ids = runs(order, str((fact.get("fields") or {}).get(name) or "")) or ids
                 if ids:
                     fields.append({"name": name, "word_ids": ids})
                     used.add(name)
             rest = next((n for n in self.text_fields.get(fact["kind"], []) if n not in used), None)
-            if rest and set(made_of) - {w for f in fields for w in f["word_ids"]}:
+            if rest and not parts and set(made_of) - {w for f in fields for w in f["word_ids"]}:
                 fields.append({"name": rest, "word_ids": made_of})
             anchored = next((w for f in fields for w in f["word_ids"]), cited[0] if cited else None)
             if anchored is not None:
@@ -750,6 +839,34 @@ class CommittedClient:
         entries = [{**entry, "first_word_id": order[0], "last_word_id": order[-1]}] if order else []
         return {"page_no": number, "source_type": self.keys[original], "facts": facts, "entries": entries,
                 **{name: recorded.get(name) or [] for name in listed}}  # fmt: skip
+
+    def split(
+        self, fact: Mapping[str, Any], made_of: list[str], words: Mapping[str, str], order: Sequence[str]
+    ) -> tuple[list[dict[str, Any]], list[str] | None]:
+        """A recorded value as the schema asks for it: figure and unit, or name and strength, each in its field.
+        Returns the fields, and the words of the name printed before a figure (its nearest printing above it)."""
+        own = self.fields_of.get(fact["kind"], ())
+        figured = [n for n, w in enumerate(made_of) if any(c.isdigit() for c in words[w])]
+        if not figured or len(made_of) < 2:
+            return [], None
+        if {"value", "unit"} <= set(own) and figured[0] == 0:
+            name = next(iter(self.mandatory.get(fact["kind"], [])), "")
+            wanted = atoms(str((fact.get("fields") or {}).get(name) or ""))
+            above = order[: order.index(made_of[0])]
+            found = [
+                list(above[i:j])
+                for i in range(len(above))
+                for j in range(i + 1, min(i + 8, len(above)) + 1)
+                if wanted and [a for w in above[i:j] for a in atoms(words[w])] == wanted
+            ]
+            parts = [{"name": "value", "word_ids": made_of[:1]}, {"name": "unit", "word_ids": made_of[1:]}]
+            return parts, found[-1] if found else None
+        if "dose" in own and figured[0] > 0:
+            first, at = self.mandatory[fact["kind"]][0], figured[0]
+            if (fact.get("fields") or {}).get("dose"):  # the instructions are the dose: the name keeps the strength
+                return [{"name": first, "word_ids": made_of[: at + 1]}], None
+            return [{"name": first, "word_ids": made_of[:at]}, {"name": "dose", "word_ids": [made_of[at]]}], None
+        return [], None
 
 
 def _date_words(found: Sequence[Any], order: Sequence[str], record: Sequence[str], given: str) -> list[str]:
@@ -865,6 +982,15 @@ async def _stored(h: Any, numbers: Sequence[int]) -> dict[str, Any]:
     return {"pages": pages, "facts": facts, "reports": reports, "regions": regions}
 
 
+def _finished(reports: Sequence[Mapping[str, Any]]) -> set[int]:
+    """The pages a stopped run read to the end: not one still waiting for the second lane."""
+    return {
+        r["page"]
+        for r in reports
+        if not (r["lanes"] and r["lanes"][-1]["action"] == "escalate" and r["lanes"][-1]["lane"] == 1)
+    }
+
+
 def _truth(numbers: Sequence[int]) -> dict[str, Any]:
     wanted = set(numbers)
     pack = default_library().combine(*CODES)
@@ -917,6 +1043,7 @@ async def execute(
         wanted = len(pages) if pages is not None else before.get("pages")
         if before.get("mode") != mode or before.get("pages") != wanted or not ledger_path(resume).is_file():
             raise ValueError("--resume takes a saved run of the same kind and pages, with its .spend file beside it")
+        check_not_resumed(resume)
         carried = spent_usd(resume)
     cell = run_env(env, limit_usd=limit, pages=len(pages) if pages is not None else 900)
     settings = ai_settings(cell)
@@ -935,13 +1062,24 @@ async def execute(
     meter = Meter(math.inf if replay is not None else limit, spent=carried)  # a replay costs nothing
     saver = Saver(out)
     ledger = None if replay is not None else Ledger(out, carried)
-    client = MeteredClient(inner, meter, saver, ledger, resume=Saved(resume) if resume else None)
+    client = MeteredClient(inner, meter, saver, ledger, resume=Saved(resume, resume=True) if resume else None)
     saver.write(
         {"type": "header", "mode": mode, "pages": len(numbers),
          "limit_pounds": limit_pounds, "usd_per_gbp": USD_PER_GBP, "priced_on": PRICED_ON, "prices_usd": PRICES,
          "thresholds": {k: v for k, v in cell.items() if _THRESHOLDS.match(k)}}
     )  # fmt: skip
+    earlier = resume or replay
+    if earlier is not None:  # the charges of the run carried on, which gave no answer to serve
+        client.failed += failed_charges(earlier)
+        if lost := _unrecorded(earlier, carried if resume else spent_usd(earlier)):
+            client.failed.append({"lane": None, "pounds": lost})
+        for charge in client.failed:
+            model = next((m for m, lane in LANE_OF.items() if lane == charge["lane"]), "")
+            usd = charge["pounds"] * USD_PER_GBP
+            saver.write({"type": "failed", "model": model, "charged_usd": usd, "carried": True})
     try:
+        if resume is not None:
+            mark_resumed(resume, out)
         api_db = Database(scratch.api_dsn, max_size=10)
         await api_db.open()
         storage = await local_storage(scratch.auth_env)
@@ -995,14 +1133,15 @@ async def execute(
         recognise = default_library().combine(*CODES).identifier_recognisers()
         state.update(
             recorded=not paid,
-            seconds=round(seconds, 1),
+            seconds=None if resume or replay else round(seconds, 1),
             texts_sent=len(client.texts),
             leaked=sum(identifier_leaked([t], source.case, recognise) for t in client.texts),
         )
         unfinished = sorted(set(statuses.values()) - {"done"})
         stopped = meter.stopped or (f"job_{unfinished[0]}" if unfinished else None)
-        if stopped:  # only what was read is scored
-            state["read"] = sorted({r["page"] for r in state["reports"]})
+        skipped = {numbers[n - 1] for n in inner.never_asked()} if isinstance(inner, ReplayClient) else set()
+        if stopped or skipped:  # only what was read is scored
+            state["read"] = sorted(_finished(state["reports"]) - skipped)
         saver.write({"type": "state", **state})
         unanswered = getattr(inner, "unanswered", 0)
         stopped = stopped or ("unanswered_in_replay" if unanswered else None)
@@ -1012,9 +1151,10 @@ async def execute(
             "stopped": stopped,
             "spent_pounds": meter.spent / USD_PER_GBP if replay is None else 0.0,
             "unanswered": unanswered,
+            "pages_never_asked": len(skipped),
             "refused": client.refused,
             "not_sent": dict(client.not_sent),
-            "figures": lanes_report.figures(state, client.records, _truth(numbers)),
+            "figures": lanes_report.figures(state, client.records, _truth(numbers), failed=client.failed),
         }
         saver.write(report)
         return report
@@ -1059,6 +1199,8 @@ def command(args: argparse.Namespace, env: Mapping[str, str] | None) -> int:
             raise ValueError("the --replay file is not there")
         if args.resume and not (args.resume.is_file() and ledger_path(args.resume).is_file()):
             raise ValueError("the --resume file, or its .spend file, is not there")
+        if args.resume:
+            check_not_resumed(args.resume)
         scratch = _scratch_from(args.scratch_dir)
     except (ConfigError, ValueError) as problem:
         return refuse(str(problem))
@@ -1092,10 +1234,13 @@ def command(args: argparse.Namespace, env: Mapping[str, str] | None) -> int:
         why = str(report["stopped"])
         if report["unanswered"]:
             why += f", {report['unanswered']} requests had no saved answer"
+        if report["pages_never_asked"]:
+            why += f", {report['pages_never_asked']} pages never asked and not scored"
     print(lanes_report.render(report["figures"], partial=why))
     print(
         f"partial={report['partial']} stopped={report['stopped']} spent_pounds={report['spent_pounds']:.2f}"
-        f" unanswered={report['unanswered']} refused={report['refused']} not_sent={report['not_sent']}"
+        f" unanswered={report['unanswered']} pages_never_asked={report['pages_never_asked']}"
+        f" refused={report['refused']} not_sent={report['not_sent']}"
     )
     if not args.confirm_paid:
         print("Recorded answers say nothing about a live model's accuracy.")

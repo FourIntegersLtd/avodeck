@@ -466,9 +466,7 @@ class NobodyCouldUse(Answering):
 
 def unusable_answers(case: Case) -> None:
     configure(
-        ReportServices(
-            crypto=CRYPTO, storage=case.storage, reads=case.reads, kit=AiKit(cell(), NobodyCouldUse())
-        )
+        ReportServices(crypto=CRYPTO, storage=case.storage, reads=case.reads, kit=AiKit(cell(), NobodyCouldUse()))
     )
 
 
@@ -480,9 +478,7 @@ def opinion_screen_used(case: Case) -> None:
     )
 
 
-async def test_both_kinds_of_words_sent_are_said_when_both_were(
-    ready: Case, aconn: psycopg.AsyncConnection
-) -> None:
+async def test_both_kinds_of_words_sent_are_said_when_both_were(ready: Case, aconn: psycopg.AsyncConnection) -> None:
     """The opinion screen's check covers the opinion only; the report's check sent the written sections too."""
     forget_the_wording_checks(ready)
     opinion_screen_used(ready)
@@ -554,9 +550,7 @@ async def test_signing_is_refused_while_a_final_check_is_with_the_model(ready: C
             return await super().invoke(request)
 
     configure(
-        ReportServices(
-            crypto=CRYPTO, storage=ready.storage, reads=ready.reads, kit=AiKit(cell(), SigningMeanwhile())
-        )
+        ReportServices(crypto=CRYPTO, storage=ready.storage, reads=ready.reads, kit=AiKit(cell(), SigningMeanwhile()))
     )
     with anyio.fail_after(60):
         await ready.check()  # nothing changed: the run before it passed, and this one is with the model

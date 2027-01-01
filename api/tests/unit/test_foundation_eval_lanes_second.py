@@ -193,7 +193,7 @@ def test_a_charged_call_that_failed_is_in_the_cost_and_on_its_own_line() -> None
     usage = {"input": 1, "output": 1, "cache_read": 0, "cache_write": 0}
     calls = [{"lane": "lane2", "task": "T-07b", "usage": usage, "pounds": 1.0, "seconds": 1.0}]
     failed = [{"lane": "lane2", "pounds": 0.5}]
-    state = {"pages": {"1": {"words": []}}}
+    state: dict[str, Any] = {"pages": {"1": {"words": []}}}
     found = {f["name"]: f for f in lanes_report.figures(state, calls, {"facts": []}, failed=failed)}
     assert found["cost_pounds.retries_and_failed"]["part"] == 0.5
     assert found["cost_per_1000_pages"]["part"] == 1500 and found["sonnet_cost_per_1000_pages"]["part"] == 1500
