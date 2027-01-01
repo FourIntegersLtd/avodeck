@@ -139,4 +139,13 @@ describe("what the expert records", () => {
     renderAt(PATH);
     expect(await screen.findByText("Page image checked by you")).toBeInTheDocument();
   });
+
+  test("a refused check of a fact on a page that changed again says why", async () => {
+    const api = mockReader(launchPack, open({}));
+    api.verifyStatus = 409;
+    api.verifyCode = "new_information";
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Correct" }));
+    expect(await screen.findByText("New information found since you read this page. Please check it before using it")).toBeInTheDocument();
+  });
 });
