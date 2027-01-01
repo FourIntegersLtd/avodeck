@@ -49,8 +49,8 @@ async def test_the_recorded_run_fills_every_figure_and_replays_to_the_same_score
     assert not result["partial"], result["stopped"]
     found = named(result)
     for name in ("recall.blended", "precision.blended", "provenance", "source_type", "field_association",
-                 "recall.kind.prescription", "recall.kind.result", "rate.first_pass", "pages_failed", "identifiers_sent",
-                 "cost_per_1000_pages", "calls.lane1", "tokens_out.lane1"):  # fmt: skip
+                 "recall.kind.prescription", "recall.kind.result", "rate.first_pass", "pages_failed",
+                 "identifiers_sent", "cost_per_1000_pages", "calls.lane1", "tokens_out.lane1"):  # fmt: skip
         assert found[name]["whole"], name
     actions = set(default_library().combine(*CODES).extraction_rules().action_kinds)
     assert not [f for f in expected("facts.json") if f["kind"] in actions and f["page"] in subset_numbers()]
@@ -103,9 +103,7 @@ async def test_a_replay_that_asks_what_was_never_saved_is_partial(scratch: Scrat
     assert again["unanswered"] > 0 and again["partial"] and again["stopped"] == "unanswered_in_replay"
 
 
-async def test_a_run_stopped_half_way_and_resumed_scores_as_an_unbroken_one(
-    scratch: Scratch, tmp_path: Path
-) -> None:
+async def test_a_run_stopped_half_way_and_resumed_scores_as_an_unbroken_one(scratch: Scratch, tmp_path: Path) -> None:
     whole = await recorded(scratch, tmp_path / "whole.jsonl")
     half = whole["spent_pounds"] / 2
     stopped = await recorded(scratch, tmp_path / "half.jsonl", limit_pounds=half)
