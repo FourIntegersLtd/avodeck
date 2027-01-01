@@ -31,6 +31,7 @@ cleanup() {
   git -C "$REPO" worktree remove --force "$WORK/new" 2>/dev/null || true
 }
 trap cleanup EXIT
+trap 'echo "stopped at line $LINENO: see $OUT"' ERR
 
 say "trees: old=$OLD_REF new=$NEW_REF packages=${PACKAGES:-none}"
 git -C "$REPO" worktree add --detach -q "$WORK/old" "$OLD_REF"
@@ -74,6 +75,7 @@ run() {
 # The application connection strings are only for processes that are the application (never the test suites).
 app_env() { env DATABASE_URL="$TEST_DATABASE_URL" DATABASE_URL_DIRECT="$TEST_DATABASE_URL_DIRECT" "$@"; }
 helper() { local tree=$1; shift; run "$tree" app_env "$PY" "$REPO/scripts/rehearse_focus_upgrade.py" "$@"; }
+probe() { helper "$1" probe "$OUT/cases.json" "$2" 2>"$OUT/probe-$2.err" | tee "$OUT/probe-$2.txt"; }
 checks() { helper "$1" check "$OUT/cases.json" "$2" 2>"$OUT/check-$2.err" | tee "$OUT/check-$2.txt"; }
 
 # The environment CI gives the suites (scripts/local_api_env.sh).
@@ -102,6 +104,26 @@ gap_only() {
     "($(wc -l <"$OUT/still-$name.txt") fail on the matching schema too)"
 }
 
+# The statements an operator runs are read from the runbook, so what is rehearsed is what is written there.
+RUNBOOK=$WORK/runbook.md
+cp "$REPO/docs/runbooks/focus-obligations-go-live.md" "$RUNBOOK"
+runbook_sql() {
+  local found
+  found=$(awk -v mark="<!-- sql: $1 -->" '$0 == mark {on = 1; next} on && /^```$/ {exit} on && !/^```/' "$RUNBOOK")
+  [ -n "$found" ] || { echo "the runbook has no statement named $1" >&2; exit 1; }
+  printf '%s\n' "$found"
+}
+# Every read and every served version that stood before the upgrade, as one fingerprint.
+kept() {
+  sql -At -c "select 'reads ' || count(*) || ' ' || coalesce(md5(string_agg(concat_ws('|', id, case_id, page_id, person_id,
+      seq, at, dwell_seconds, counts_for_citing, via, prev_hash, hash), ',' order by id)), '-')
+      from app.page_reads where at <= '$SEEDED_AT'
+    union all select 'served versions ' || count(*) || ' ' || coalesce(md5(string_agg(v::text, ',' order by v.id)), '-')
+      from app.report_versions v where v.status = 'served'
+    union all select 'case chains broken ' || count(*) from app.cases c
+      where not app.page_reads_chain_ok(c.id) or not app.fact_verifications_chain_ok(c.id)"
+}
+
 reset_db() { (cd "$WORK/db" && supabase db reset --local) >"$OUT/reset.log" 2>&1 || { tail -20 "$OUT/reset.log"; exit 1; }; }
 # What is about to be merged: every forward migration in the new tree that the old one does not have.
 new_migrations=$(comm -13 <(ls "$WORK/old/supabase/migrations"/*.sql | xargs -n1 basename) \
@@ -117,8 +139,16 @@ say "seed on the old code and schema"
 reset_db
 helper old seed "$OUT/cases.json" 2>"$OUT/seed.err" | tee "$OUT/seed.txt" || { tail -30 "$OUT/seed.err"; exit 1; }
 
+SEEDED_AT=$(sql -At -c "select now()")
+kept | tee "$OUT/kept-before.txt"
+runbook_sql before | sql | tee "$OUT/before.txt"
+
+say "opening and reading pages: old code, old schema (today)"
+probe old today
 say "final checks: old code, old schema (today)"
 checks old today
+say "opening and reading pages: new code, old schema (services deployed before the migrations)"
+probe new new-code-old-schema
 say "final checks: new code, old schema (services deployed before the migrations)"
 checks new new-code-old-schema
 
@@ -151,27 +181,19 @@ done
 echo "rows: $(sql -At -c "select 'pages ' || (select count(*) from app.pages) || ', source versions ' ||
   (select count(*) from app.page_source_versions) || ', ledger rows ' || (select count(*) from app.case_review_ledgers)")"
 
+say "opening and reading pages: old code, new schema (migrations applied before the services are deployed)"
+probe old old-code-new-schema
+say "an old worker finishes a new case after the migrations"
+helper old late "$OUT/cases.json" 2>"$OUT/late.err" || { tail -30 "$OUT/late.err"; exit 1; }
 say "final checks: old code, new schema (migrations applied before the services are deployed)"
 checks old old-code-new-schema
+say "opening and reading pages: new code, new schema, before any reconciliation"
+probe new new-unreconciled
 say "final checks: new code, new schema, flag off, before any reconciliation"
 checks new new-unreconciled
 
 # --- reconciliation --------------------------------------------------------------------------------------------------
-waiting() {
-  sql -At -F ' ' <<'SQL'
-select count(*) filter (where p.n > 0 and not coalesce(r.ok, false)) as cases_still_waiting,
-       count(*) filter (where p.n > 0 and l.case_id is null) as with_pages_and_no_ledger_row,
-       count(*) filter (where p.n = 0 and l.case_id is null) as without_pages_and_no_ledger_row
-  from app.cases c
-  cross join lateral (select count(*) as n from app.pages p where p.bundle_id = c.bundle_id) p
-  left join app.case_review_ledgers l on l.case_id = c.id
-  left join lateral (select l.reconciled_at is not null and l.pages_reconciled = l.pages_total and not exists (
-       select 1 from app.jobs j where j.case_id = c.id and j.finished_at > l.reconciled_at and j.kind in
-       ('process_bundle','process_pages','reprocess_case','retry_unread_pages','extract_entries','score_focus')) as ok
-  ) r on true
- where c.status <> 'deleted';
-SQL
-}
+waiting() { runbook_sql waiting | sql; }
 names() {
   python3 -c 'import json,sys; print(",".join("(\x27%s\x27::uuid,\x27%s\x27)" % (c["case"], n) for n, c in json.load(open(sys.argv[1])).items()))' "$OUT/cases.json"
 }
@@ -195,35 +217,50 @@ worker() {
   helper "$1" work "$2" >>"$OUT/worker-$1.log" 2>&1 || { tail -30 "$OUT/worker-$1.log"; exit 1; }
 }
 
-say "reconciliation: before (cases waiting, with pages and no row, without pages and no row)"
+say "reconciliation: before"
 waiting
 say "the gap: the new code queues the jobs, an OLD worker that is still running takes them"
 sql -c "select app.pipeline_queue_review_reconcile('bulk', null) as jobs_queued"
 worker old 5
 ledgers
-echo "waiting: $(waiting)"
+waiting
 say "then the NEW worker runs its housekeeping"
-worker new 45
-echo "waiting: $(waiting)"
+worker new 5
+waiting
 echo "compare_copies jobs: $(sql -At -c "select count(*) from app.jobs where kind = 'compare_copies'")"
-say "recovery: touch the ledger rows that are still not initialised, then the new worker"
-sql -c "update app.case_review_ledgers set updated_at = now() where initialised_at is null"
-worker new 45
+say "the runbook's repair: cases an old worker took or finished in the gap, then the new worker"
+runbook_sql repair | psql "$DB_URL" -v ON_ERROR_STOP=1 -At
+worker new 5
 ledgers | tee "$OUT/ledgers.txt"
-echo "waiting: $(waiting)"
+waiting
 sql -At -c "select 'large case reconciliation job: ' || round(extract(epoch from (j.finished_at - j.started_at))::numeric, 1)
   || ' s' from app.jobs j join app.case_review_ledgers l on l.reconciled_job_id = j.id order by l.pages_total desc limit 1"
 sql -c "select origin, label_key, count(*) from app.page_review_obligations group by 1, 2 order by 1, 2"
 say "a second round changes nothing"
 before=$(sql -At -c "select count(*) from app.page_review_obligations")
-worker new 45
-echo "obligations $before -> $(sql -At -c "select count(*) from app.page_review_obligations"), waiting: $(waiting)"
+worker new 5
+echo "obligations $before -> $(sql -At -c "select count(*) from app.page_review_obligations")"
+waiting
+
+say "the repair again finds nothing to do"
+[ "$(runbook_sql repair | psql "$DB_URL" -v ON_ERROR_STOP=1 -At | tail -1)" = "INSERT 0 0" ] || { echo "the repair is not finished"; exit 1; }
+say "every read and served report that stood before the upgrade"
+kept | tee "$OUT/kept-after.txt"
+diff "$OUT/kept-before.txt" "$OUT/kept-after.txt" && echo "nothing lost, nothing changed"
+say "opening and reading pages: old API, new workers (workers deployed first)"
+probe old workers-first
+say "opening and reading pages: new code, reconciled"
+probe new reconciled
 
 # --- the three checks ------------------------------------------------------------------------------------------------
 say "final checks: new code, flag off"
 checks new flag-off
 say "final checks: new code, FOCUS_OBLIGATIONS=on"
-FOCUS_OBLIGATIONS=on checks new flag-on
+FOCUS_OBLIGATIONS=1 checks new flag-on
+say "the expert reads what the new check lists, then checks again"
+runbook_sql reread | sql
+helper new finish "$OUT/cases.json" 2>"$OUT/finish.err" | tee "$OUT/finish.txt"
+FOCUS_OBLIGATIONS=1 checks new flag-on-after-reading
 say "with the old path removed (P6a): what the obligations alone would say"
 # An obligation is open until its page's named expert has read that version (P1b adds the version to a read).
 if [ "$(sql -At -c "select count(*) from information_schema.columns where table_schema = 'app'
@@ -243,6 +280,10 @@ sql -c "with names(id, name) as (values $(names))
    left join app.page_review_obligations o on o.case_id = c.id and not exists
         (select 1 from app.page_review_dispositions d where d.obligation_id = o.id)
   group by n.name, l.reconciled_at, l.pages_reconciled, l.pages_total order by 1"
+
+say "stepping back: old code again, after reads that name a picture"
+probe old stepped-back
+checks old stepped-back
 
 if [ -z "${SKIP_TESTS:-}" ]; then
   say "gap: OLD code's tests on the NEW schema"

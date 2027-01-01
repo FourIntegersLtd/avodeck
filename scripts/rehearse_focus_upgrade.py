@@ -3,7 +3,10 @@ final check says. Local throwaway database only. Run from an `api/` directory (i
 `PYTHONPATH=.`. Prints case names, ids, counts and check keys, never page text.
 
     seed   STATE.json   create the cases (run on the `main` code and schema)
+    late   STATE.json   add the case an old worker finishes after the migrations (run on the `main` code)
+    probe  STATE.json LABEL  open and read pages through the API, and list the facts of pages already read
     check  STATE.json LABEL  run "Check my report" on every case with a signed-in named expert
+    finish STATE.json        read every page the small cases still have to read, and say which the screen hides
     work   SETTLE_SECONDS    the real job worker (local storage, no model) until no reconciliation job is waiting
 """
 
@@ -55,6 +58,8 @@ READING = (
 )
 PERIOD = {"issues": [], "terms": [], "period_start": "2025-01-01", "period_end": "2025-12-31"}
 LARGE_PAGES = int(os.environ.get("REHEARSE_LARGE_PAGES", "4000"))
+BULK_PAGES = int(os.environ.get("REHEARSE_BULK_PAGES", "40000"))  # read pages with no words, for the migrations' locks
+PICTURE = b"\xff\xd8\xff\xe0 made-up picture \xff\xd9"
 # Page number -> the entry's date: in the period (core), outside it (not core), none (core, undated).
 DATES = (date(2025, 3, 1), date(2019, 3, 1), None)
 
@@ -152,7 +157,7 @@ class Api:
 
     def client(self, session: SeededSession) -> httpx.AsyncClient:
         return httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=self.app),
+            transport=httpx.ASGITransport(app=self.app, raise_app_exceptions=False),  # a fault is a 500, as live
             base_url="https://test",
             headers={"origin": APP_ORIGIN, "cookie": cookie_header(session)},
             event_hooks={"request": [add_csrf]},
@@ -207,9 +212,12 @@ async def with_api(work: Any) -> None:
         await storage.aclose()
 
 
-async def seed_cases(state_path: str) -> None:
+async def seed_cases(state_path: str, *, late: bool = False) -> None:
     async def work(api: Api, seed: Seed, admin: Any, aconn: Any, storage: Any) -> None:
         cases: dict[str, dict[str, str]] = {}
+        if late:
+            with open(state_path) as f:
+                cases = json.load(f)
 
         async def sort_by_focus(case: uuid.UUID) -> None:
             """The focus sort the confirm queues, run as the worker runs it."""
@@ -253,6 +261,12 @@ async def seed_cases(state_path: str) -> None:
                         print(f"seed {name}: serve {served.status_code} {served.text[:200]}")
             return w
 
+        if late:
+            await ready("arrived_in_gap", focus=False, reads=0)
+            with open(state_path, "w") as out:
+                json.dump(cases, out)
+            return
+
         # Not started: no file yet.
         expert = seed.person()
         org = seed.org(kind="team", members={expert: "expert"})
@@ -282,9 +296,7 @@ async def seed_cases(state_path: str) -> None:
         w = await ready("closed", focus=False, reads=3, report="served")
         seed.case_status(w.case, "settled")
         w = await ready("deleted", focus=True, reads=1)
-        seed.case_status(w.case, "deleted") if False else admin.execute(
-            "update app.cases set status = 'withdrawn' where id = %s", (w.case,)
-        )
+        seed.case_status(w.case, "withdrawn")
         seed.case_status(w.case, "deleted")
 
         # Edge pages: a scan cut in two, a confirmed copy, an entry with no words and a page that failed to read.
@@ -305,6 +317,26 @@ async def seed_cases(state_path: str) -> None:
         await add_pages(aconn, w.case, [(failed, 8)], 4)
         admin.execute("update app.page_analysis set read_failure = 'ocr_failed' where page_id = %s", (failed,))
         await sort_by_focus(w.case)
+
+        # For `probe`: unread pages, one for each time it runs.
+        w = await ready("probed", focus=False, reads=0)
+        more = seed.document(w.case)
+        await add_pages(aconn, w.case, [(seed.page(w.case, more, n), n) for n in range(4, 11)], 4)
+
+        # Many read pages, each picture sent once: what the migrations copy and lock.
+        expert = seed.person()
+        case = seed.case(seed.org(kind="team", members={expert: "expert"}), expert, packs=COMBO.case_row())
+        admin.execute(
+            "insert into app.pages (bundle_id, document_id, bundle_page_no)"
+            " select c.bundle_id, %s, n from app.cases c, generate_series(1, %s) n where c.id = %s",
+            (seed.document(case), BULK_PAGES, case),
+        )
+        admin.execute(
+            "insert into app.page_pictures_served (page_id, person_id)"
+            " select p.id, %s from app.pages p join app.cases c on c.bundle_id = p.bundle_id where c.id = %s",
+            (expert, case),
+        )
+        record("bulk", case, expert)
 
         # The large case: every page with words and an entry, half of them read.
         w = await ready("large", focus=True, reads=3)
@@ -353,6 +385,76 @@ async def check_cases(state_path: str, label: str) -> None:
     await with_api(work)
 
 
+async def probe_cases(state_path: str, label: str) -> None:
+    """Status codes only. `probed`: open the first unread page, mark it read, list its facts. Others: open page 1 and
+    list its facts, which the expert read before the upgrade."""
+    with open(state_path) as f:
+        cases = json.load(f)
+
+    async def work(api: Api, seed: Seed, admin: Any, aconn: Any, storage: Any) -> None:
+        for name in ("probed", "arrived_in_gap", "read_full_focus_off", "on_hold", "closed", "large"):
+            if name not in cases:
+                continue
+            case = uuid.UUID(cases[name]["case"])
+            fresh = name in ("probed", "arrived_in_gap")
+            row = admin.execute(
+                "select p.id, p.bundle_page_no, p.image_path from app.pages p join app.cases c"
+                " on c.bundle_id = p.bundle_id where c.id = %s and (not %s or not exists"
+                " (select 1 from app.page_reads r where r.page_id = p.id)) order by p.bundle_page_no limit 1",
+                (case, fresh),
+            ).fetchone()
+            assert row is not None, f"{name}: no page left to open"
+            _, number, path = row
+            await storage.put(path, await CRYPTO.encrypt(aconn, case, PICTURE, purpose=path))
+            url = f"/v1/cases/{case}/pages/{number}"
+            async with api.client(SeededSession(**_session(cases[name]))) as client:
+                picture = await client.get(f"{url}/image")
+                steps = [f"open {picture.status_code}"]
+                if fresh:
+                    version = picture.headers.get("x-avodeck-page-version")
+                    if version:  # what a browser tab opened before the upgrade sends
+                        old_tab = await client.post(f"{url}/read", json={"dwell_seconds": 5})
+                        steps.append(f"read from an old tab {old_tab.status_code}")
+                    named = {"source_version_id": version} if version else {}
+                    done = await client.post(f"{url}/read", json={"dwell_seconds": 5, **named})
+                    steps.append(f"read {done.status_code}")
+                steps.append(f"facts {(await client.get(f'{url}/facts')).status_code}")
+            print(f"PROBE {label} {name}: {', '.join(steps)}")
+
+    await with_api(work)
+
+
+async def finish_cases(state_path: str) -> None:
+    """What the expert does when the new check lists pages: open and read each one. `hidden` counts the pages that say
+    they are read already, where the reading screen shows no "I've read this page" button."""
+    from app.core.contracts.review_obligations import open_obligations  # the new code only
+
+    with open(state_path) as f:
+        cases = json.load(f)
+
+    async def work(api: Api, seed: Seed, admin: Any, aconn: Any, storage: Any) -> None:
+        for name, c in cases.items():
+            case = uuid.UUID(c["case"])
+            owed = {o.page_no: o.page_id for o in await open_obligations(aconn, case)}
+            if not owed or len(owed) > 20:
+                continue
+            hidden = refused = 0
+            async with api.client(SeededSession(**_session(c))) as client:
+                for number, page in owed.items():
+                    path = paths.page_image_path(case, page)
+                    admin.execute("update app.pages set image_path = %s where id = %s", (path, page))
+                    await storage.put(path, await CRYPTO.encrypt(aconn, case, PICTURE, purpose=path))
+                    url = f"/v1/cases/{case}/pages/{number}"
+                    hidden += bool((await client.get(url)).json().get("read"))
+                    version = (await client.get(f"{url}/image")).headers.get("x-avodeck-page-version")
+                    done = await client.post(f"{url}/read", json={"dwell_seconds": 5, "source_version_id": version})
+                    refused += done.status_code != 200
+            left = len({o.page_id for o in await open_obligations(aconn, case)})
+            print(f"FINISH {name}: {len(owed)} pages to read, {hidden} hidden, {refused} refused, {left} left")
+
+    await with_api(work)
+
+
 WAITING = (
     "select count(*) from app.jobs where kind = 'compare_copies' and status in ('queued', 'running')"
     " and error_code is distinct from 'case_on_hold'"
@@ -381,11 +483,11 @@ async def work_jobs(settle: int) -> None:
         with wiring.use(services), psycopg.connect(ADMIN, autocommit=True) as admin:
             async with worker:
                 running = asyncio.create_task(worker.run(concurrency=4))
-                await asyncio.sleep(20)  # the first housekeeping round queues what is due
-                for _ in range(360):
+                await asyncio.sleep(10)  # a worker's first housekeeping round, at its start, queues what is due
+                for _ in range(1800):
                     if admin.execute(WAITING).fetchone()[0] == 0:
                         break
-                    await asyncio.sleep(5)
+                    await asyncio.sleep(1)
                 await asyncio.sleep(settle)
                 running.cancel()
                 await asyncio.gather(running, return_exceptions=True)
@@ -397,7 +499,11 @@ async def work_jobs(settle: int) -> None:
 if __name__ == "__main__":
     if sys.argv[1] == "work":
         asyncio.run(work_jobs(int(sys.argv[2])))
-    elif sys.argv[1] == "seed":
-        asyncio.run(seed_cases(sys.argv[2]))
+    elif sys.argv[1] in ("seed", "late"):
+        asyncio.run(seed_cases(sys.argv[2], late=sys.argv[1] == "late"))
+    elif sys.argv[1] == "finish":
+        asyncio.run(finish_cases(sys.argv[2]))
+    elif sys.argv[1] == "probe":
+        asyncio.run(probe_cases(sys.argv[2], sys.argv[3]))
     else:
         asyncio.run(check_cases(sys.argv[2], sys.argv[3]))
