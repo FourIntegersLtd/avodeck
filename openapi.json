@@ -17566,10 +17566,17 @@
             "minimum": 0.0,
             "title": "Dwell Seconds",
             "type": "integer"
+          },
+          "source_version_id": {
+            "description": "The version of the page picture that was shown (its ETag).",
+            "format": "uuid",
+            "title": "Source Version Id",
+            "type": "string"
           }
         },
         "required": [
-          "dwell_seconds"
+          "dwell_seconds",
+          "source_version_id"
         ],
         "title": "ReadIn",
         "type": "object"
@@ -17580,6 +17587,11 @@
             "format": "date-time",
             "title": "First Read At",
             "type": "string"
+          },
+          "page_changed": {
+            "description": "The page's picture has changed since the one that was read.",
+            "title": "Page Changed",
+            "type": "boolean"
           },
           "page_no": {
             "title": "Page No",
@@ -17593,7 +17605,8 @@
         "required": [
           "page_no",
           "read",
-          "first_read_at"
+          "first_read_at",
+          "page_changed"
         ],
         "title": "ReadOut",
         "type": "object"
