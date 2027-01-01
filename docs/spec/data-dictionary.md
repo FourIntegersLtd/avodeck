@@ -829,12 +829,13 @@ order by max(t.finished_at);
 | created_at | When |
 
 ### page_stage_results
-What the model readers did with each reading of a page. When a page's words are read again, or the expert asks for it to be extracted again, its rows are removed and the page is read afresh.
+What the model readers did with each reading of a page. When a page's words are read again, or the expert asks for it to be extracted again, the page counts one reading more and is read afresh: the earlier rows are kept, and no longer count.
 
 | Field | In plain words |
 |---|---|
 | page_id | The page |
 | stage / stage_version | Which step of reading ran, and which version of it |
+| reading | Which reading of the page the row belongs to; only the page's current one counts |
 | answer_ids | Which model answers it came from (ids only) |
 | failed / lane_reached | On the page's own row: whether no reader gave a usable answer, and the last one asked (0 for an empty page that went to none) |
 | lane / action / reasons / reason_groups | On a reader's row: which reader, whether its answer stood, and the codes for why not (a closed list, never words) |
@@ -859,6 +860,7 @@ What the model readers did with each reading of a page. When a page's words are 
 | Field | In plain words |
 |---|---|
 | pages.state | How far the computer has got with the page: cut, words found, facts found, checked over, or could not be processed |
+| pages.reading | How many times the page has been read afresh, counting from 1 (added by 0171) |
 | pages.state_reason / state_changed_at | Why it could not be processed (a code, seen by support), and when the state last changed |
 | cases.processing_state | How far the computer has got with the whole bundle (not the case's status) |
 | facts.occurrence_id / entry_anchor | Which line or row, and which entry, a fact came from (ids only) |

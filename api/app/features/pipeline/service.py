@@ -1285,11 +1285,13 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         if scope is None:
             await repo.reset_undone(conn, ctx.case_id)
         waiting = await repo.pages_to_extract(conn, ctx.case_id, first=first, last=last)
-        if not waiting:
-            return 0
-        pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
-        who = await services.identity(conn, ctx.case_id)
-        received = await repo.received_day(conn, ctx.case_id)  # a two-digit year is read back from it
+        if waiting:
+            pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
+            who = await services.identity(conn, ctx.case_id)
+            received = await repo.received_day(conn, ctx.case_id)  # a two-digit year is read back from it
+    if not waiting:
+        await _link_pages(ctx, services, scope)
+        return 0
     if services.kit is None:
         raise ProcessingPaused("model_unavailable")
     steplog.tap_usage(services.kit)
@@ -1606,6 +1608,14 @@ async def _suggest_quarantine(ctx: JobContext, services: PipelineServices) -> No
     if flagged:
         async with ctx.transaction() as conn:
             await repo.add_suggestions(conn, ctx.case_id, flagged, quarantine.REASON)
+
+
+async def _link_pages(ctx: JobContext, services: PipelineServices, scope: BatchScope | None = None) -> None:
+    """With the lanes on, the links over page breaks still to be made from what is stored; otherwise nothing."""
+    if services.kit is not None and services.kit.settings.lanes.enabled:
+        from app.features.pipeline import lane_extract  # it builds on this module
+
+        await lane_extract.link_stored(ctx, services, scope)
 
 
 async def _sort(ctx: JobContext, services: PipelineServices) -> None:
@@ -2067,6 +2077,7 @@ async def _tail(ctx: JobContext, services: PipelineServices) -> None:
         extracted = await repo.sort_batch_count(conn, ctx.job_id)
     if extracted:
         await ctx.progress(STEP_STARTS["sort"], step="sort", monotone=True)
+        await _link_pages(ctx, services)  # between two batches, which neither child may write
         await _suggest_quarantine(ctx, services)
     await _run_steps(ctx, services, STEPS[3:])
     await run_step(ctx, services, "embed")  # the children embedded their pages; this catches any left

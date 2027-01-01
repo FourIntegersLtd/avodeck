@@ -182,7 +182,7 @@ async def test_a_pause_stores_the_answers_already_received(
             f" join app.pages p on p.id = r.page_id where {bundle} and r.stage = 'lane1'",  # noqa: S608
             (cases[0],),
         ).fetchall()
-        assert found == [("escalate", ["refused_value"])]
+        assert [a for a, _ in found] == ["escalate"] and "refused_value" in found[0][1]
 
 
 # --- 4: a page break between two page batches --------------------------------------------------------
@@ -220,7 +220,7 @@ THREE = [
 
 def three(lane: int, page: wiring.Page) -> list[dict[str, Any]]:
     def own(**fields: str) -> dict[str, Any]:
-        found = page.fact("prescription", **fields)
+        found = page.fact("prescription", 0, **fields)
         return {**found, "entry_anchor": found["record_anchor"]}
 
     if "Amlodipine" in page.text:
@@ -391,7 +391,7 @@ async def test_with_the_flag_off_facts_carry_nothing_of_the_lanes(world: Opener)
             pages_ = wiring.pages_in(request.text)
             found = []
             for p in pages_:
-                fact = {
+                fact: dict[str, Any] = {
                     "kind": "result",
                     "clinician_role": None,
                     "fields": {},

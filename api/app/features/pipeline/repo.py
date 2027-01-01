@@ -10,10 +10,11 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from psycopg import AsyncConnection
+from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from app.core.config import CostGuard
-from app.core.contracts import fact_dates, record_entries
+from app.core.contracts import fact_dates, page_states, record_entries
 from app.core.contracts.fact_flags import flag_for_recheck
 from app.core.contracts.fact_values import open_value, seal_value, sealing_ready, value_columns
 from app.core.contracts.focus import READ_FOCUS, SCORE_FOCUS
@@ -314,7 +315,29 @@ async def settle_facts(
 async def forget_extraction(conn: AsyncConnection, page_ids: Sequence[uuid.UUID]) -> None:
     """The pages wait to be extracted, and what the lanes stored about their old reading no longer stands."""
     await conn.execute("update app.page_analysis set extracted_at = null where page_id = any(%s)", (list(page_ids),))
-    await conn.execute("delete from app.page_stage_results where page_id = any(%s)", (list(page_ids),))
+    await new_reading(conn, page_ids)
+
+
+async def new_reading(conn: AsyncConnection, page_ids: Sequence[uuid.UUID]) -> None:
+    """The lanes' stage results and open regions of these pages are superseded: the rows stay, the page counts one
+    reading more, and its regions are closed. A page the lanes stored nothing for is left untouched."""
+    cur = await conn.execute(
+        "select distinct p.id from app.pages p join app.page_stage_results r"
+        " on r.page_id = p.id and r.reading = p.reading where p.id = any(%s)",
+        (list(page_ids),),
+    )
+    stored = [r[0] for r in await cur.fetchall()]
+    if not stored:
+        return
+    await page_states.lock_bundle_revisions(conn)  # before any page row is locked
+    await conn.execute("update app.pages set reading = reading + 1 where id = any(%s)", (stored,))
+    cur = await conn.execute(
+        "update app.page_regions set superseded_at = now() where page_id = any(%s) and superseded_at is null"
+        " returning id",
+        (stored,),
+    )
+    if closed := [r[0] for r in await cur.fetchall()]:
+        await page_states.record_region_changes(conn, closed)
 
 
 async def document_to_read(conn: AsyncConnection, document_id: uuid.UUID) -> Document:
@@ -2086,7 +2109,7 @@ async def reset_unread(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.U
             " where page_id = any(%s)",
             (job_id, ids),
         )
-        await conn.execute("delete from app.page_stage_results where page_id = any(%s)", (ids,))
+        await new_reading(conn, ids)
     return len(ids)
 
 
@@ -2836,15 +2859,35 @@ async def previous_page_facts(conn: AsyncConnection, case_id: uuid.UUID, page_id
     return [HeldFact(*r) for r in await cur.fetchall()]
 
 
-async def following_anchored_pages(conn: AsyncConnection, page_ids: Sequence[uuid.UUID]) -> list[tuple[uuid.UUID, int]]:
-    """The pages that follow one of `page_ids` in its document and hold a fact with an entry anchor."""
+async def linkable_pages(
+    conn: AsyncConnection, case_id: uuid.UUID, *, first: int | None = None, last: int | None = None
+) -> list[tuple[uuid.UUID, int]]:
+    """The pages whose facts may continue an entry of the page before them in the same document: both hold a fact
+    with an entry anchor. In page order, within `first` to `last`."""
     cur = await conn.execute(
         "select q.id, q.bundle_page_no from app.pages p join app.pages q on q.document_id = p.document_id"
-        " and q.bundle_page_no = p.bundle_page_no + 1 where p.id = any(%s) and not q.quarantined"
-        " and exists (select 1 from app.facts f where f.page_id = q.id and f.entry_anchor is not null)",
-        (list(page_ids),),
+        " and q.bundle_page_no = p.bundle_page_no + 1 where not p.quarantined and not q.quarantined"
+        " and q.bundle_page_no between coalesce(%s, 0) and coalesce(%s, 2147483647)"
+        " and exists (select 1 from app.facts f where f.page_id = p.id and f.case_id = %s"
+        " and f.entry_anchor is not null and f.status <> 'rejected')"
+        " and exists (select 1 from app.facts f where f.page_id = q.id and f.case_id = %s"
+        " and f.entry_anchor is not null and f.status = 'suggested')"
+        " order by q.bundle_page_no",
+        (first, last, case_id, case_id),
     )
     return [(r[0], r[1]) for r in await cur.fetchall()]
+
+
+async def lane_result_rows(conn: AsyncConnection, case_id: uuid.UUID) -> list[dict[str, Any]]:
+    """The stage results of the current reading of each page of the case: what `lane_report.from_rows` takes."""
+    cur = await conn.cursor(row_factory=dict_row).execute(
+        "select r.*, r.reasons::text[] as reasons, r.reason_groups::text[] as reason_groups,"
+        " r.action::text as action from app.page_stage_results r join app.pages p on p.id = r.page_id"
+        " and p.reading = r.reading where p.bundle_id = (select bundle_id from app.cases where id = %s)"
+        " order by p.bundle_page_no, r.stage_version",
+        (case_id,),
+    )
+    return await cur.fetchall()
 
 
 async def anchored_facts(
@@ -2872,7 +2915,8 @@ async def page_states_of(conn: AsyncConnection, page_ids: Sequence[uuid.UUID]) -
 
 async def has_stage_result(conn: AsyncConnection, page_id: uuid.UUID, stage: str, version: int) -> bool:
     cur = await conn.execute(
-        "select 1 from app.page_stage_results where page_id = %s and stage = %s and stage_version = %s",
+        "select 1 from app.page_stage_results r join app.pages p on p.id = r.page_id and p.reading = r.reading"
+        " where r.page_id = %s and r.stage = %s and r.stage_version = %s",
         (page_id, stage, version),
     )
     return await cur.fetchone() is not None
@@ -2889,9 +2933,10 @@ async def add_page_result(
     lane_reached: int,
 ) -> None:
     await conn.execute(
-        "insert into app.page_stage_results (page_id, stage, stage_version, answer_ids, failed, lane_reached)"
-        " values (%s, %s, %s, %s, %s, %s) on conflict (page_id, stage, stage_version) do nothing",
-        (page_id, stage, version, list(answer_ids), failed, lane_reached),
+        "insert into app.page_stage_results (page_id, stage, stage_version, reading, answer_ids, failed, lane_reached)"
+        " select id, %s, %s, reading, %s, %s, %s from app.pages where id = %s"
+        " on conflict (page_id, stage, stage_version, reading) do nothing",
+        (stage, version, list(answer_ids), failed, lane_reached, page_id),
     )
 
 
@@ -2900,12 +2945,13 @@ async def add_lane_result(
 ) -> None:
     """One lane's line of the report (`lane_report`): counts, closed codes and ids only."""
     await conn.execute(
-        "insert into app.page_stage_results (page_id, stage, stage_version, lane, action, reasons, reason_groups,"
-        " facts, added, regions_raised, regions_open, sweep_recovered, sweep_answer_ids, flagged_word_ids)"
-        " values (%s, %s, %s, %s, %s, %s::app.lane_reason[], %s::app.lane_reason_group[], %s, %s, %s, %s, %s,"
-        " %s::uuid[], %s::text[]) on conflict (page_id, stage, stage_version) do nothing",
+        "insert into app.page_stage_results (page_id, stage, stage_version, reading, lane, action, reasons,"
+        " reason_groups, facts, added, regions_raised, regions_open, sweep_recovered, sweep_answer_ids,"
+        " flagged_word_ids)"
+        " select id, %s, %s, reading, %s, %s, %s::app.lane_reason[], %s::app.lane_reason_group[], %s, %s, %s, %s, %s,"
+        " %s::uuid[], %s::text[] from app.pages where id = %s"
+        " on conflict (page_id, stage, stage_version, reading) do nothing",
         (
-            page_id,
             stage,
             version,
             lane["lane"],
@@ -2919,6 +2965,7 @@ async def add_lane_result(
             lane["sweep_recovered"],
             lane["sweep_answer_ids"],
             lane["flagged"],
+            page_id,
         ),
     )
 
