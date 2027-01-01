@@ -56,7 +56,7 @@ archived ──reopen──▶ active (if not past delete_after)
 
 ### Page state (`pages.state`, ADR 0050, migration 0169)
 
-A new page is `cut`. Only the worker moves it (database trigger `pages_state_guard`); any move not listed, including to the same state, is refused. `state_reason` (`ocr_failed`, `extraction_failed`) is set exactly when the state is `failed`.
+A new page is `cut`. Only the worker moves it (database trigger `pages_state_guard`); any move not listed, including to the same state, is refused. The one exception is the migration role's own session (`app_migrator`, not a request or a job, nor a function it owns that they call), which the backfill in 0173 uses. `state_reason` (`ocr_failed`, `extraction_failed`) is set exactly when the state is `failed`.
 
 | From → to | When |
 |---|---|

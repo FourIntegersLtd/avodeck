@@ -127,9 +127,31 @@ $$;
 create trigger facts_resolution_guard before insert or update on app.facts
   for each row execute function app.facts_resolution_guard();
 
--- A job's fact write takes the revision lock before it locks any fact row, the order `resolve_fact` uses. Only for
--- a case processed progressively.
-create function app.facts_revision_lock() returns trigger
+-- The one order for a job: the revision lock of every live case on its bundle, in id order, before it locks any
+-- page, region or fact row. A sibling's job takes the same ones, so the two take turns.
+create function app.lock_bundle_revisions() returns void
+  language plpgsql
+  security definer
+  set search_path = ''
+as $$
+declare
+  the_case uuid;
+begin
+  for the_case in
+    select c.id from app.cases c
+     where c.bundle_id = (select j.bundle_id from app.cases j where j.id = app.current_job_case_id())
+       and c.status <> 'deleted'
+     order by c.id
+  loop
+    perform pg_advisory_xact_lock(hashtextextended('processing_revision:' || the_case::text, 0));
+  end loop;
+end
+$$;
+revoke all on function app.lock_bundle_revisions() from public, app_api, app_worker;
+grant execute on function app.lock_bundle_revisions() to app_worker;
+
+-- A job's page or fact write takes those locks before it locks any row. Only for a case processed progressively.
+create function app.job_revision_lock() returns trigger
   language plpgsql
   set search_path = ''
 as $$
@@ -137,13 +159,15 @@ begin
   if session_user = 'app_worker' and exists (
     select 1 from app.cases c where c.id = app.current_job_case_id() and c.processing_state is not null
   ) then
-    perform pg_advisory_xact_lock(hashtextextended('processing_revision:' || app.current_job_case_id()::text, 0));
+    perform app.lock_bundle_revisions();
   end if;
   return null;
 end
 $$;
 create trigger facts_revision_lock before insert or update on app.facts
-  for each statement execute function app.facts_revision_lock();
+  for each statement execute function app.job_revision_lock();
+create trigger pages_revision_lock before update on app.pages
+  for each statement execute function app.job_revision_lock();
 
 -- Processing revisions ---------------------------------------------------------------------------
 
@@ -199,10 +223,10 @@ begin
   if moves is null then
     return;
   end if;
+  perform app.lock_bundle_revisions();
   for the_case in
     select c.id from app.cases c where c.bundle_id = job_bundle and c.status <> 'deleted' order by c.id
   loop
-    perform pg_advisory_xact_lock(hashtextextended('processing_revision:' || the_case::text, 0));
     last_number := 0;
     last_hash := '';
     select r.number, r.hash into last_number, last_hash
@@ -243,10 +267,10 @@ begin
   if changes is null then
     return;
   end if;
+  perform app.lock_bundle_revisions();
   for the_case in
     select c.id from app.cases c where c.bundle_id = job_bundle and c.status <> 'deleted' order by c.id
   loop
-    perform pg_advisory_xact_lock(hashtextextended('processing_revision:' || the_case::text, 0));
     last_number := 0;
     last_hash := '';
     select r.number, r.hash into last_number, last_hash
