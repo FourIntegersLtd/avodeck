@@ -9,6 +9,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from app.core.contracts import review_obligations as contract
 from app.core.contracts.review_obligations import open_obligations
 from app.core.db import Database
 from app.core.packs import default_library
@@ -529,3 +530,163 @@ async def test_splitting_the_copy_leaves_the_halves_to_owe_once_the_page_kept_is
         await review_obligations.carry_to_split(conn, w.case_id, copy, halves)
     set_quarantine(w.admin, kept)
     assert await open_pages(w) == list(zip(halves, versions, strict=True))
+
+
+# Readings given to a page kept, through a split or a second confirmation ----------------------------------------
+
+
+async def transfer(w: World, page: uuid.UUID, kept: uuid.UUID) -> None:
+    async with w.job() as conn:
+        await review_obligations.transfer_duplicate(conn, w.case_id, page, kept)
+
+
+async def cut(w: World, page: uuid.UUID, first: int) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
+    """The page's two halves with their versions, not yet carried to."""
+    halves = w.halves(page, first, first + 1)
+    versions = [await w.version(h, "split:9", f"{first}{n}") for n, h in enumerate(halves)]
+    return halves, versions
+
+
+async def split(w: World, page: uuid.UUID, first: int) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
+    halves, versions = await cut(w, page, first)
+    async with w.job() as conn:
+        await review_obligations.carry_to_split(conn, w.case_id, page, halves)
+    return halves, versions
+
+
+def disposed(w: World, page: uuid.UUID) -> list[str | None]:
+    return [row[4] for row in obligations(w, page)]
+
+
+@pytest.mark.parametrize("removed_first", [False, True])
+async def test_a_reading_that_came_back_to_a_copy_follows_it_to_the_page_it_is_now_a_copy_of(
+    w: World, removed_first: bool
+) -> None:
+    (kept, copy, other), (_, copy_version, other_version) = await copies(w, 3)
+    await owe(w, copy, copy_version)
+    await give(w, copy, kept)
+    set_quarantine(w.admin, kept)
+    confirm_copy_again(w, copy, other)
+    if removed_first:
+        set_quarantine(w.admin, copy)
+    await transfer(w, copy, other)
+    await transfer(w, copy, other)  # a later run moves nothing more
+    set_quarantine(w.admin, copy)
+    assert await open_pages(w) == [(other, other_version)]
+    set_quarantine(w.admin, other)  # both removed: it is the copy's again once the copy is let back
+    set_quarantine(w.admin, copy, False)
+    assert await open_pages(w) == [(copy, copy_version)]
+
+
+@pytest.mark.parametrize("copy_split_first", [True, False])
+async def test_one_half_of_the_page_kept_read_does_not_settle_a_copy_that_is_split(
+    w: World, copy_split_first: bool
+) -> None:
+    (kept, copy), (_, copy_version) = await copies(w)
+    await owe(w, copy, copy_version)
+    await give(w, copy, kept)
+    undo_copy(w, copy)
+    if copy_split_first:
+        halves, versions = await split(w, copy, 6)
+    kept_halves, kept_versions = await split(w, kept, 4)
+    add_read(w.admin, w.case_id, kept_halves[0], w.expert, kept_versions[0])
+    if not copy_split_first:
+        halves, versions = await split(w, copy, 6)
+    set_quarantine(w.admin, kept_halves[1])
+    assert await open_pages(w) == list(zip(halves, versions, strict=True))
+
+
+async def test_both_halves_of_the_page_kept_read_settle_a_copy_split_afterwards(w: World) -> None:
+    (kept, copy), (_, copy_version) = await copies(w)
+    await owe(w, copy, copy_version)
+    await give(w, copy, kept)
+    undo_copy(w, copy)
+    kept_halves, kept_versions = await split(w, kept, 4)
+    for half, version in zip(kept_halves, kept_versions, strict=True):
+        add_read(w.admin, w.case_id, half, w.expert, version)
+    await split(w, copy, 6)
+    assert await open_pages(w) == []
+
+
+async def two_texts(w: World, page: uuid.UUID, version: uuid.UUID, entry: uuid.UUID | None) -> None:
+    """Two obligations that differ only by the words they were judged on."""
+    for words in ("zzalpha", "zzbeta"):
+        text = await w.text(page, words, event=f"ocr:{words}")
+        assert await owe(w, page, version, entry_id=entry, text_version_id=text) is not None
+
+
+@pytest.mark.parametrize("entry", [uuid.UUID(int=7), None])
+async def test_two_obligations_differing_only_by_text_both_leave_the_split_page(
+    w: World, entry: uuid.UUID | None
+) -> None:
+    page = w.pages[0]
+    await two_texts(w, page, await w.version(page), entry)
+    halves, versions = await split(w, page, 4)
+    assert await open_pages(w) == [(h, v) for h, v in zip(halves, versions, strict=True) for _ in range(2)]
+    assert disposed(w, page) == ["transferred", "transferred"]
+    async with w.job() as conn:
+        await review_obligations.carry_to_split(conn, w.case_id, page, halves)
+    assert [len(obligations(w, h)) for h in halves] == [2, 2]
+    for half, version in zip(halves, versions, strict=True):
+        add_read(w.admin, w.case_id, half, w.expert, version)
+    assert await open_pages(w) == []
+
+
+async def test_a_split_page_is_not_closed_over_a_half_whose_equal_was_disposed_of_unread(w: World) -> None:
+    page, elsewhere = w.pages[0], w.pages[1]
+    version = await w.version(page)
+    await owe(w, page, version)
+    halves, versions = await cut(w, page, 4)
+    gone = await owe(w, halves[0], versions[0])
+    there = await owe(w, elsewhere, await w.version(elsewhere))
+    w.admin.execute(
+        "insert into app.page_review_obligation_transfers (case_id, from_obligation_id, to_obligation_id, kind)"
+        " values (%s, %s, %s, 'transferred_to_duplicate')",
+        (w.case_id, gone, there),
+    )
+    w.admin.execute(
+        "insert into app.page_review_dispositions (obligation_id, case_id, kind) values (%s, %s, 'transferred')",
+        (gone, w.case_id),
+    )
+    async with w.job() as conn:
+        await review_obligations.carry_to_split(conn, w.case_id, page, halves)
+    assert len(obligations(w, halves[1])) == 1
+    (parent,) = obligations(w, page)
+    assert w.rows(
+        "select to_obligation_id from app.page_review_obligation_transfers"
+        " where case_id = %s and from_obligation_id = %s",
+        w.case_id,
+        parent[0],
+    ) == [(obligations(w, halves[1])[0][0],)]
+
+
+def count_ledger_loads(monkeypatch: pytest.MonkeyPatch) -> list[uuid.UUID]:
+    loads: list[uuid.UUID] = []
+    load = contract._ledger
+
+    async def counting(conn: psycopg.AsyncConnection, case_id: uuid.UUID) -> Any:
+        loads.append(case_id)
+        return await load(conn, case_id)
+
+    monkeypatch.setattr(contract, "_ledger", counting)
+    return loads
+
+
+@pytest.mark.parametrize(("given", "expected"), [(False, 0), (True, 1)])
+async def test_reconciling_several_split_pages_loads_the_ledger_at_most_once(
+    w: World, monkeypatch: pytest.MonkeyPatch, given: bool, expected: int
+) -> None:
+    (kept, copy, other), (_, copy_version, other_version) = await copies(w, 3)
+    await owe(w, copy, copy_version)
+    await owe(w, other, other_version, "ai_positive", label_key="zz_key", entry_id=uuid.uuid4())
+    if given:
+        await give(w, copy, kept)
+        await give(w, other, kept)
+    halves = [(await cut(w, page, first))[0] for page, first in ((copy, 4), (other, 6))]
+    loads = count_ledger_loads(monkeypatch)
+    for _ in range(2):  # the second run finds them carried already
+        loads.clear()
+        async with w.job() as conn:
+            await review_reconcile._splits(conn, w.case_id)
+        assert len(loads) == expected
+    assert all(obligations(w, half) for pair in halves for half in pair)

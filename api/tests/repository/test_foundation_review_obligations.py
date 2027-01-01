@@ -522,3 +522,35 @@ async def test_a_copy_with_no_picture_version_still_blocks(
     set_copy(admin, copy, original)
     set_quarantine(admin, original)
     assert [(o.page_id, o.source_version_id) for o in await open_for(api_db, case, expert)] == [(copy, version)]
+
+
+async def test_a_reading_passed_on_from_a_removed_original_is_not_asked_of_its_copies_too(
+    api_db: Database, admin: psycopg.Connection, seed: Seed
+) -> None:
+    """The first copy gave it to the original; it came back and went on to a third page. The original's other copy
+    is not asked for it as well."""
+    expert = seed.person()
+    case = seed.case(seed.org(members={expert: "owner"}), expert)
+    document = seed.document(case)
+    original, copy, third, other = (seed.page(case, document, n) for n in (1, 2, 3, 4))
+    versions = [new_page_version(admin, case, page) for page in (original, copy, third, other)]
+    given = owe(admin, case, copy, versions[1])
+    at_original = owe(admin, case, original, versions[0])
+    at_third = owe(admin, case, third, versions[2])
+    for to in (at_original, at_third):
+        admin.execute(
+            "insert into app.page_review_obligation_transfers (case_id, from_obligation_id, to_obligation_id, kind)"
+            " values (%s, %s, %s, 'transferred_to_duplicate')",
+            (case, given, to),
+        )
+    admin.execute(
+        "insert into app.page_review_dispositions (obligation_id, case_id, kind) values (%s, %s, 'transferred')",
+        (given, case),
+    )
+    set_copy(admin, other, original)
+    set_copy(admin, copy, third)
+    set_quarantine(admin, original)
+    set_quarantine(admin, copy)
+    assert [o.page_id for o in await open_for(api_db, case, expert)] == [third]
+    set_quarantine(admin, third)  # nowhere left that it went: the original's copy answers for it
+    assert [o.page_id for o in await open_for(api_db, case, expert)] == [other]
