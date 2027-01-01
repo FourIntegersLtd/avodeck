@@ -24,7 +24,7 @@ After upload, the expert gets a numbered, sorted bundle: every page read by OCR,
 ## Tables owned
 `ocr_words`, `missing_items`, `record_gaps`, `record_entries`, `instructing_party_requests`, `stage_timings` (how long each stage took; migration 0168). Writes the OCR/source/duplicate columns of `pages` and inserts `facts` with status `suggested` (contract owned by foundation).
 
-Page versions and review obligations (migrations 0180 to 0182, focused-review rebuild P1a): `page_source_versions`, `page_text_versions`, `page_review_obligations`, `page_review_obligation_transfers`, `page_review_dispositions`, `case_review_ledgers`.
+Page versions and review obligations (migrations 0180 to 0182, focused-review rebuild P1a): `page_source_versions`, `page_text_versions`, `page_review_obligations`, `page_review_obligation_transfers`, `page_review_dispositions`, `case_review_ledgers`. A case on hold is reconciled too, by the job `reconcile_review` (migration 0186), which only reconciles: the blind-read gate needs a page's words version, so its read pages would otherwise stay shut until the hold ends.
 
 Run identity (migration 0184, P2b): `focus_runs`, `focus_run_events` and `focus_run_results` say which run of the AI read asked what, with what, and over which text version. A changed configuration, an entry asked about again, or changed words on a page it answered about, starts a new run; nothing is ever overwritten and nothing from a run is shown.
 

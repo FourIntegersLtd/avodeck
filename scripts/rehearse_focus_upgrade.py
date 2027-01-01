@@ -456,7 +456,7 @@ async def finish_cases(state_path: str) -> None:
 
 
 WAITING = (
-    "select count(*) from app.jobs where kind = 'compare_copies' and status in ('queued', 'running')"
+    "select count(*) from app.jobs where kind in ('compare_copies', 'reconcile_review') and status in ('queued', 'running')"
     " and error_code is distinct from 'case_on_hold'"
 )
 

@@ -83,12 +83,16 @@ suite_env() {
   env REGION=uk DATABASE_URL="$TEST_DATABASE_URL" DATABASE_URL_DIRECT="$TEST_DATABASE_URL_DIRECT" \
     APP_ORIGIN="$APP_ORIGIN" "$@"
 }
-# suite <tree> <name>: that tree's whole API and worker suite against whatever schema the database holds.
+# suite <tree> <name> <folders>: that tree's tests that name what the migrations change (reads, receipts, page pictures
+# and facts, search words, AI reads), against whatever schema the database holds. No tracebacks: many are meant to fail.
+TOUCHED='page_reads|page_pictures_served|focus_terms|focus_ai_reads|/image"|/read"|/facts"|focus/(issues|terms|words|confirm)'
 suite() {
-  local tree=$1 name=$2
-  run "$tree" suite_env "$PY" -m pytest -q -p no:cacheprovider -n 4 --dist loadfile -m "not serial_db" \
+  local tree=$1 name=$2 files
+  shift 2
+  files=$(cd "$WORK/$tree/api" && grep -lrE --include='test_*.py' "$TOUCHED" "$@")
+  run "$tree" suite_env "$PY" -m pytest -q --tb=no -p no:cacheprovider -n 4 --dist loadfile -m "not serial_db" $files \
     >"$OUT/suite-$name.log" 2>&1 || true
-  run "$tree" suite_env "$PY" -m pytest -q -p no:cacheprovider -m serial_db >>"$OUT/suite-$name.log" 2>&1 || true
+  run "$tree" suite_env "$PY" -m pytest -q --tb=no -p no:cacheprovider -m serial_db $files >>"$OUT/suite-$name.log" 2>&1 || true
   sed -n 's/^\(FAILED\|ERROR\) \([^ ]*\).*/\2/p' "$OUT/suite-$name.log" | sort -u >"$OUT/failed-$name.txt"
   grep -E '^[0-9]+ (passed|failed)|^=.*(passed|failed)' "$OUT/suite-$name.log" || tail -3 "$OUT/suite-$name.log"
 }
@@ -97,11 +101,13 @@ gap_only() {
   local tree=$1 name=$2
   : >"$OUT/gap-$name.txt"
   [ -s "$OUT/failed-$name.txt" ] || { echo "gap $name: no failures"; return; }
-  run "$tree" suite_env "$PY" -m pytest -q -p no:cacheprovider -rfE $(cat "$OUT/failed-$name.txt") >"$OUT/rerun-$name.log" 2>&1 || true
+  run "$tree" suite_env "$PY" -m pytest -q --tb=no -p no:cacheprovider -n 4 --dist loadfile -rfE \
+    $(sed 's/::.*//' "$OUT/failed-$name.txt" | sort -u) >"$OUT/rerun-$name.log" 2>&1 || true
   sed -n 's/^\(FAILED\|ERROR\) \([^ ]*\).*/\2/p' "$OUT/rerun-$name.log" | sort -u >"$OUT/still-$name.txt"
   comm -23 "$OUT/failed-$name.txt" "$OUT/still-$name.txt" >"$OUT/gap-$name.txt"
   echo "gap $name: $(wc -l <"$OUT/gap-$name.txt") tests fail only because of the gap" \
-    "($(wc -l <"$OUT/still-$name.txt") fail on the matching schema too)"
+    "($(comm -12 "$OUT/failed-$name.txt" "$OUT/still-$name.txt" | wc -l) fail on the matching schema too), by file:"
+  sed 's/::.*//' "$OUT/gap-$name.txt" | sort | uniq -c | sort -rn
 }
 
 # The statements an operator runs are read from the runbook, so what is rehearsed is what is written there.
@@ -132,7 +138,7 @@ say "migrations to apply: $(echo $new_migrations)"
 
 if [ -z "${SKIP_TESTS:-}" ]; then
   say "gap: NEW code's tests on the OLD schema"
-  suite new new-code-old-schema
+  suite new new-code-old-schema tests/http
 fi
 
 say "seed on the old code and schema"
@@ -202,14 +208,14 @@ ledgers() {
     select n.name, c.status, c.on_hold, l.case_id is not null as row, l.reconciled_at is not null as reconciled,
            l.pages_total, l.pages_versioned, l.pages_reconciled,
            (select string_agg(j.status || coalesce(' ' || j.error_code, ''), ',') from app.jobs j
-             where j.case_id = c.id and j.kind = 'compare_copies') as jobs,
+             where j.case_id = c.id and j.kind in ('compare_copies', 'reconcile_review')) as jobs,
            (select count(*) from app.page_review_obligations o where o.case_id = c.id and not exists
              (select 1 from app.page_review_dispositions d where d.obligation_id = o.id)) as obligations
       from names n join app.cases c on c.id = n.id left join app.case_review_ledgers l on l.case_id = c.id
      order by n.name"
 }
 pending_jobs() {
-  sql -At -c "select count(*) from app.jobs where kind = 'compare_copies' and status in ('queued', 'running')
+  sql -At -c "select count(*) from app.jobs where kind in ('compare_copies', 'reconcile_review') and status in ('queued', 'running')
     and error_code is distinct from 'case_on_hold'"
 }
 # worker <old|new> <seconds to keep running after the queue is empty>
@@ -227,7 +233,7 @@ waiting
 say "then the NEW worker runs its housekeeping"
 worker new 5
 waiting
-echo "compare_copies jobs: $(sql -At -c "select count(*) from app.jobs where kind = 'compare_copies'")"
+echo "reconciliation jobs: $(sql -At -c "select count(*) from app.jobs where kind in ('compare_copies', 'reconcile_review')")"
 say "the runbook's repair: cases an old worker took or finished in the gap, then the new worker"
 runbook_sql repair | psql "$DB_URL" -v ON_ERROR_STOP=1 -At
 worker new 5
@@ -289,7 +295,7 @@ if [ -z "${SKIP_TESTS:-}" ]; then
   say "gap: OLD code's tests on the NEW schema"
   cp "$WORK/new/supabase/migrations"/*.sql "$WORK/db/supabase/migrations/"
   reset_db
-  suite old old-code-new-schema
+  suite old old-code-new-schema tests/http tests/repository
   gap_only new new-code-old-schema
   say "the same old tests on the old schema (what fails there is not the gap)"
   rm "$WORK/db/supabase/migrations"/*.sql

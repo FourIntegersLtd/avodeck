@@ -138,7 +138,7 @@ async def next_entry(
     `after` in the order the lists are sent in."""
     order = await reading_order(conn, case_id)
     read = await _read_pages(request, conn, case_id, scope.person_id)
-    mine = await _is_named_expert(conn, case_id, scope.person_id)
+    mine = await repo.is_named_expert(conn, case_id, scope.person_id)
     unread = next((e for e in order.going_on_from(after) if e.page_id not in read or (mine and e.to_read)), None)
     found = await _pile_entries(request, conn, case_id, scope.person_id, [unread]) if unread else []
     return NextEntryOut(status=order.status, entry=found[0] if found else None)
@@ -162,12 +162,6 @@ async def _read_pages(request: Request, conn: DbConn, case_id: uuid.UUID, person
     return await log.own_read_page_ids(conn, case_id, person_id)
 
 
-async def _is_named_expert(conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID) -> bool:
-    """Only their read ends an obligation."""
-    cur = await conn.execute("select 1 from app.cases where id = %s and named_expert_id = %s", (case_id, person_id))
-    return await cur.fetchone() is not None
-
-
 async def _pile_entries(
     request: Request, conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID, shown: list[PlacedEntry]
 ) -> list[PileEntry]:
@@ -176,7 +170,7 @@ async def _pile_entries(
     read = await _read_pages(request, conn, case_id, person_id)
     open_to = [e for e in shown if e.page_id in read]
     detail = await _detail(request, conn, case_id, open_to) if open_to else None
-    mine = bool(open_to) and await _is_named_expert(conn, case_id, person_id)
+    mine = bool(open_to) and await repo.is_named_expert(conn, case_id, person_id)
     return [
         PileEntry(
             id=e.id,

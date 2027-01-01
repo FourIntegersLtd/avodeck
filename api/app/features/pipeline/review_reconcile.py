@@ -263,7 +263,8 @@ async def _record(
     job_id: uuid.UUID | None,
 ) -> None:
     """The ledger row. Written only when something in it changes, or when a job other than the one it names has
-    finished since it was reconciled. `compare_copies` is the job that only reconciles, so its end is no such reason."""
+    finished since it was reconciled. `compare_copies` and `reconcile_review` are the jobs that reconcile by themselves,
+    so their end is no such reason."""
     reconciled = known and done == total
     await conn.execute(
         "insert into app.case_review_ledgers as l (case_id, initialised_at, reconciled_at, reconciled_job_id,"
@@ -280,7 +281,8 @@ async def _record(
         " or (l.reconciled_at is null) <> (excluded.reconciled_at is null)"
         " or (l.pages_total, l.pages_versioned, l.pages_reconciled)"
         " is distinct from (excluded.pages_total, excluded.pages_versioned, excluded.pages_reconciled)"
-        " or exists (select 1 from app.jobs j where j.case_id = l.case_id and j.kind <> 'compare_copies'"
+        " or exists (select 1 from app.jobs j where j.case_id = l.case_id"
+        " and j.kind not in ('compare_copies', 'reconcile_review')"
         " and j.id is distinct from l.reconciled_job_id and j.finished_at > l.reconciled_at)",
         {
             "case": case_id,

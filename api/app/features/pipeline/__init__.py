@@ -33,6 +33,7 @@ from app.features.pipeline.service import (
     EXTRACT_ENTRIES,
     PURGE_QUARANTINED,
     READ_PAGE_BATCH,
+    RECONCILE_REVIEW,
     REPAIR_FACT_DATES,
     REPROCESS_CASE,
     RETRY_UNREAD_PAGES,
@@ -44,6 +45,7 @@ from app.features.pipeline.service import (
     queue_page_text,
     queue_pages,
     read_page_batch,
+    reconcile_review,
     repair_fact_dates,
     reprocess_case,
     retry_unread_pages,
@@ -87,6 +89,7 @@ def register(registry: jobs.JobRegistry) -> None:
     registry.kind(REPROCESS_CASE)(reprocess_case)
     registry.kind(REPAIR_FACT_DATES)(repair_fact_dates)
     registry.kind(COMPARE_COPIES)(compare_copies)
+    registry.kind(RECONCILE_REVIEW, runs_on_hold=True)(reconcile_review)
 
     async def queue_copy_compares(conn: AsyncConnection) -> None:
         await repo.queue_copy_compares(conn, registry.queue_for(COMPARE_COPIES), os.environ.get("CODE_VERSION") or None)

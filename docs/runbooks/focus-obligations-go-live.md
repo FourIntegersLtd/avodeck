@@ -6,27 +6,27 @@ Run the SQL in the cell's database as its owner (the Supabase SQL editor). Each 
 
 ## Do not start until
 
-1. `main` is merged into `build/focus-obligations`. `main` has held pipeline v4 since 1 January 2027 and the two conflict in `bedrock_live.py`, `config.py`, `case_tables.py`, `service.py`, `case_rows.py`, one test and four documents. Failure modes F150 to F152 are used by both, so renumber one set.
+1. #521 (`sync/main-into-focus`) is merged into `build/focus-obligations`. It holds every package but P6a and P8, and `main` with pipeline v4.
 2. CI is green on that merge, and the rehearsal has passed on it:
    ```
    NEW_REF=origin/build/focus-obligations scripts/rehearse_focus_upgrade.sh
    ```
    Expect `nothing lost, nothing changed` and a last line starting `== done`. Needs Docker, the Supabase CLI, `psql` and Poetry. `SKIP_TESTS=1` leaves out the four test-suite runs.
-3. For step 6 only: P1e (`slice/b-read-after-upgrade`) is live. It gives back the button to read a page again, and reconciles cases on hold.
+3. P1e is in #521. It gives back the button to read a page again, and reconciles cases on hold (`reconcile_review`).
 
 ## Why this order
 
 | | What happens | Seen in the rehearsal |
 |---|---|---|
-| New code, old tables | **No page opens.** | Picture 500, marking read 422, facts 500, on every case |
-| Old code, new tables | Reading and signing work. Adding a search word or an issue fails until the new API is live: 0386 replaces the unique index the old statement names. | Pages 200; see "Tests in each gap" |
+| New code, old tables | **No page opens.** | Picture 500, marking read 422, facts 500, on every case; 708 tests fail |
+| Old code, new tables | Reading page by page and signing work. Until the new API is live, in focused review **an entry cannot be marked read** (the old code cannot write the new receipt), and **adding search words, rewording an issue or setting issues up fails** (0386 replaces the unique index the old statement names). | Pages 200; 83 of 1,603 tests fail |
 | New code, new tables, case not reconciled | Pages open and can be marked read, but **the suggestions on every page already read are shut** | Facts 423 on every case, flag off |
 | A case an **old** worker finished after the migrations | **Its pages do not open at all**, and nothing queues it | Picture 503 until the repair in step 4 |
 | An old worker takes the reconciliation jobs | They end `done` with nothing reconciled, and are not queued again | 14 of 14 such cases stayed waiting until the repair |
 | Old API, new workers, reconciled | Everything opens | Pages and facts 200 |
 | A browser tab opened before the new API | Marking a page read fails until the tab is reloaded | 422 |
 
-So: migrations, then workers, then reconcile, then the API and web app. Do it at a quiet time with no bundle being processed.
+So: migrations, then workers, then reconcile, then the API and web app. Do it at a quiet time with no bundle being processed, and go from step 2 to step 5 without a break: focused review is partly broken in between.
 
 ## 1. Before
 
@@ -52,22 +52,24 @@ gh run list --workflow deploy-migrations.yml --limit 1
 
 Expect `completed success` within a minute or so (the run for v4's 15 migrations took 34 s), and the dry-run step to list only the files the rehearsal names under "migrations to apply".
 
-Time each migration ran, so the longest it held its locks, on a local database with 44,054 pages (40,000 in one case), two runs:
+Time each migration ran, so the longest it held its locks, on a local database with 44,054 pages (40,000 in one case), four runs:
 
 | Migration | Ran for | What waits meanwhile |
 |---|---|---|
-| 0180 | 1.8 to 1.9 s | Writes to `cases` and `pages` |
-| 0250 | 1.1 to 1.2 s | Everything that touches `page_reads`, `pages` or `people`: reading, and most requests |
-| 0182 | 0.03 s | The AI read of entries (`focus_ai_reads`); writes to `cases` |
+| 0180 | 1.8 to 3.0 s | Writes to `cases` and `pages` |
+| 0250 | 1.1 to 1.7 s | Everything that touches `page_reads`, `pages` or `people`: reading, and most requests |
+| 0182 | 0.02 to 0.04 s | The AI read of entries (`focus_ai_reads`); writes to `cases` |
+| 0185 | 0.01 s | The AI read of entries (one run) |
+| 0186 | not timed: one row and one function | Nothing |
 | 0386 | 0.01 s | Search words (`focus_terms`) |
 | 0181, 0183, 0184 | 0.02 to 0.03 s each | Writes to `cases`, `pages`, `people`, `jobs`, `focus_versions` |
 | 9030, 9032, 9033 | under 0.01 s each | Nothing |
 
 The live database is a different size and machine, so expect the same order, not the same numbers.
 
-0180, 0181, 0182, 0184 and 0250 give up after waiting 3 s for a lock; run the workflow again, and it carries on from the one that stopped. **0183 and 0386 have no such limit**: if the run has not ended after 3 minutes, cancel it (`gh run cancel <id>`), wait for running jobs to end and run it again.
+0180, 0181, 0182, 0184, 0185, 0186 and 0250 give up after waiting 3 s for a lock; run the workflow again, and it carries on from the one that stopped. **0183 and 0386 have no such limit**: if the run has not ended after 3 minutes, cancel it (`gh run cancel <id>`), wait for running jobs to end and run it again.
 
-**Way back:** leave the tables. The old code works with them, except for adding search words. **0250 cannot be undone once one page has been read with the new code**: its down file refuses, because the read log is append-only.
+**Way back:** leave the tables. The old code works with them, except for the two focused-review faults in the table above, so do not stay here long. **0250 cannot be undone once one page has been read with the new code**: its down file refuses, because the read log is append-only.
 
 ## 3. Workers, at the build branch's commit
 
@@ -93,7 +95,8 @@ with states as (
   select c.id, c.on_hold, l.case_id is null as no_row,
          exists (select 1 from app.jobs j where j.case_id = c.id and j.status in ('queued', 'running', 'paused')
                   and j.kind in ('process_bundle', 'process_pages', 'reprocess_case', 'retry_unread_pages',
-                                 'extract_entries', 'score_focus', 'compare_copies')) as work_left,
+                                 'extract_entries', 'score_focus', 'compare_copies',
+                                 'reconcile_review')) as work_left,
          l.reconciled_at is not null and l.pages_reconciled = l.pages_total
            and not exists (select 1 from app.jobs j where j.case_id = c.id and j.id is distinct from l.reconciled_job_id
                             and j.finished_at > l.reconciled_at
@@ -111,7 +114,7 @@ select count(*) as cases_with_pages,
   from states;
 ```
 
-Expect `waiting_for_a_job` to fall to 0. In the rehearsal a 4,000-page case took 27 to 36 s; small cases were not timed; small cases took under a second each.
+Expect `waiting_for_a_job` to fall to 0. In the rehearsal a 4,000-page case took 27 to 41 s; small cases were not timed; small cases took under a second each.
 
 When it is 0, run the repair once. It queues the cases an old worker took or finished in between; the worker picks them up in its next housekeeping round. It changes nothing for a case that is complete or has a job waiting.
 
@@ -126,7 +129,8 @@ select c.id, count(*), 0, 0
  where c.status <> 'deleted'
    and not exists (select 1 from app.jobs j where j.case_id = c.id and j.status in ('queued', 'running', 'paused')
                     and j.kind in ('process_bundle', 'process_pages', 'reprocess_case', 'retry_unread_pages',
-                                   'extract_entries', 'score_focus', 'compare_copies'))
+                                   'extract_entries', 'score_focus', 'compare_copies',
+                                   'reconcile_review'))
  group by c.id, l.case_id, l.initialised_at
 having l.initialised_at is null
     or bool_or(not exists (select 1 from app.page_source_versions v
@@ -139,7 +143,7 @@ on conflict (case_id) do update
 
 Then count again, and repeat until the repair says `INSERT 0 0`. What may be left:
 
-- `waiting_on_hold`: without P1e the job waits until the hold ends, and until then the suggestions on that case's read pages are shut under the new API.
+- `waiting_on_hold`: falls to 0 like the others; a case on hold is reconciled by its own job, `reconcile_review`.
 - `waiting_other`: processing never finished (press "Try again" on the case), or focused review is on and the expert has not set the period to read in full.
 - `no_ledger_row` must be 0. A case with no pages has no row and is not counted; it gets one when its bundle is processed.
 
@@ -169,7 +173,7 @@ git checkout <merge commit> -- supabase/migrations
 git commit -m "revert: focused review's page obligations, tables kept"
 ```
 
-Open and merge that pull request. Reads made with the new code stay and still count; adding a search word fails again until the new code is back.
+Open and merge that pull request. Reads made with the new code stay and still count; the two focused-review faults of old code on the new tables come back with it.
 
 ## 6. Switch `FOCUS_OBLIGATIONS` on
 
@@ -225,11 +229,16 @@ Merge it only when all of these hold:
 
 ## What the rehearsal showed
 
-Two complete runs on 1 January 2027 without the test suites, `main` at `edf502d6` against the build branch with P1b, P1c, P1d and that `main` merged in:
+The last complete run, with the tests, was on 1 January 2027: `main` with pipeline v4 against #521 at `6153817a`. Two earlier complete runs on the packages merged by hand gave the same results. P1e was not in any of them: rehearse again once it is merged, and expect `0 hidden` on every `FINISH` line.
 
 - 17 cases before the upgrade and one finished in the gap: not started, processing, ready with focus on and off, part read, read in full, drafted, served, on hold, closed, deleted, pages cut in two and copied, 4,000 pages, and 40,000 bare pages.
 - All 2,024 reads and both served versions were the same before and after, and every case's log chain was sound.
 - 13 of 16 cases with pages were reconciled, 2,680 obligations. The rest: one on hold, one whose processing had failed, and the 40,000 bare pages, which have no words. A second round changed nothing.
 - Final checks gave the same answer in every gap and with the flag off. With it on, no case became able to sign; the two that could still can.
 
-**Tests in each gap:** being measured; this line is replaced with the result.
+**Tests in each gap.** Only the tests that name what the migrations change were run, each failure then checked against the matching tables:
+
+| | Failed only because of the gap | Mostly |
+|---|---|---|
+| New code, old tables (HTTP tests) | 708 | Opening, reading and checking pages, the timeline, search words, the final check |
+| Old code, new tables (HTTP and database tests) | 83 | Search words and issues; reading an entry; which pages were opened. Some write the old receipt table themselves, so they fail whatever the code does |
