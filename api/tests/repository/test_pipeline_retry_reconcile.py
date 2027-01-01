@@ -99,6 +99,36 @@ async def test_it_is_put_back_at_most_five_times(h: Harness, focus_on: None, kin
     assert (got.status_code, got.json()["error"]["code"]) == (409, "retry_limit")
 
 
+@pytest.mark.parametrize("older", ["process_bundle", "process_pages", "reprocess_case", "scan_document"])
+@pytest.mark.parametrize("kind", KINDS)
+async def test_try_again_on_a_stopped_reconcile_puts_back_that_job_alone(
+    h: Harness,  # noqa: F811
+    focus_on: None,  # noqa: F811
+    kind: str,
+    older: str,
+) -> None:
+    """An older failed job that reads pages can lead to paid model calls: the screen never showed it."""
+    await stale_basis(h)
+    old = await failed_job(h, older, "job_error")
+    h.admin.execute("update app.jobs set created_at = created_at - interval '1 day' where id = %s", (old,))
+    job = await failed_job(h, kind, "job_error")
+    assert (await followed(h))["id"] == str(job)
+    assert await retry(h) == {"requeued": 1}
+    assert (row(h, job)[0], row(h, old)[0]) == ("queued", "failed")
+
+
+async def test_try_again_on_a_failed_bundle_job_still_puts_back_every_failed_job(
+    h: Harness,  # noqa: F811
+    focus_on: None,  # noqa: F811
+) -> None:
+    await stale_basis(h)
+    compare = await failed_job(h, "compare_copies", "job_error")
+    bundle = await failed_job(h, "process_bundle", "job_error")
+    assert (await followed(h))["id"] == str(bundle)
+    assert await retry(h) == {"requeued": 2}
+    assert (row(h, compare)[0], row(h, bundle)[0]) == ("queued", "queued")
+
+
 async def test_an_old_failure_is_not_shown_once_the_case_is_reconciled(h: Harness) -> None:  # noqa: F811
     await read(h)
     await failed_job(h, "compare_copies", "job_error")
