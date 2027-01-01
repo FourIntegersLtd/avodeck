@@ -84,17 +84,21 @@ class Boto:
     def calls(self) -> int:
         return len(self.sent) + self.counted
 
+    def _note_environment(self) -> None:
+        self.environ += [k for k in os.environ if k.startswith(("DATABASE_URL", "SUPABASE_", "SENTRY_", "RESEND_"))]
+
     def converse(self, **params: Any) -> dict[str, Any]:
         with self._lock:
             self.sent.append(params)
             n = len(self.sent)
-            self.environ += [k for k in os.environ if k.startswith(("DATABASE_URL", "SUPABASE_", "SENTRY_", "RESEND_"))]
+            self._note_environment()
         found = self.behaviour(n, params) if self.behaviour else None
         return found if found is not None else _answer(params)
 
     def count_tokens(self, **params: Any) -> dict[str, Any]:
         with self._lock:
             self.counted += 1
+            self._note_environment()
         if self.count is not None:
             raise self.count
         return {"inputTokens": 900}
@@ -699,3 +703,24 @@ def test_a_429_and_a_cut_short_answer_in_a_burst_leave_a_usable_report(
     assert bench(out, env=cell_env(BEDROCK_SONNET_MODEL_ID=SONNET, **AWS_KEYS)) == 0
     outcomes = sorted(r["outcome"] for r in rows(out, "burst"))
     assert outcomes == ["429", *["accepted"] * (focus_benchmark.BURST - 2), "cut_short"]
+
+
+def test_a_model_lost_partway_is_incomplete_and_still_says_it_ran(
+    stand_in: Callable[..., Boto], tmp_path: Path
+) -> None:
+    def lost(n: int, params: dict[str, Any]) -> None:
+        if params["modelId"] == SONNET and n > 3:  # the cap probe and two arm requests are answered
+            raise _error("AccessDeniedException", 403)
+
+    stand_in(lost)
+    out = tmp_path / "b.json"
+
+    assert bench(out) == 1
+
+    found = report(out)
+    why = "the service does not offer it to this account"
+    assert found["partial"] is True and found["incomplete"] == f"sonnet: {why}"
+    assert found["models"]["sonnet"] == {"run": True, "family": "sonnet-5-6", "stopped": why}
+    assert len(rows(out, "arm")) == 3 and len(rows(out, "arm", "haiku")) == len(ARMS) * 2
+    table = out.with_suffix(".md").read_text()
+    assert f"sonnet: run, family sonnet-5-6, then stopped: {why}" in table
