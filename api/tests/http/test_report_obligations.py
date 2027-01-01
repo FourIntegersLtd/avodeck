@@ -269,6 +269,23 @@ async def test_a_quarantined_page_no_longer_blocks_signing_but_another_owed_page
     assert (await sign(client_for, ready)).status_code == 200
 
 
+@pytest.mark.usefixtures("on")
+async def test_undoing_a_quarantine_after_the_check_passed_refuses_signing(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    ledger(admin, ready)
+    owe(admin, ready, ready.pages[2])
+    set_quarantine(admin, ready.pages[2])
+    assert (await checked(steps))["passed"] is True
+    set_quarantine(admin, ready.pages[2], False)
+    refused = await sign(client_for, ready)
+    assert refused.status_code == 409 and code(refused) in {"final_check_needed", "final_check_failed"}, refused.text
+    assert unsigned(admin, ready)
+
+
 # (t) not reconciled ---------------------------------------------------------------------------------------------
 
 

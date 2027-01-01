@@ -14,6 +14,7 @@ from app.core.contracts.review_obligations import (
     ledger_state,
     obligation_history,
     open_obligations,
+    page_obligations,
     sign_off_counts,
 )
 from app.core.db import Database
@@ -21,7 +22,7 @@ from tests.repository.test_pipeline_review_ledger import h, read, storage  # noq
 from tests.repository.test_pipeline_support import Harness
 from tests.support.case_rows import CaseWorld, fill_every_case_table
 from tests.support.db import scope_for
-from tests.support.review_rows import add_read, new_page_version, owe, set_quarantine
+from tests.support.review_rows import add_read, give_to_copy, new_page_version, owe, set_quarantine
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -338,3 +339,42 @@ async def test_at_sign_off_a_quarantined_page_is_neither_open_nor_read_unless_it
     assert counts.open_pages == (3,)
     assert counts.read_by_origin == {"core": 1, "processing_exception": 0, "ai_positive": 0}
     assert {o.page_id for o in history if o.quarantined_at is not None} == {pages[0], pages[1], pages[3]}
+
+
+async def test_a_copy_that_owes_again_is_open_listed_and_not_counted_until_it_is_read(
+    api_db: Database, admin: psycopg.Connection, seed: Seed
+) -> None:
+    expert = seed.person()
+    case = seed.case(seed.org(members={expert: "owner"}), expert)
+    document = seed.document(case)
+    copy, kept = (seed.page(case, document, n) for n in (1, 2))
+    version, kept_version = (new_page_version(admin, case, page) for page in (copy, kept))
+    given = owe(admin, case, copy, version)
+    give_to_copy(admin, case, given, kept, kept_version)
+    set_quarantine(admin, kept)
+
+    async def seen() -> tuple[object, ...]:
+        async with api_db.request(scope_for(expert)) as conn:
+            counts = await sign_off_counts(conn, case)
+            record = next(o for o in await obligation_history(conn, case) if o.id == given)
+            return (
+                [(o.obligation_id, o.page_id) for o in await open_obligations(conn, case)],
+                [o.page_id for o in await page_obligations(conn, case, [copy])],
+                counts.open_pages,
+                counts.read_by_origin["core"],
+                record.came_back,
+                record.read_at is not None,
+            )
+
+    assert await seen() == ([(given, copy)], [copy], (1,), 0, True, False)
+    add_read(admin, case, copy, expert, version)
+    assert await seen() == ([], [copy], (), 1, True, True)
+    set_quarantine(admin, copy)  # read, then removed: as any page read and then removed
+    assert await seen() == ([], [copy], (), 1, True, True)
+    set_quarantine(admin, kept, False)  # the page kept has it again
+    assert await seen() == ([(await _only_open(api_db, case, expert), kept)], [], (2,), 0, False, True)
+
+
+async def _only_open(api_db: Database, case: uuid.UUID, person: uuid.UUID) -> uuid.UUID:
+    (found,) = await open_for(api_db, case, person)
+    return found.obligation_id

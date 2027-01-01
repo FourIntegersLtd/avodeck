@@ -85,6 +85,23 @@ def owe(
     )
 
 
+def give_to_copy(
+    admin: psycopg.Connection, case: uuid.UUID, old: uuid.UUID, page: uuid.UUID, version: uuid.UUID
+) -> uuid.UUID:
+    """`old` moved to the page kept, as the pipeline leaves a confirmed copy's obligation."""
+    made = owe(admin, case, page, version)
+    admin.execute(
+        "insert into app.page_review_obligation_transfers (case_id, from_obligation_id, to_obligation_id, kind)"
+        " values (%s, %s, %s, 'transferred_to_duplicate')",
+        (case, old, made),
+    )
+    admin.execute(
+        "insert into app.page_review_dispositions (obligation_id, case_id, kind) values (%s, %s, 'transferred')",
+        (old, case),
+    )
+    return made
+
+
 def set_quarantine(admin: psycopg.Connection, page: uuid.UUID, on: bool = True) -> None:
     """The page held as "not this person's record", or let back, as the quarantine writers leave `app.pages`."""
     admin.execute(

@@ -17,7 +17,7 @@ from tests.repository.test_pipeline_page_versions_support import World, make_wor
 from tests.support.db import scope_for
 from tests.support.focus import add_focus_version
 from tests.support.packs import FIXTURE
-from tests.support.review_rows import set_quarantine
+from tests.support.review_rows import add_read, set_quarantine
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -401,3 +401,131 @@ async def test_a_quarantined_page_confirmed_a_copy_still_carries_what_is_owed(w:
         assert await review_obligations.transfer_duplicate(conn, w.case_id, copy, kept) is True
     set_quarantine(w.admin, copy, False)
     assert [page for page, _ in await open_pages(w)] == [kept]
+
+
+# A copy gave its reading to the page kept, which was then removed unread: it is the copy's again ------------------
+
+
+async def copies(w: World, count: int = 2) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
+    """The first `count` pages with the same picture and words, and their versions."""
+    pages = w.pages[:count]
+    versions = []
+    for page in pages:
+        versions.append(await w.version(page, "ingest:1", "a"))
+        await w.text(page, "zzalpha")
+    return pages, versions
+
+
+async def give(w: World, page: uuid.UUID, kept: uuid.UUID) -> None:
+    confirm_copy_again(w, page, kept)
+    async with w.job() as conn:
+        assert await review_obligations.transfer_duplicate(conn, w.case_id, page, kept) is True
+
+
+def confirm_copy_again(w: World, page: uuid.UUID, of: uuid.UUID) -> None:
+    w.admin.execute("update app.pages set duplicate_of_page_id = %s where id = %s", (of, page))
+    w.admin.execute(
+        "insert into app.page_analysis (page_id, bundle_id, duplicate_status)"
+        " select id, bundle_id, 'confirmed' from app.pages where id = %s"
+        " on conflict (page_id) do update set duplicate_status = 'confirmed'",
+        (page,),
+    )
+
+
+def undo_copy(w: World, page: uuid.UUID) -> None:
+    w.admin.execute("update app.page_analysis set duplicate_status = 'kept' where page_id = %s", (page,))
+    w.admin.execute("update app.pages set duplicate_of_page_id = null where id = %s", (page,))
+
+
+@pytest.mark.parametrize("undone", [False, True])
+async def test_the_copy_owes_again_while_the_page_kept_is_removed_unread(w: World, undone: bool) -> None:
+    (kept, copy), (kept_version, copy_version) = await copies(w)
+    await owe(w, copy, copy_version, "ai_positive", label_key="zz_key")
+    await give(w, copy, kept)
+    if undone:
+        undo_copy(w, copy)
+    assert await open_pages(w) == [(kept, kept_version)]
+    set_quarantine(w.admin, kept)
+    assert await open_pages(w) == [(copy, copy_version)]
+    assert await owe(w, copy, copy_version, "ai_positive", label_key="zz_key") is None  # its own row stays ended
+    assert await open_pages(w) == [(copy, copy_version)]
+    set_quarantine(w.admin, copy)
+    assert await open_pages(w) == []
+    set_quarantine(w.admin, copy, False)
+    set_quarantine(w.admin, kept, False)
+    assert await open_pages(w) == [(kept, kept_version)]
+
+
+async def test_a_read_of_the_page_kept_or_of_the_copy_settles_it(w: World) -> None:
+    (kept, copy), (kept_version, copy_version) = await copies(w)
+    await owe(w, copy, copy_version)
+    await give(w, copy, kept)
+    set_quarantine(w.admin, kept)
+    add_read(w.admin, w.case_id, copy, w.expert, copy_version)
+    assert await open_pages(w) == []
+
+
+async def test_a_page_kept_that_was_read_before_it_was_removed_asks_nothing_of_the_copy(w: World) -> None:
+    (kept, copy), (kept_version, copy_version) = await copies(w)
+    await owe(w, copy, copy_version)
+    await give(w, copy, kept)
+    add_read(w.admin, w.case_id, kept, w.expert, kept_version)
+    set_quarantine(w.admin, kept)
+    assert await open_pages(w) == []
+
+
+async def test_down_a_chain_of_copies_the_nearest_page_not_removed_owes(w: World) -> None:
+    (last, middle, first), (_, middle_version, first_version) = await copies(w, 3)
+    await owe(w, first, first_version)
+    await give(w, first, middle)
+    await give(w, middle, last)
+    set_quarantine(w.admin, last)
+    assert await open_pages(w) == [(middle, middle_version)]
+    set_quarantine(w.admin, middle)
+    assert await open_pages(w) == [(first, first_version)]
+
+
+async def test_a_new_picture_of_the_page_kept_before_it_is_removed(w: World) -> None:
+    (kept, copy), (_, copy_version) = await copies(w)
+    await owe(w, copy, copy_version)
+    await give(w, copy, kept)
+    new = await w.version(kept, "straighten:2", "b")
+    assert await open_pages(w) == [(kept, new)]
+    set_quarantine(w.admin, kept)
+    assert await open_pages(w) == [(copy, copy_version)]
+
+
+async def test_a_new_picture_of_the_copy_before_the_page_kept_is_removed(w: World) -> None:
+    (kept, copy), (_, copy_version) = await copies(w)
+    await owe(w, copy, copy_version)
+    await give(w, copy, kept)
+    undo_copy(w, copy)
+    new = await w.version(copy, "straighten:2", "b")
+    set_quarantine(w.admin, kept)
+    assert await open_pages(w) == [(copy, new)]
+    add_read(w.admin, w.case_id, copy, w.expert, new)
+    assert await open_pages(w) == []
+
+
+async def test_a_copy_confirmed_again_of_another_page_while_it_owes_still_owes(w: World) -> None:
+    (kept, copy, other), (_, copy_version, _) = await copies(w, 3)
+    await owe(w, copy, copy_version)
+    await give(w, copy, kept)
+    set_quarantine(w.admin, kept)
+    confirm_copy_again(w, copy, other)
+    async with w.job() as conn:
+        await review_obligations.transfer_duplicate(conn, w.case_id, copy, other)
+    assert await open_pages(w) == [(copy, copy_version)]
+
+
+async def test_splitting_the_copy_leaves_the_halves_to_owe_once_the_page_kept_is_removed(w: World) -> None:
+    (kept, copy), (kept_version, copy_version) = await copies(w)
+    await owe(w, copy, copy_version)
+    await give(w, copy, kept)
+    undo_copy(w, copy)
+    halves = w.halves(copy, 4, 5)
+    versions = [await w.version(h, "split:9", str(n)) for n, h in enumerate(halves)]
+    async with w.job() as conn:
+        await review_obligations.carry_to_split(conn, w.case_id, copy, halves)
+    set_quarantine(w.admin, kept)
+    assert await open_pages(w) == list(zip(halves, versions, strict=True))
