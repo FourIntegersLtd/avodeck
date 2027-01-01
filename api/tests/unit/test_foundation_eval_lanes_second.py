@@ -69,6 +69,18 @@ def test_a_wrong_answer_in_split_fields_is_not(found: dict[str, Any], wanted: di
     assert not matched(found, wanted)
 
 
+def test_the_printed_words_alone_are_enough_when_the_value_says_more_than_the_page() -> None:
+    wanted = gold("Zz attendance: Zz injury", "Zz injury", "letter")
+    assert matched(got("letter", specialty="Zz injury", date="3 Mar 2019"), wanted)
+    assert not matched(got("letter", specialty="Zz"), wanted)
+
+
+def test_a_percentage_carries_its_own_unit_so_the_form_after_it_may_be_left() -> None:
+    wanted = gold("Zzdrug 1% cream", "Zzdrug 1% cream", "prescription")
+    assert matched(got("prescription", drug="Zzdrug", dose="1%"), wanted)
+    assert not matched(got("prescription", drug="Zzdrug", dose="2%"), wanted)
+
+
 def test_the_kind_and_page_must_still_agree() -> None:
     found = got(test="MCV", value="87", unit="fL")
     assert not matched({**found, "page": 2}, MCV) and not matched({**found, "kind": "examination"}, MCV)
