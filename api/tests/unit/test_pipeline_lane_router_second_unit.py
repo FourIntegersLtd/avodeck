@@ -19,7 +19,7 @@ import pytest
 from app.core.config import LaneConfig, LaneSettings
 from app.core.packs import default_library
 from app.evals import miss_profile, recorded_run
-from app.features.pipeline import lane_extract, lane_rules, lanes, occurrences, repo, steplog, sweep_ask
+from app.features.pipeline import lane_extract, lane_rules, lanes, merge, occurrences, repo, steplog, sweep_ask
 from app.features.pipeline.lane_types import FieldValue, PageWord, PointedFact
 from tests.support.packs import LAUNCH
 from tests.unit.test_pipeline_lane_router_fixes_unit import pointed, words_of
@@ -43,6 +43,7 @@ def run_of(monkeypatch: pytest.MonkeyPatch) -> lane_extract._Run:
     pack = pack_of()
     run = object.__new__(lane_extract._Run)
     run.pack, run.rules = pack, lane_rules.adapt(pack.extraction_rules())
+    run.date_of = merge.date_reader(pack)
     run.config = LaneSettings(enabled=True, lanes={1: LaneConfig(1, "anthropic.claude-test-v1:0", 5)})
     for name, value in (("ctx", SimpleNamespace(case_id=uuid.uuid4())), ("received", dt.date(2025, 1, 1)),
                         ("paused", None), ("who", SimpleNamespace(dates_of_birth=(), names=()))):  # fmt: skip

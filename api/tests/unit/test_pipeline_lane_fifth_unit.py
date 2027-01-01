@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from app.features.pipeline import lane_extract, repo, service
+from app.features.pipeline import lane_extract, merge, repo, service
 from app.features.pipeline.lane_types import PointedFact
 from tests.unit.test_pipeline_lane_fourth_unit import MORE, RULES, TEXTS, held, new
 
@@ -17,7 +17,7 @@ GONE = {"test": ["x1"]}
 
 def claim(old: list[repo.HeldFact], fact: PointedFact) -> tuple[bool, set[int]]:
     matched: set[int] = set()
-    run: Any = SimpleNamespace(rules=RULES)
+    run: Any = SimpleNamespace(rules=RULES, date_of=merge.as_text)
     return bool(lane_extract._Run.already_held(run, fact, old, TEXTS, matched)), matched
 
 

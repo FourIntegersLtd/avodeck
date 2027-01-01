@@ -5,10 +5,10 @@ the kind is on both or neither, with equal values; where neither has one, their 
 compared as provenance compares them (`atoms`) plus their signs, never corrected. So "same record" is a plain
 key. Shared words never make two sound facts one.
 
-A faulted record (incomplete, or a field refused) gives way to a sound one of its kind that cites all its words
-and differs in no field both give: nothing printed is lost. If more than one would take it, it is kept. Merging in
-steps gives what merging at once gives, except that a faulted record already gone does not come back when a second
-sound one that cites its words arrives. A merged
+A faulted record (incomplete, or a field refused) gives way to the one sound record of its kind and occurrence
+that cites all its words, unless the two show they differ (`_takes`), its words are only ones others share, or
+faulted records bound for that one disagree. When in doubt both stay. Merging in steps gives what merging at once
+gives, except that a faulted record already gone does not come back. A merged
 fact's `value` is still its earliest answer's: the caller, which has the page text, rebuilds it from `word_ids`.
 Pure: no database, model call, clock or logging.
 """
@@ -19,7 +19,8 @@ import datetime as dt
 import unicodedata
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Protocol
+from itertools import combinations
+from typing import NamedTuple, Protocol
 
 from app.core.ai.provenance import atoms, without_ignorable
 from app.core.packs import MergedPack
@@ -43,7 +44,7 @@ class MergedPage:
     possible_duplicates: tuple[tuple[int, int], ...] = ()
 
 
-DateOf = Callable[[str, str, str], dt.date | None]
+DateOf = Callable[[str, str, str], "_Dated | None"]
 """(kind, field, value) to the one date a date field's value gives, or None to compare it as text."""
 
 _ROLE = "clinician_role"
@@ -57,24 +58,29 @@ def _marks(value: str) -> str:
     return "".join(c for c in marks if c not in _PUNCTUATION).replace("<=", "≤").replace(">=", "≥")
 
 
-def as_text(kind: str, name: str, value: str) -> dt.date | None:
+class _Dated(NamedTuple):
+    day: dt.date
+    rest: Hashable  # the words beside the date: "am" and "pm" are two readings
+
+
+def as_text(kind: str, name: str, value: str) -> _Dated | None:
     return None
 
 
 def date_reader(pack: MergedPack) -> DateOf:
-    """Reads the pack's date fields. A value is a date only when it holds exactly one, in full and unambiguous, and
-    no other number: a time of day or a second date may tell two facts apart."""
+    """Reads the pack's date fields. A value is a date only when it holds exactly one, in full and unambiguous. Every
+    other word stays part of it: packs list no date labels, so none is passed over."""
     fields = {(k["key"], n) for k in pack.fact_kinds() for n, t in k.get("fields", {}).items() if t == "date"}
 
-    def read(kind: str, name: str, value: str) -> dt.date | None:
+    def read(kind: str, name: str, value: str) -> _Dated | None:
         if (kind, name) not in fields:
             return None
         words = [(str(i), text) for i, text in enumerate(value.split())]
         found = dates.find(words, pack)
         if len(found) != 1 or found[0].ambiguous:
             return None
-        rest = (text for i, text in words if i not in found[0].word_ids)
-        return None if any(c.isdigit() for text in rest for c in text) else found[0].value
+        rest = " ".join(text for i, text in words if i not in found[0].word_ids)
+        return _Dated(found[0].value, (tuple(atoms(rest)), _marks(rest)))
 
     return read
 
@@ -159,20 +165,33 @@ def _faulted(fact: PointedFact) -> bool:
 
 
 def _told_apart(kind: str, name: str, poor: FieldValue, sound: FieldValue, date_of: DateOf) -> bool:
-    """Whether a field both give shows two things: two dates; or words of which neither holds the other; or one set
-    of words read two ways."""
-    same = _normalised(kind, name, poor.value, date_of) == _normalised(kind, name, sound.value, date_of)
-    if isinstance(poor.value, str) and isinstance(sound.value, str):
-        if date_of(kind, name, poor.value) and date_of(kind, name, sound.value):
-            return not same
+    """Whether a field both give shows two things: two dates; two yes-or-no answers; words of which neither holds the
+    other; or one set of words read two ways."""
+    first, second = (_normalised(kind, name, f.value, date_of) for f in (poor, sound))
+    if isinstance(poor.value, bool) or isinstance(sound.value, bool):
+        return first != second
+    if isinstance(first, _Dated) and isinstance(second, _Dated) and (first == second or first.day != second.day):
+        return first != second
     mine, theirs = set(poor.word_ids), set(sound.word_ids)
-    return not (mine <= theirs or theirs <= mine) or (mine == theirs and not same)
+    return not (mine <= theirs or theirs <= mine) or (mine == theirs and first != second)
 
 
-def _takes(sound: PointedFact, poor: PointedFact, date_of: DateOf) -> bool:
+def _two_roles(first: PointedFact, second: PointedFact) -> bool:
+    return bool(first.clinician_role and second.clinician_role) and first.clinician_role != second.clinician_role
+
+
+def _another_record(poor: PointedFact, sound: PointedFact, rules: Rules, date_of: DateOf) -> bool:
+    """Whether a faulted reading with every mandatory field proven names itself another record."""
+    proven = all(name in poor.fields for name in rules.mandatory_fields.get(poor.kind, ()))
+    return proven and _differ(_identity(poor, rules, date_of), _identity(sound, rules, date_of))
+
+
+def _takes(sound: PointedFact, poor: PointedFact, rules: Rules, date_of: DateOf) -> bool:
     return (
-        sound.kind == poor.kind
+        (sound.kind, sound.occurrence_id) == (poor.kind, poor.occurrence_id)
         and set(poor.word_ids) <= set(sound.word_ids)
+        and not _two_roles(poor, sound)
+        and not _another_record(poor, sound, rules, date_of)
         and not any(
             _told_apart(poor.kind, n, poor.fields[n], sound.fields[n], date_of)
             for n in poor.fields.keys() & sound.fields.keys()
@@ -180,29 +199,49 @@ def _takes(sound: PointedFact, poor: PointedFact, date_of: DateOf) -> bool:
     )
 
 
+def _clash(first: PointedFact, second: PointedFact, date_of: DateOf) -> bool:
+    """Whether two faulted readings give one field two ways, however their words sit."""
+    return _two_roles(first, second) or any(
+        _normalised(first.kind, n, first.fields[n].value, date_of)
+        != _normalised(first.kind, n, second.fields[n].value, date_of)
+        for n in first.fields.keys() & second.fields.keys()
+    )
+
+
+def _only_shared_words(i: int, facts: Sequence[PointedFact]) -> bool:
+    """Whether each word the fact cites is cited by two or more others of its kind, as a heading's words are."""
+    others = [set(f.word_ids) for j, f in enumerate(facts) if j != i and f.kind == facts[i].kind]
+    return all(sum(w in cited for cited in others) > 1 for w in facts[i].word_ids)
+
+
 def _give_way(
     facts: Sequence[PointedFact], rules: Rules, word_order: Mapping[str, int], date_of: DateOf
 ) -> tuple[PointedFact, ...]:
-    """Folds each faulted record into the one sound record that takes it. It brings its answer IDs and any field the
-    sound one lacks, unless one field of the sound one already shows those words."""
+    """Folds each faulted record into the one sound record of its occurrence that takes it. It brings its answer IDs
+    and any field the sound one lacks whose words no field of the sound one shows. Where two faulted records that
+    would fold into one disagree, all stay."""
     sound = [i for i, f in enumerate(facts) if not _faulted(f)]
-    kept = dict(enumerate(facts))
+    folding: dict[int, list[int]] = {}  # the sound record's position: the faulted ones it would take
     for i, poor in enumerate(facts):
-        if not _faulted(poor) or poor.conflicts:  # a conflict is the expert's to settle
+        # a conflict is the expert's to settle
+        if not _faulted(poor) or poor.conflicts or _only_shared_words(i, facts):
             continue
-        takers = [j for j in sound if _takes(facts[j], poor, date_of)]
-        if len(takers) != 1:
+        takers = [j for j in sound if _takes(facts[j], poor, rules, date_of)]
+        if len(takers) == 1:
+            folding.setdefault(takers[0], []).append(i)
+    kept = dict(enumerate(facts))
+    for at, poor_ones in folding.items():
+        if any(_clash(facts[i], facts[j], date_of) for i, j in combinations(poor_ones, 2)):
             continue
-        at = takers[0]
-        shown = [set(f.word_ids) for f in facts[at].fields.values()]
-        brought = {
-            n: f
-            for n, f in poor.fields.items()
-            if n not in facts[at].fields and not any(set(f.word_ids) <= words for words in shown)
-        }
-        joined = _join(kept[at], replace(poor, fields=brought), rules, word_order, date_of)
-        kept[at] = replace(joined, incomplete=facts[at].incomplete)
-        del kept[i]
+        for i in poor_ones:
+            host, poor = kept[at], facts[i]
+            if not _takes(host, poor, rules, date_of):  # against the record as joined so far
+                continue
+            shown = {w for f in host.fields.values() for w in f.word_ids}
+            brought = {n: f for n, f in poor.fields.items() if n not in host.fields and shown.isdisjoint(f.word_ids)}
+            joined = _join(host, replace(poor, fields=brought), rules, word_order, date_of)
+            kept[at] = replace(joined, incomplete=facts[at].incomplete)
+            del kept[i]
     return tuple(kept.values())
 
 

@@ -189,6 +189,7 @@ class _Run:
         self.kit = services.kit
         self.config = self.kit.settings.lanes
         self.rules = lane_rules.adapt(pack.extraction_rules())
+        self.date_of = merge.date_reader(pack)
         self.calls = service._shared(service._sort_calls, self.kit, self.kit.primary_limits.concurrency)
         steplog.tap_usage(self.kit)
         self.paused: ProcessingPaused | None = None  # once set, answers are judged and nothing new is asked
@@ -419,7 +420,7 @@ class _Run:
         return answer_id, result
 
     def add(self, page: _Page, facts: Sequence[PointedFact]) -> None:
-        merged = merge.merge_page([page.facts, facts], self.rules, page.order, merge.date_reader(self.pack))
+        merged = merge.merge_page([page.facts, facts], self.rules, page.order, self.date_of)
         page.facts, page.duplicates = merged.facts, merged.possible_duplicates
 
     def pointed_page(self, page: _Page, answer: sweep_ask.SweepAnswer) -> dict[str, Any]:
@@ -441,7 +442,7 @@ class _Run:
 
     async def lane_on(self, lane: int, page: _Page, raw: Mapping[str, Any] | None) -> lanes.Decision:
         """One lane's answer for one page: read, merged, swept and judged."""
-        before = len(page.facts)
+        own = ""  # the page answer's ID
         flags = page.flag(lane)
         if raw is None and not (flags.truncated or flags.refused or flags.provider_failed):
             flags.schema_invalid = True
@@ -449,7 +450,6 @@ class _Run:
         raised: tuple[Candidate, ...] = ()
         left: tuple[UnresolvedRegion, ...] = ()
         asked: tuple[Candidate, ...] = ()
-        recovered = 0
         swept_ids: list[str] = []
         codes: dict[str, None] = {}
         tally: list[point.Offered] = []  # each fact the lane offered, once
@@ -458,7 +458,7 @@ class _Run:
             page.answers.append(page.loaded.masked.restore({**raw, "facts": []}))
             page.entries.append(self.entries(page, page.answers[-1]))
             entries = page.entries[-1][0]
-            _, result = self.read(page, raw, lane)
+            own, result = self.read(page, raw, lane)
             codes.update(dict.fromkeys(result.codes))
             tally = list(result.offered)
             first = result.offered
@@ -474,14 +474,12 @@ class _Run:
                     step.batch_pages = 1
                     answer, put = await self.ask_regions(lane, page, raised)
                 asked = tuple(c for c in raised if c in put or c in unsettled)
-                held = len(page.facts)
                 if answer.pointed:
                     answer_id, swept = self.read(page, self.pointed_page(page, answer), lane)
                     codes.update(dict.fromkeys(swept.codes))
                     _tally(tally, swept.offered)
                     swept_ids = [answer_id] if swept.facts else []
                     self.add(page, swept.facts)
-                recovered = max(0, len(page.facts) - held)  # a poor reading may have given way
                 codes.update(dict.fromkeys(u.code for u in answer.unknown))
                 where = {i: o.occurrence_id for o in page.found for i in o.word_ids}
                 unusable = [_unusable(u, where, self.pack, self.rules) for u in answer.unknown]
@@ -503,6 +501,9 @@ class _Run:
         if result:  # a lane with no answer leaves what the last one refused
             page.last_refused, page.last_codes = result.refused, tuple(codes)
         kept = [{"word_ids": f.word_ids} for f in page.facts]
+        # Counted by whose reading a record is, not by how many more there are: a faulted one may have given way.
+        opened = [f.answer_ids[0] for f in page.facts]
+        recovered = sum(a in swept_ids for a in opened)
         outcome = lanes.LaneOutcome(
             lane=lane,
             facts_sound=sum(o.sound for o in tally),
@@ -537,7 +538,7 @@ class _Run:
                 "reasons": why,
                 "groups": sorted({r.group for r in decision.reasons}),
                 "facts": len(page.facts),
-                "added": max(0, len(page.facts) - before),  # the columns take no negative number
+                "added": sum(a == own for a in opened) + recovered,
                 "regions_raised": len(raised),
                 "regions_open": len(open_regions),
                 "sweep_recovered": recovered,
@@ -642,7 +643,7 @@ class _Run:
                     previous,
                     [replace(_held_as_pointed(f), entry_anchor=end) for _, f in top],
                     heading,
-                    merge.date_reader(self.pack),
+                    self.date_of,
                 )
             anchors: dict[str, list[uuid.UUID]] = {}
             for j, (fact_id, fact) in enumerate(top):
@@ -659,7 +660,6 @@ class _Run:
         texts: Mapping[str, str],
         matched: set[int],
         subsets: bool = True,
-        date_of: merge.DateOf = merge.as_text,
     ) -> bool:
         """A fact the case holds is left exactly as it is: the same record is not written beside it, nor is a new
         reading of the words of one the expert has checked, changed or refused. Word IDs are only compared where the
@@ -683,7 +683,7 @@ class _Run:
                 if _values({k: f.value for k, f in fact.fields.items()}) == _values(old.fields):
                     return True
                 continue
-            if merge.same_record(_held_as_pointed(old), fact, self.rules, date_of):
+            if merge.same_record(_held_as_pointed(old), fact, self.rules, self.date_of):
                 return True
             if old.status != "suggested":
                 if old.occurrence_id == fact.occurrence_id or cited <= theirs or theirs <= cited:
@@ -755,7 +755,6 @@ class _Run:
         # Compared as it would be stored: a field the checks leave out is not in a held fact either.
         matched: set[int] = set()
         places = list(range(len(merged)))
-        date_of = merge.date_reader(self.pack)
         for subsets in (False, True):  # every exact match first: a subset never takes the place of one
             places = [
                 i
@@ -766,7 +765,6 @@ class _Run:
                     page.loaded.texts,
                     matched,
                     subsets,
-                    date_of,
                 )
             ]
         facts = [checked[i] for i in places]

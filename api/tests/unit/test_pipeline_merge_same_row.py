@@ -4,15 +4,17 @@ its words, and one date written two ways is one date. Every value here is invent
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from app.core.config import LaneConfig, LaneSettings
 from app.core.packs import default_library
-from app.features.pipeline import lanes, merge, repo, sweep
-from app.features.pipeline.lane_types import FieldValue, PointedFact
+from app.features.pipeline import lanes, merge, repo, steplog, sweep, sweep_ask
+from app.features.pipeline.lane_types import Candidate, FieldValue, PointedFact
 from tests.support.packs import LAUNCH
 from tests.unit.test_pipeline_lane_router_fixes_unit import pointed, words_of
 from tests.unit.test_pipeline_lane_router_second_unit import page_of, run_of
@@ -20,16 +22,28 @@ from tests.unit.test_pipeline_merge import ORDER, RULES, fact, merged, words
 
 pytestmark = pytest.mark.anyio
 
+# As the packs have it, unlike the stand-in: a result is not proven without its value.
+PACKED = replace(RULES, mandatory_fields={"result": ("test", "value"), "prescription": ("drug",)})
+
+
+def read(*answers: Any) -> merge.MergedPage:
+    return merge.merge_page(answers, PACKED, ORDER)
+
 
 def folded(first: PointedFact, second: PointedFact) -> PointedFact:
-    (one,) = merged([first], [second]).facts
-    assert merged([first], [second]).possible_duplicates == ()
+    (one,) = read([first], [second]).facts
+    assert read([first], [second]).possible_duplicates == ()
     return one
+
+
+def all_kept(poor: list[PointedFact], sound: PointedFact) -> None:
+    for answers in ((poor, [sound]), ([sound], poor)):
+        assert sorted(read(*answers).facts, key=repr) == sorted((*poor, sound), key=repr)
 
 
 def both_kept(first: PointedFact, second: PointedFact) -> None:
     for one, other in ((first, second), (second, first)):
-        assert sorted(merged([one], [other]).facts, key=repr) == sorted((first, second), key=repr)
+        assert sorted(read([one], [other]).facts, key=repr) == sorted((first, second), key=repr)
 
 
 def sound_result(answer: str = "a2") -> PointedFact:
@@ -65,12 +79,6 @@ def test_a_record_one_answer_read_cleanly_is_not_faulted() -> None:
 
 
 def test_merging_in_steps_twice_or_at_once_gives_the_same() -> None:
-    # As the packs have it, and unlike the stand-in above: a result with no value stays incomplete however often read.
-    rules = replace(RULES, mandatory_fields={"result": ("test", "value")})
-
-    def read(*answers: Any) -> merge.MergedPage:
-        return merge.merge_page(answers, rules, ORDER)
-
     page = read([poor_result()], [sound_result()])
     assert len(page.facts) == 1
     assert read(read([poor_result()]).facts, [sound_result()]) == page
@@ -78,10 +86,27 @@ def test_merging_in_steps_twice_or_at_once_gives_the_same() -> None:
     assert read([poor_result()], [sound_result()], [poor_result()]) == page
 
 
+def esr(*extra: int) -> PointedFact:
+    at = (1, 2, 3, *extra)
+    return fact("result", at, test=("ESR", (1,)), value=("7", (2,)), unit=("mm", (3,)), answer="a2")
+
+
 def test_a_proven_field_the_sound_reading_lacks_is_carried_over() -> None:
-    poor = fact("result", (1, 2, 3), test=("ESR", (1,)), method=("rate mm", (2, 3)), incomplete=True)
-    sound = fact("result", (1, 2, 3), test=("ESR", (1,)), value=("7", (2,)), unit=("mm", (3,)), answer="a2")
-    assert folded(poor, sound).fields["method"] == FieldValue("rate mm", words(2, 3))
+    poor = fact("result", (1, 4), test=("ESR", (1,)), method=("Westergren", (4,)), incomplete=True)
+    assert folded(poor, esr(4)).fields["method"] == FieldValue("Westergren", words(4))
+
+
+def test_a_field_that_overlaps_words_already_shown_is_not_carried_over() -> None:
+    poor = fact("result", (1, 2, 4), test=("ESR", (1,)), method=("7 Westergren", (2, 4)), incomplete=True)
+    assert folded(poor, esr(4)).fields == esr(4).fields
+
+
+def test_a_second_faulted_reading_is_compared_with_the_record_as_joined_so_far() -> None:
+    first = fact("result", (1, 4), test=("ESR", (1,)), method=("Westergren", (4,)), incomplete=True)
+    later = fact("result", (2, 4), value=("7", (2,)), specimen=("Westergren", (4,)), incomplete=True, answer="a3")
+    (one,) = read([first, later], [esr(4)]).facts
+    assert set(one.fields) == {"test", "value", "unit", "method"}
+    assert set(one.answer_ids) == {"a1", "a2", "a3"}
 
 
 def test_a_field_whose_words_another_field_shows_is_not_carried_over() -> None:
@@ -157,13 +182,59 @@ def test_a_faulted_reading_inside_two_different_sound_facts_is_kept() -> None:
     assert len(merged([poor], [second]).facts) == 1
 
 
-def test_it_gives_way_to_the_one_sound_fact_that_does_not_differ_from_it() -> None:
+def test_a_faulted_reading_of_words_that_two_sound_facts_cite_is_kept() -> None:
     poor = fact("prescription", (1, 2), drug=("morphine", (1,)), dose=("5 mg", (2,)), incomplete=True)
     fits = fact(
         "prescription", (1, 2, 4), drug=("morphine", (1,)), dose=("5 mg", (2,)), route=("IV", (4,)), answer="a2"
     )
     other = fact("prescription", (1, 2, 3), drug=("morphine", (1,)), dose=("10 mg", (3,)), answer="a2")
-    assert [f.word_ids for f in merged([poor], [fits, other]).facts] == [words(1, 2, 4), words(1, 2, 3)]
+    assert merged([poor], [fits, other]).facts == (poor, fits, other)
+
+
+def test_a_reading_in_another_row_is_kept() -> None:
+    poor = replace(fact("result", (1,), test=("Sodium", (1,))), occurrence_id="w9", field_refused=True)
+    both_kept(poor, fact("result", (1, 2), test=("Sodium", (1,)), value=("138", (2,)), answer="a2"))
+
+
+def test_a_reading_that_cites_only_words_two_records_share_is_kept() -> None:
+    heading = replace(fact("result", (1,), flag=("12/03/2019", (1,))), field_refused=True, incomplete=True)
+    first = fact("result", (1, 2), test=("Na", (2,)), value=("138", (2,)), answer="a2")
+    second = fact("result", (1, 3), test=("K", (3,)), value=("4.2", (3,)), answer="a2")
+    assert len(read([heading], [first, second]).facts) == 3
+
+
+def test_two_faulted_values_are_not_lost_in_one_run_together_reading() -> None:
+    first = fact("result", (2,), value=("138", (2,)), incomplete=True)
+    later = fact("result", (3,), value=("141", (3,)), incomplete=True)
+    all_kept([first, later], fact("result", (1, 2, 3), test=("Na", (1,)), value=("138 141", (2, 3)), answer="a2"))
+
+
+def test_a_reading_with_every_mandatory_field_and_another_identity_is_kept() -> None:
+    poor = replace(fact("result", (1, 2), test=("Na", (1,)), value=("138", (2,))), field_refused=True)
+    both_kept(poor, fact("result", (1, 2, 3), test=("Na", (1,)), value=("138 141", (2, 3)), answer="a2"))
+
+
+def test_booleans_that_differ_on_overlapping_words_stay_two() -> None:
+    poor = fact("prescription", (1, 2, 3), drug=("morphine", (1,)), status=(True, (2, 3)), incomplete=True)
+    both_kept(poor, fact("prescription", (1, 2, 3), drug=("morphine", (1,)), status=(False, (2,)), answer="a2"))
+
+
+def test_a_number_with_and_without_its_unit_on_one_word_stays_two() -> None:
+    poor = fact("prescription", (1, 2), drug=("morphine", (1,)), dose=("5 mg", (2,)), incomplete=True)
+    sound = fact("prescription", (1, 2), drug=("morphine", (1,)), dose=("5", (2,)), answer="a2")
+    assert len(merged([poor], [sound]).facts) == 2
+
+
+def test_two_roles_keep_both_readings() -> None:
+    poor = replace(poor_result(), fields={}, clinician_role="nurse")
+    both_kept(poor, replace(sound_result(), clinician_role="doctor"))
+    assert folded(poor, replace(sound_result(), clinician_role="nurse")).clinician_role == "nurse"
+
+
+def test_two_faulted_readings_with_two_roles_are_both_kept() -> None:
+    first = replace(fact("result", (1,), test=("Na", (1,)), incomplete=True), clinician_role="nurse")
+    later = replace(fact("result", (2,), value=("138", (2,)), incomplete=True), clinician_role="doctor")
+    all_kept([first, later], fact("result", (1, 2), test=("Na", (1,)), value=("138", (2,)), answer="a2"))
 
 
 # --- one date written two ways -----------------------------------------------------------------------
@@ -181,9 +252,10 @@ def dated(written: str, ids: tuple[int, ...], answer: str = "a1") -> PointedFact
     return fact("result", (1, 2, *ids), test=("HbA1c", (1,)), value=("48", (2,)), date=(written, ids), answer=answer)
 
 
-def test_one_date_with_and_without_its_label_is_one_date() -> None:
-    (one,) = dates_read([dated("COLLECTED 07/09/2004", (3, 4))], [dated("07/09/2004", (4,), "a2")]).facts
-    assert one.fields["date"] == FieldValue("COLLECTED 07/09/2004", words(3, 4), (words(4),))
+@pytest.mark.parametrize("label", ["", "COLLECTED "])
+def test_one_date_written_two_ways_is_one_date(label: str) -> None:
+    (one,) = dates_read([dated(f"{label}07/09/2004", (3, 4))], [dated(f"{label}7 September 2004", (4,), "a2")]).facts
+    assert one.fields["date"] == FieldValue(f"{label}07/09/2004", words(3, 4), (words(4),))
     assert one.conflicts == {}
 
 
@@ -194,6 +266,10 @@ def test_one_date_with_and_without_its_label_is_one_date() -> None:
         ("07/09/04", "07/09/2004"),  # a two-digit year is ambiguous: compared as text
         ("07/09/2004 10:00", "07/09/2004 14:00"),  # two times of one day are two specimens
         ("about September", "07/09/2004"),
+        ("07/09/2004 am", "07/09/2004 pm"),
+        ("07/09/2004 noon", "07/09/2004 midnight"),
+        ("07/09/2004 am", "07/09/2004"),  # a word on one side only may tell them apart
+        ("COLLECTED 07/09/2004", "07/09/2004"),  # no pack lists date labels
     ],
 )
 def test_dates_that_may_differ_stay_two(first: str, second: str) -> None:
@@ -202,26 +278,42 @@ def test_dates_that_may_differ_stay_two(first: str, second: str) -> None:
 
 def test_same_record_reads_dates_too() -> None:
     date_of = merge.date_reader(default_library().combine(*LAUNCH.codes))
-    first, later = dated("Collected: 07/09/2004", (3, 4)), dated("7 September 2004", (5, 6, 7))
+    first, later = dated("Collected: 07/09/2004", (3, 4)), dated("Collected: 7 September 2004", (5, 6, 7))
     assert merge.same_record(first, later, RULES_DATED, date_of)
     assert not merge.same_record(first, later, RULES_DATED)
 
 
 def test_a_date_written_two_ways_does_not_keep_a_faulted_reading_apart() -> None:
     poor = replace(fact("result", (3, 4), date=("COLLECTED 07/09/2004", (3, 4))), incomplete=True)
-    assert len(dates_read([poor], [dated("07/09/2004", (3, 4), "a2")]).facts) == 1
+    assert len(dates_read([poor], [dated("COLLECTED 7 September 2004", (3, 4), "a2")]).facts) == 1
 
 
 # --- in the lanes -----------------------------------------------------------------------------------
 
 
-def test_a_checked_faulted_fact_is_left_as_it_is(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("status", ["verified", "edited"])
+def test_a_checked_faulted_fact_is_left_as_it_is(monkeypatch: pytest.MonkeyPatch, status: str) -> None:
     run = run_of(monkeypatch)
     checked = repo.HeldFact(
-        "result", "verified", "w1", "w1", {"test": "Lymphocytes 2.7"}, {"test": ["w1", "w2"]}, ["w1", "w2"]
+        "result", status, "w1", "w1", {"test": "Lymphocytes 2.7"}, {"test": ["w1", "w2"]}, ["w1", "w2"]
     )
     new = replace(sound_result(), occurrence_id="w1")
     assert run.already_held(new, [checked], {"w1": "Lymphocytes", "w2": "2.7"}, set())
+
+
+def test_what_the_expert_rejected_is_not_written_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    run = run_of(monkeypatch)
+    rejected = repo.HeldFact(
+        "result",
+        "rejected",
+        "w1",
+        "w1",
+        {"test": "Lymphocytes", "value": "2.7"},
+        {"test": ["w1"], "value": ["w2"]},
+        ["w1", "w2"],
+    )
+    new = replace(sound_result(), occurrence_id="w1")
+    assert run.already_held(new, [rejected], {"w1": "Lymphocytes", "w2": "2.7"}, set())
 
 
 async def test_a_second_lane_that_replaces_a_poor_reading_never_reports_a_negative_count(
@@ -247,21 +339,48 @@ async def test_a_second_lane_that_replaces_a_poor_reading_never_reports_a_negati
     assert all(row["added"] >= 0 and row["sweep_recovered"] >= 0 for row in page.report)
 
 
-async def test_a_lane_that_folds_two_poor_readings_reports_no_negative_count(monkeypatch: pytest.MonkeyPatch) -> None:
+def two_poor() -> tuple[PointedFact, ...]:
+    def poor(name: str, value: str, word: str) -> PointedFact:
+        fields = {name: FieldValue(value, (word,))}
+        return PointedFact("result", "p1w1", "p1w1", fields, value, (word,), answer_ids=("a1",), incomplete=True)
+
+    return poor("test", "Lymphocytes", "p1w1"), poor("value", "2.7", "p1w2")
+
+
+async def test_a_sound_reading_that_folds_two_poor_ones_is_counted_as_added(monkeypatch: pytest.MonkeyPatch) -> None:
     run = run_of(monkeypatch)
     page = page_of(run, words_of("Lymphocytes 2.7"))
     monkeypatch.setattr(sweep, "candidates", lambda *a: ())
     monkeypatch.setattr(lanes.HashSampler, "__call__", lambda self, purpose, rate: False)
-    page.facts = (
-        fact("result", (1,), test=("Lymphocytes", (1,)), incomplete=True),
-        fact("result", (2,), value=("2.7", (2,)), incomplete=True),
-    )
-    page.facts = tuple(
-        replace(f, word_ids=(f"p1w{n}",), fields={k: replace(v, word_ids=(f"p1w{n}",)) for k, v in f.fields.items()})
-        for n, f in enumerate(page.facts, 1)
-    )
+    page.facts = two_poor()
     page.models["a1"] = "anthropic.claude-test-v1:0"
     good = pointed("result", "p1w1", test="p1w1", value="p1w2")
     await run.lane_on(1, page, {"page_no": 1, "source_type": None, "facts": [good], "entries": []})
     assert len(page.facts) == 1
-    assert page.report[-1]["added"] == 0
+    assert page.report[-1]["added"] == 1
+
+
+async def test_a_sweep_that_finds_one_fact_while_poor_ones_fold_reports_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    run = run_of(monkeypatch)
+    page = page_of(run, words_of("Lymphocytes 2.7"))
+    raised = (Candidate("c1", ("number",), ("result",), ("p1w1", "p1w2"), "p1w1"),)
+
+    async def asked(*args: object) -> Any:
+        return sweep_ask.SweepAnswer(("one",), (), 0), ()  # type: ignore[arg-type]
+
+    @asynccontextmanager
+    async def step(*args: object) -> Any:
+        yield SimpleNamespace()
+
+    found = pointed("result", "p1w1", test="p1w1", value="p1w2")
+    monkeypatch.setattr(run, "ask_regions", asked)
+    monkeypatch.setattr(run, "pointed_page", lambda *a: {"facts": [found]})
+    monkeypatch.setattr(steplog, "timed_step", step)
+    monkeypatch.setattr(sweep, "candidates", lambda *a: raised)
+    monkeypatch.setattr(sweep_ask, "still_open", lambda *a: ())
+    monkeypatch.setattr(lanes.HashSampler, "__call__", lambda self, purpose, rate: False)
+    page.facts = two_poor()
+    page.models["a1"] = "anthropic.claude-test-v1:0"
+    await run.lane_on(1, page, {"page_no": 1, "source_type": None, "facts": [], "entries": []})
+    assert len(page.facts) == 1
+    assert (page.report[-1]["added"], page.report[-1]["sweep_recovered"]) == (1, 1)
