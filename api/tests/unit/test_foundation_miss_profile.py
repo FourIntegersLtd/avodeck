@@ -413,3 +413,56 @@ def test_the_run_file_is_never_written_inside_the_repository(monkeypatch: pytest
     monkeypatch.setattr(recorded_run, "record", record)
     with pytest.raises(SystemExit, match="outside the repository"):
         recorded_run.main(["--out", str(REPO / "evals" / "run.json")])
+
+
+# --- repeats are counted one listing per printing ---------------------------------------------------
+
+FIRST = fact(["w1", "w2"])
+REPEATS = {
+    mp.ABSENT: ((), [answer(FIRST)], 0),
+    mp.REJECTED: ((), [answer(FIRST, fact(["w4", "w5"], status="refused"))], 0),
+    mp.STRUCK: ((4, 5), [answer(FIRST, fact(["w4", "w5"], status="struck"))], 0),
+    mp.COVERAGE_RETRY: ((), [answer(FIRST, fact(["w4", "w5"])), answer(FIRST, origin="coverage")], 1),
+}
+
+
+@pytest.mark.parametrize("cause", sorted(REPEATS))
+def test_a_missed_repeat_takes_its_cause_from_its_own_printing(cause: str) -> None:
+    struck, answers, stood = REPEATS[cause]
+    run = run_of([STORED], p1=page(w=words(*TWICE, struck=struck), answers=answers, stood=stood))
+    assert [m.cause for m in mp.classify(run, wanted(2))] == [cause]
+
+
+# --- observability is not a pass of the gate --------------------------------------------------------
+
+
+def test_observability_is_also_counted_without_the_merged_misses() -> None:
+    merged = answer(fact(["w1", "w2"]), fact(["w1", "w2"]))
+    run = run_of([STORED], p1=page(w=words(*TWICE), answers=[merged]))
+    profile = mp.build(run, wanted(2), RULES)
+    assert profile["observability"]["counted"] == 1
+    assert profile["observability_without_merged"]["counted"] == 0
+
+
+def test_each_signal_has_a_page_base_rate_where_a_router_could_see_it() -> None:
+    run = run_of([STORED], p1=page(), p2=page(w=words("hb", "120"), answers=[answer(fact(["w1", "w2"]))]))
+    rates = mp.build(run, wanted(), RULES)["signal_pages"]
+    assert set(rates) == set(mp.SIGNALS)
+    assert rates["words_cited_by_nothing"] == 1  # page 1 has words no fact cites, page 2 has none
+    assert rates["words_cited_by_wrong_fact"] is None  # only the evaluator knows which fact is wrong
+
+
+def test_the_report_does_not_read_as_a_pass_of_the_gate() -> None:
+    merged = answer(fact(["w1", "w2"]), fact(["w1", "w2"]))
+    run = {**run_of([STORED], p1=page(w=words(*TWICE), answers=[merged])), "recorded": True}
+    text = mp.render(mp.build(run, wanted(2), RULES), code_lines=lambda c: c, commands=[])
+    assert "not a pass of the gate" in text
+    assert "without the merged" in text
+    assert "only the evaluator" in text
+    assert "how the recordings are written" in text
+    assert "measures losses in our own pipeline" not in text
+
+
+def test_each_stored_fact_in_the_run_file_carries_its_lane() -> None:
+    stored = [{"bundle_page_no": 3, "kind": "result", "value": VALUE}]
+    assert recorded_run.facts_out(stored) == [{"page": 3, "kind": "result", "value": VALUE, "lane": None}]
