@@ -241,3 +241,22 @@ async def test_a_version_confirmed_before_the_new_attributes_is_no_change(
     add_focus_version(admin, world["case"], 2, world["expert"], trimmed)
     got = (await client.get(url(world, "focus"))).json()
     assert (got["pending_changes"], got["packs_updated"]) == (False, False)
+
+
+async def test_a_word_the_packs_moved_to_another_topic_is_confirmed_with_that_topics_attributes(
+    client_for: ClientFor, world: World, admin: psycopg.Connection, _period: None
+) -> None:
+    """The version names the topic the word belongs to now: never that topic with another topic's strength or guards."""
+    client = await client_for(world["expert"])
+    issue = await issue_of(client, world, "Whether zzbeta was recognised")
+    admin.execute(
+        "insert into app.focus_terms (case_id, issue_id, term, origin, pack_topic_key, auto, strength, guards)"
+        " values (%s, %s, 'zzshared', 'pack', 'zz_earlier_topic', true, 'strong', '{\"exact_only\": true}')",
+        (world["case"], issue["id"]),
+    )
+    earlier = next(t for t in named(await terms(client, world), "zzshared") if t["topic_key"] == "zz_earlier_topic")
+    await tick(client, world, earlier)
+    assert (await confirm(client, world)).status_code == 200
+    (term,) = snapshot(admin, world)
+    assert (term["id"], term["pack_topic_key"]) == (earlier["id"], BETA)
+    assert (term["strength"], term["auto"], term["guards"], term["strength_conditions"]) == ("weak", False, {}, {})
