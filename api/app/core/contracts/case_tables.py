@@ -132,6 +132,7 @@ CASE_TABLES: frozenset[str] = frozenset(
         "fact_resolutions",
         "region_dispositions",
         "own_eyes_checks",
+        "report_page_manifests",
     }
 )
 
@@ -221,6 +222,7 @@ PURGE_ORDER: tuple[str, ...] = (
     "report_builds",
     "report_section_texts",
     "final_check_runs",
+    "report_page_manifests",  # the manifest a version was signed with: 0623, ordered by 9027
     "report_snapshots",
     "report_servings",
     "spot_checks",

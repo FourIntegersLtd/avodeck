@@ -6975,6 +6975,16 @@
             "title": "Passed Checks",
             "type": "array"
           },
+          "processing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SigningState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "ready": {
             "default": false,
             "title": "Ready",
@@ -21098,6 +21108,64 @@
           "pdf_sha256"
         ],
         "title": "SignedVersion",
+        "type": "object"
+      },
+      "SigningItem": {
+        "properties": {
+          "code": {
+            "enum": [
+              "processing_incomplete",
+              "failed_page_unchecked",
+              "failed_page_cited",
+              "open_conflict",
+              "open_duplicate",
+              "open_incomplete",
+              "late_facts_unacknowledged",
+              "region_undecided"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "pages": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Pages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "code",
+          "count",
+          "pages"
+        ],
+        "title": "SigningItem",
+        "type": "object"
+      },
+      "SigningState": {
+        "description": "The page manifest's view of the case (ADR 0050): `open` is what still stops a signature.",
+        "properties": {
+          "open": {
+            "items": {
+              "$ref": "#/components/schemas/SigningItem"
+            },
+            "title": "Open",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "open"
+        ],
+        "title": "SigningState",
         "type": "object"
       },
       "SnapshotOut": {

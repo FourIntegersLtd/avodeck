@@ -313,10 +313,16 @@ class CaseFileStorage:
             pass
 
     async def get(self, path: str) -> bytes:
+        return (await self.get_pinned(path))[0]
+
+    async def get_pinned(self, path: str, *, version: str | None = None) -> tuple[bytes, str | None]:
+        """The object and the version it is (None where the bucket keeps no versions). With `version`, that one."""
+        pin = {"VersionId": version} if version is not None else {}
         try:
-            resp = await _run(self._client.get_object, Bucket=self.settings.bucket, Key=path)
+            resp = await _run(self._client.get_object, Bucket=self.settings.bucket, Key=path, **pin)
             body: bytes = await _run(resp["Body"].read)
-            return body
+            found = resp.get("VersionId")
+            return body, None if found in (None, "null") else str(found)
         except ClientError as exc:
             self._raise(exc)
             raise  # unreachable, but keeps mypy happy

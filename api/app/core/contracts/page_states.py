@@ -208,6 +208,16 @@ async def page_regions(conn: AsyncConnection, page_id: uuid.UUID) -> list[PageRe
     ]
 
 
+async def page_regions_for(conn: AsyncConnection, page_ids: list[uuid.UUID]) -> list[PageRegion]:
+    """`page_regions` for many pages in one query: the unresolved regions of all of `page_ids`."""
+    cur = await conn.execute(
+        "select id, page_id, word_ids, reason, created_at from app.page_regions"
+        " where page_id = any(%s) and superseded_at is null order by created_at, id",
+        (page_ids,),
+    )
+    return [PageRegion(id=i, page_id=p, word_ids=w, reason=r, created_at=at) for i, p, w, r, at in await cur.fetchall()]
+
+
 async def resolve_fact(conn: AsyncConnection, fact_id: uuid.UUID, item: ResolutionItem) -> bool:
     """Clear one entry of `facts.needs_resolution`. Write the event that settles it first, in the same
     transaction: the database refuses (AV409) unless `app.fact_resolution_settled(fact, item)` says it is there.
