@@ -45,6 +45,7 @@ from tests.support.files import local_storage
 from tests.support.focus import add_focus_version
 from tests.support.packs import BOTH, Combo
 from tests.support.page_versions import version_page
+from tests.support.review_rows import stamp_basis
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -88,6 +89,9 @@ FACTS = [
     "Search by reading each entry: switched off.",
     "A computer sorted the records and set the order they were shown to me in.",
 ]
+
+# Such a case has no list of the pages to read that can be trusted (migration 0188), and the appendix says so.
+INCOMPLETE = "The list of pages that had to be read was not complete when this was written."
 
 
 class Answering:
@@ -371,6 +375,7 @@ async def test_a_spot_check_of_an_earlier_focus_version_does_not_count(
     draw_sample(admin, world.case, first, world.expert, ["not_relevant"])  # drawn for version 1
     second = add_focus_version(admin, world.case, 2, world.expert, {"issues": [], "terms": [], **PERIOD})  # current
     record_runs(admin, world.case, second)
+    stamp_basis(admin, world.case)  # the pipeline reconciles after the sort
     await build_now(client_for, worker_db, world)
 
     assert set(failed(await check_now(client_for, worker_db, world))) == {"spot_check_done"}
@@ -447,6 +452,7 @@ async def test_the_appendix_says_what_was_read_what_was_not_the_issues_and_words
         *FACTS,
         AI_STATEMENT,
         "Pages not opened: 3-6, 9",
+        INCOMPLETE,
     ]
     sections = (await (await client_for(world.expert)).get(world.url("report"))).json()["sections"]
     scope = [s for s in sections if s["key"] == SCOPE]
@@ -500,6 +506,7 @@ async def test_the_appendix_claims_a_full_read_only_when_every_page_was_read_and
         "I have not yet checked a sample of the records the searches did not pick up.",
         *FACTS,
         AI_STATEMENT,
+        INCOMPLETE,
     ]
 
 
@@ -778,6 +785,7 @@ async def test_the_appendix_tells_pages_read_in_full_from_pages_read_through_an_
         AI_STATEMENT,
         "Pages opened but not read: 5",
         "Pages not opened: 6",
+        INCOMPLETE,
     ]
 
 

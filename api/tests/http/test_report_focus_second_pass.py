@@ -39,6 +39,7 @@ from tests.support.db import ClientFor
 from tests.support.files import local_storage
 from tests.support.focus import add_focus_version
 from tests.support.packs import BOTH, Combo
+from tests.support.review_rows import stamp_basis
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -512,12 +513,14 @@ async def test_a_report_built_before_an_ai_word_was_accepted_is_sent_back_to_the
     await store_signature(storage, admin, world)
     first = focus_with_origins(admin, world, 1, {"ferritin": "expert", "Hb": "expert"})
     record_runs(admin, world.case, first)
+    stamp_basis(admin, world.case)  # the pipeline reconciles after the sort
     draw_sample(admin, world.case, first, world.expert, [])
     await steps["build"]()
     assert (await steps["check"]())["passed"] is True
     # the same words, but one of them is now the AI's suggestion the expert accepted
     second = focus_with_origins(admin, world, 2, {"ferritin": "expert", "Hb": "ai"})
     record_runs(admin, world.case, second)
+    stamp_basis(admin, world.case)  # the pipeline reconciles after the sort
     draw_sample(admin, world.case, second, world.expert, [])
 
     resp = await (await client_for(world.expert)).post(world.url("report/sign"), json=SIGN)

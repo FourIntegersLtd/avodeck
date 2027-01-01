@@ -57,6 +57,7 @@ from tests.repository.test_pipeline_record_entries import add_entry
 from tests.support.ai import cell
 from tests.support.db import ClientFor
 from tests.support.focus import add_focus_version
+from tests.support.review_rows import stamp_basis
 from tests.support.seed import Seed
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("flag")]
@@ -166,6 +167,7 @@ async def test_a_version_with_no_period_set_by_the_expert_asks_for_one_even_afte
 
     again = add_focus_version(admin, ready.case, 2, ready.expert, {"issues": [], "terms": [], **PERIOD})
     record_runs(admin, ready.case, again)
+    stamp_basis(admin, ready.case)  # the pipeline reconciles after the sort
     draw_sample(admin, ready.case, again, ready.expert, [])
     await steps["build"]()
     assert (await steps["check"]())["passed"] is True
