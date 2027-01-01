@@ -118,9 +118,7 @@ async def test_lane_3_without_a_picture_sends_nothing() -> None:
     model = ScriptedBedrock([response({})])
     kit = AiKit(cell(**lanes(3)), model)
     with pytest.raises(TypeError):
-        await kit.run_detached(
-            NoDatabase(), uuid.uuid4(), task("lane3"), pack=pack(), text="x", job_id=uuid.uuid4()
-        )
+        await kit.run_detached(NoDatabase(), uuid.uuid4(), task("lane3"), pack=pack(), text="x", job_id=uuid.uuid4())
     with pytest.raises(TypeError):
         await kit.run(NoDatabase(), task("lane3"), pack=pack(), text="x", case_id=uuid.uuid4())
     with pytest.raises(TypeError):
@@ -229,7 +227,7 @@ def test_a_timed_out_call_stays_charged_at_its_reservation() -> None:
     assert quota.admit(1, 1, 2.0).reservation is not None  # the concurrency is free again
 
 
-# --- the overflow setting is retired -----------------------------------------------------------------------------------
+# --- the overflow setting is retired ------------------------------------------------------------------------------
 
 
 def test_a_cell_still_setting_overflow_models_starts_with_one_warning(caplog: pytest.LogCaptureFixture) -> None:

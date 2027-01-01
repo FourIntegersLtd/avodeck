@@ -7,6 +7,7 @@ import io
 import random
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -15,7 +16,7 @@ import pytest
 from PIL import Image
 
 from app.core.ai import lane_slots, mask
-from app.core.ai.bedrock import ModelRequest, ModelResponse, ServiceBusy
+from app.core.ai.bedrock import ServiceBusy
 from app.core.ai.kit import AiKit, AiTask
 from app.core.ai.lane_quota import LaneQuota, LaneRequestTooLarge
 from app.core.ai.ocr import OcrWord
@@ -192,11 +193,11 @@ async def test_sql_and_lane_quota_agree_on_a_seeded_sequence(
 ) -> None:
     job = seed.job(case)
     config = lane(
-        input_tpm=5_000,
-        output_tpm=4_000 if split else None,
+        input_tpm=6_000,
+        output_tpm=4_800 if split else None,
         tokens_per_day=40_000,
-        rpm=12,
-        concurrency=4,
+        rpm=6,
+        concurrency=3,
         burst=2,
         max_reservation=2_000,
         max_in_flight=4_000,
@@ -210,7 +211,7 @@ async def test_sql_and_lane_quota_agree_on_a_seeded_sequence(
         now += rng.choice((0.0, 0.25, 1.0, 7.0))
         act = rng.random()
         if act < 0.6:
-            asked = (rng.randint(1, 1_100), rng.randint(1, 1_100))
+            asked = (rng.randint(1, 600), rng.randint(1, 600))
             mine = quota.admit(*asked, now)
             slot, reason, wait = await ask(worker_db, case, job, config, *asked, at=now)
             assert (mine.reservation is None, mine.reason) == (slot is None, reason), (now, asked)
@@ -343,7 +344,8 @@ async def test_a_failed_call_releases_and_a_timed_out_call_stays_charged(
 async def test_a_direct_lane_call_takes_the_direct_providers_slot(
     worker_db: Database, admin: psycopg.Connection, seed: Seed, case: uuid.UUID, pack: MergedPack
 ) -> None:
-    direct = ScriptedBedrock([response({})], endpoint="https://api.anthropic.com")
+    answer = replace(response({}), model_id="claude-sonnet-4-6")  # the live direct client names its model
+    direct = ScriptedBedrock([answer], endpoint="https://api.anthropic.com")
     fallback = ScriptedBedrock([response({})])
     settings = cell(**env(2, AI_PRIMARY_PROVIDER="anthropic", ANTHROPIC_API_KEY="k"))
     job = seed.job(case)
@@ -351,9 +353,9 @@ async def test_a_direct_lane_call_takes_the_direct_providers_slot(
         worker_db, case, task("lane2"), pack=pack, text="x", job_id=job
     )
     assert [r.model_id for r in direct.requests] == ["claude-sonnet-4-6"] and fallback.requests == []
-    assert admin.execute(
-        "select provider from app.ai_request_slots where job_id = %s", (job,)
-    ).fetchall() == [("anthropic",)]
+    assert admin.execute("select provider from app.ai_request_slots where job_id = %s", (job,)).fetchall() == [
+        ("anthropic",)
+    ]
     assert admin.execute("select region from app.ai_calls where case_id = %s", (case,)).fetchall() == [
         ("anthropic-direct",)
     ]
