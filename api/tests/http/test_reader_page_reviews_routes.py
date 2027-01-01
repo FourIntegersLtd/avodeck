@@ -18,12 +18,14 @@ import psycopg
 import pytest
 from fastapi import FastAPI
 
+from app.core.contracts.document_words import correction_purpose
 from app.core.contracts.facts import citable_facts
 from app.core.contracts.reading import PageReads
 from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.db import Database
 from app.core.http import etag
 from app.features.pipeline.paths import word_purpose
+from app.features.reader import repo, review_repo
 from tests.repository.test_pipeline_record_entries import add_entry
 from tests.support.contracts import add_fact, add_report_version
 from tests.support.focus import add_focus_version
@@ -497,7 +499,7 @@ def conflicted(
     return fid
 
 
-OTHER = {"item": "conflict", "field": "value", "choice": "keep_other", "word_ids": ["w3", "w4"]}
+OTHER: dict[str, Any] = {"item": "conflict", "field": "value", "choice": "keep_other", "word_ids": ["w3", "w4"]}
 
 
 async def test_keeping_the_other_reading_of_a_checked_fact_edits_it(
@@ -692,7 +694,8 @@ async def test_own_eyes_refuses_a_part_that_has_been_replaced(
     await read(world)
     rid = region(admin, world)
     admin.execute("update app.page_regions set superseded_at = now() where id = %s", (rid,))
-    response = await own_eyes(world, **{named_as: str(rid) if named_as == "region_id" else [str(rid)]})
+    named: dict[str, Any] = {named_as: str(rid) if named_as == "region_id" else [str(rid)]}
+    response = await own_eyes(world, **named)
     assert response.status_code == 409 and response.json()["error"]["code"] == "changed"
 
 
@@ -733,6 +736,12 @@ async def test_the_other_answers_settle_too(
     response = await settle(world, fid, item=item, choice=choice, **extra)
     assert response.status_code == 200, response.text
     assert stored(admin, fid)[3] == []
+    if item == "possible_duplicate":
+        assert stored(admin, other)[3] == []
+        assert admin.execute(
+            "select count(*) from app.fact_possible_duplicates where case_id = %s and resolved_at is null",
+            (world["case"],),
+        ).fetchone() == (0,)
 
 
 async def test_a_change_to_the_other_of_a_pair_since_it_was_seen_is_409(
@@ -797,3 +806,209 @@ async def test_a_result_read_twice_side_by_side_can_be_checked_after_both_answer
     checked = await verify(w, admin, fid)
     assert checked.status_code == 200, checked.text
     assert (checked.json()["value"], checked.json()["fields"]) == ("7 mg/L", {"value": "7", "unit": "mg/L"})
+
+
+# Second round of findings. From v4 a fact's words may be apart on the page: `measured` reads "9 7 ug/L mg/L" and
+# cites "9" and "ug/L".
+
+
+async def plain(
+    world: dict[str, Any],
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    client_for: Any,
+    value: str = "9 ug/L",
+    status: str = "suggested",
+) -> tuple[dict[str, Any], uuid.UUID]:
+    """The measured result with nothing open, its words apart on the page."""
+    w, fid = await measured(world, seed, admin, aconn, client_for)
+    admin.execute(
+        "update app.facts set needs_resolution = '{}', conflict_word_ids = '{}', value = %s where id = %s",
+        (value, fid),
+    )
+    if status != "suggested":
+        admin.execute("update app.facts set status = %s where id = %s", (status, fid))
+    return w, fid
+
+
+async def check(w: dict[str, Any], admin: psycopg.Connection, fid: uuid.UUID, path: str, **body: Any) -> Any:
+    row = admin.execute("select version from app.facts where id = %s", (fid,)).fetchone()
+    assert row is not None
+    return await w["client"].post(f"{w['url']}/facts/{fid}/{path}", json=body, headers={"if-match": etag(row[0])})
+
+
+async def test_a_value_whose_words_are_apart_can_be_marked_correct(
+    world: dict[str, Any], seed: Seed, admin: psycopg.Connection, aconn: psycopg.AsyncConnection, client_for: Any
+) -> None:
+    w, fid = await plain(world, seed, admin, aconn, client_for)
+    response = await check(w, admin, fid, "verify", action="correct")
+    assert response.status_code == 200, response.text
+
+
+async def test_a_value_whose_words_are_apart_can_be_checked_in_a_set(
+    world: dict[str, Any], seed: Seed, admin: psycopg.Connection, aconn: psycopg.AsyncConnection, client_for: Any
+) -> None:
+    w, fid = await plain(world, seed, admin, aconn, client_for)
+    version = admin.execute("select version from app.facts where id = %s", (fid,)).fetchone()
+    assert version is not None
+    response = await w["client"].post(
+        f"{w['url']}/pages/1/facts/check", json={"facts": [{"id": str(fid), "version": version[0]}]}
+    )
+    assert response.status_code == 200, response.text
+
+
+async def test_undoing_not_right_on_a_words_apart_fact_asks_for_no_new_check(
+    world: dict[str, Any], seed: Seed, admin: psycopg.Connection, aconn: psycopg.AsyncConnection, client_for: Any
+) -> None:
+    w, fid = await plain(world, seed, admin, aconn, client_for)
+    assert (await check(w, admin, fid, "verify", action="correct")).status_code == 200
+    assert (await check(w, admin, fid, "verify", action="not_right", reason="wrong_value")).status_code == 200
+    response = await check(w, admin, fid, "undo")
+    assert response.status_code == 200, response.text
+    assert response.json()["needs_recheck"] is False
+
+
+async def test_a_new_reading_does_not_flag_a_good_words_apart_fact(
+    world: dict[str, Any], seed: Seed, admin: psycopg.Connection, aconn: psycopg.AsyncConnection, client_for: Any
+) -> None:
+    w, fid = await plain(world, seed, admin, aconn, client_for, status="verified")
+    row = admin.execute("select page_id from app.facts where id = %s", (fid,)).fetchone()
+    assert row is not None
+    await repo.flag_unsupported(aconn, CRYPTO, w["case"], row[0], ["w1"], world["expert"], except_fact=uuid.uuid4())
+    assert admin.execute("select count(*) from app.fact_flags where fact_id = %s", (fid,)).fetchone() == (0,)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["9 mg/L", "9", "ug/L 9"],
+    ids=["a_word_not_cited", "a_cited_word_left_out", "another_order"],
+)
+async def test_a_value_that_is_not_all_its_cited_words_is_refused(
+    world: dict[str, Any],
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    client_for: Any,
+    value: str,
+) -> None:
+    w, fid = await plain(world, seed, admin, aconn, client_for, value=value)
+    assert (await check(w, admin, fid, "verify", action="correct")).status_code == 422
+
+
+async def test_a_typed_change_still_needs_words_in_one_run(
+    world: dict[str, Any], seed: Seed, admin: psycopg.Connection, aconn: psycopg.AsyncConnection, client_for: Any
+) -> None:
+    w, fid = await plain(world, seed, admin, aconn, client_for)
+    response = await check(w, admin, fid, "verify", action="edit", new_value="9 ug/L", word_ids=["w1", "w3"])
+    assert response.status_code == 422
+
+
+async def test_a_swap_its_words_do_not_show_is_refused(
+    world: dict[str, Any], seed: Seed, admin: psycopg.Connection, aconn: psycopg.AsyncConnection, client_for: Any
+) -> None:
+    words = {**MEASURED, "w2": "7\u202e"}  # a reading with a hidden character
+    w, fid = await measured(world, seed, admin, aconn, client_for, page_words=words)
+    before = stored(admin, fid)
+    refused = await settle(w, fid, item="conflict", field="value", choice="keep_other", word_ids=["w2"])
+    assert refused.status_code == 422 and refused.json()["error"]["code"] == "cannot_swap"
+    assert stored(admin, fid) == before and resolutions(admin, fid) == 0
+
+
+async def test_a_shared_word_is_judged_the_same_in_either_order(
+    world: dict[str, Any], seed: Seed, admin: psycopg.Connection, aconn: psycopg.AsyncConnection, client_for: Any
+) -> None:
+    shared = '{"value": ["w1"], "unit": ["w1", "w3"]}'
+    w, fid = await measured(world, seed, admin, aconn, client_for, unit_conflict=True, field_words=shared)
+    first = await settle(w, fid, item="conflict", field="unit", choice="keep_other", word_ids=["w4"])
+    assert first.status_code == 200, first.text
+    refused = await settle(w, fid, item="conflict", field="value", choice="keep_other", word_ids=["w2"])
+    assert refused.status_code == 422 and refused.json()["error"]["code"] == "cannot_swap"
+
+
+async def test_a_refused_last_answer_lets_the_earlier_ones_be_chosen_again(
+    world: dict[str, Any], seed: Seed, admin: psycopg.Connection, aconn: psycopg.AsyncConnection, client_for: Any
+) -> None:
+    w, fid = await measured(world, seed, admin, aconn, client_for, unit_conflict=True)
+    first = await settle(w, fid, item="conflict", field="value", choice="keep_other", word_ids=["w2"])
+    assert first.status_code == 200, first.text
+    row = admin.execute("select page_id from app.facts where id = %s", (fid,)).fetchone()
+    assert row is not None
+    correction = uuid.uuid4()
+    sealed = await CRYPTO.encrypt(aconn, w["case"], b"ng/L", purpose=correction_purpose(row[0], correction))
+    admin.execute(
+        "insert into app.word_corrections (id, page_id, word_ids, text, person_id) values (%s, %s, '{w3}', %s, %s)",
+        (correction, row[0], sealed, world["expert"]),
+    )
+    refused = await settle(w, fid, item="conflict", field="unit", choice="keep_first")
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "changed"
+    assert resolutions(admin, fid) == 1
+    offered = (await review(w))["items"][0]["conflicts"]
+    assert sorted(c["field"] for c in offered) == ["unit", "value"]
+    for field in ("value", "unit"):
+        response = await settle(w, fid, item="conflict", field=field, choice="keep_first")
+        assert response.status_code == 200, response.text
+    assert stored(admin, fid)[3] == []
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        ("none", None),
+        ("scoring", [2, 3]),
+        ("failed", [2, 3]),
+        ("ready", [2, 3]),
+        ("idle", [1, 2, 3]),  # nothing has ever been sorted
+    ],
+)
+async def test_unsorted_lists_only_pages_not_sorted_yet_whatever_the_sort_is_doing(
+    world: dict[str, Any], admin: psycopg.Connection, seed: Seed, status: str, expected: list[int] | None
+) -> None:
+    case = world["case"]
+    document = seed.document(case)
+    pages = {**world["pages"], **{n: seed.page(case, document, n) for n in (3, 4)}}
+    for n, state in ((1, "extracted"), (2, "extracted"), (4, "failed")):
+        move(admin, pages[n], state)
+    scored = add_entry(admin, case, pages[1], 1)
+    add_entry(admin, case, pages[2], 1)
+    if status != "none":
+        version = add_focus_version(admin, case, 1, world["expert"])
+        if status != "idle":
+            admin.execute(
+                "insert into app.entry_focus_scores (entry_id, case_id, focus_version_id, band, score, matched)"
+                " values (%s, %s, %s, 'none', 1, '[]')",
+                (scored, case, version),
+            )
+        if status in ("scoring", "failed"):
+            admin.execute("insert into app.jobs (case_id, kind) values (%s, 'score_focus')", (case,))
+            if status == "failed":
+                for step in ("running", "failed"):
+                    admin.execute("update app.jobs set status = %s where case_id = %s", (step, case))
+    state = (await world["client"].get(f"{world['url']}/reading-state")).json()
+    assert state.get("unsorted_pages") == expected
+
+
+async def test_an_own_look_holds_the_page_whoever_takes_it(
+    world: dict[str, Any], admin: psycopg.Connection, admin_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await read(world)
+    await read(world, client="helper")
+    add = review_repo.add_own_eyes
+    held: list[bool] = []
+
+    async def probe(*args: Any) -> None:
+        async with await psycopg.AsyncConnection.connect(admin_dsn) as other:
+            try:
+                await other.execute(
+                    "select 1 from app.pages where id = %s for no key update nowait", (world["pages"][1],)
+                )
+                held.append(False)
+            except psycopg.errors.LockNotAvailable:
+                held.append(True)
+            await other.rollback()
+        await add(*args)
+
+    monkeypatch.setattr(review_repo, "add_own_eyes", probe)
+    response = await own_eyes(world, client="helper")
+    assert response.status_code == 200, response.text
+    assert held == [True]

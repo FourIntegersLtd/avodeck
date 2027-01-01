@@ -1,7 +1,7 @@
 // Review findings on page states (ADR 0050): what is shown beside what was pressed, what the expert is told, and the
 // screen keeping up while the bundle is still being processed.
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { fieldWord } from "../../foundation/lib/packWords";
 import type { Schemas } from "../../foundation/platform-client";
 import { FakeEventSource, liveJob } from "../../test/eventSource";
@@ -87,27 +87,31 @@ describe("what the expert is told", () => {
 describe("while the bundle is still being processed", () => {
   const emit = (done: number) => act(() => FakeEventSource.open()[0]!.emitJobs([liveJob({ step_done: done, step_total: 10 })]));
 
+  afterEach(() => vi.useRealTimers());
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
   test("one job moving many pages refreshes the counts and the open page, until it is complete", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const api = mockReader(launchPack, open({}, { readingState: reading({ complete: false, processed: 1 }) }));
     renderAt(PATH);
     await screen.findByText("Pages processed: 1 of 10");
     await waitFor(() => expect(api.reviewRequests).toBeGreaterThan(0));
     await waitFor(() => expect(FakeEventSource.open()).toHaveLength(1));
     emit(1);
-    await new Promise((r) => setTimeout(r, 2500)); // past the pause between reloads
+    await pass(2500); // past the pause between reloads
     const reviews = api.reviewRequests;
     api.readingState = reading({ complete: false, processed: 5 });
     emit(5); // only the counts moved
-    expect(await screen.findByText("Pages processed: 5 of 10", {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(await screen.findByText("Pages processed: 5 of 10")).toBeInTheDocument();
     await waitFor(() => expect(api.reviewRequests).toBeGreaterThan(reviews));
     api.readingState = reading({ complete: true, processed: 10 });
-    await new Promise((r) => setTimeout(r, 2500));
+    await pass(2500);
     emit(10);
-    await screen.findByText("Pages processed: 10 of 10", {}, { timeout: 4000 });
-    await new Promise((r) => setTimeout(r, 2500));
+    await screen.findByText("Pages processed: 10 of 10");
+    await pass(2500);
     const asked = api.readingRequests;
     emit(11);
-    await new Promise((r) => setTimeout(r, 500));
+    await pass(500);
     expect(api.readingRequests).toBe(asked);
-  }, 20_000);
+  });
 });
