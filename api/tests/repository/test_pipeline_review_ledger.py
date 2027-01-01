@@ -15,6 +15,7 @@ from psycopg import sql
 
 from app.core.crypto import DataKey
 from app.core.db import Database
+from app.core.errors import ProcessingPaused
 from app.core.jobs import JobContext
 from app.core.packs import default_library
 from app.core.storage import CaseFileStorage
@@ -267,6 +268,63 @@ async def test_a_job_that_reconciled_then_ran_again_and_did_not_is_not_trusted(
     assert "compare_copies" in {
         r[0] for r in h.admin.execute("select kind from app.jobs where case_id = %s", (h.case_id,)).fetchall()
     }
+    await h.drain()
+    assert not trusted(h), "the page that was added is still not read"
+
+
+async def test_pages_read_but_never_searched_for_entries_are_not_reconciled(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await read(h)
+
+    async def fail(ctx: JobContext, services: Any) -> None:
+        raise RuntimeError("zz")
+
+    with monkeypatch.context() as m:
+        m.setattr(service, "_sort", fail)
+        await h.upload(text_pdf([["Zzeta zztheta zziota three"]]), filename="more.pdf", append=True)
+        assert "failed" in (await h.drain()).values()
+    assert not trusted(h)
+    await sweep(h)  # the page has its words by now, and no entries
+    await h.drain()
+    assert not trusted(h)
+    await h.enqueue("process_pages")
+    await h.drain()
+    assert trusted(h)
+
+
+async def test_a_file_that_was_never_split_is_not_reconciled(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    await read(h)
+
+    async def fail(ctx: JobContext, services: Any) -> None:
+        raise RuntimeError("zz")
+
+    with monkeypatch.context() as m:
+        m.setattr(service, "_split", fail)
+        await h.upload(text_pdf([["Zzeta zztheta zziota three"]]), filename="more.pdf", append=True)
+        assert "failed" in (await h.drain()).values()
+    await sweep(h)
+    await h.drain()
+    assert not trusted(h), "its pages do not exist yet"
+
+
+@pytest.mark.parametrize("sorted_meanwhile", [False, True])
+async def test_a_run_that_is_paused_keeps_the_ledger_from_being_trusted(
+    h: Harness, monkeypatch: pytest.MonkeyPatch, sorted_meanwhile: bool
+) -> None:
+    await read(h)
+
+    async def pause(ctx: JobContext, services: Any) -> None:
+        raise ProcessingPaused("cost_guard")  # waits for a person: it never finishes
+
+    monkeypatch.setattr(service, "_sort", pause)
+    await h.upload(text_pdf([["Zzeta zztheta zziota three"]]), filename="more.pdf", append=True)
+    assert "paused" in (await h.drain()).values()
+    assert not trusted(h)
+    if sorted_meanwhile:
+        await h.enqueue("compare_copies")
+        await h.drain()
+        assert not trusted(h), "a reconciliation beside a run that is not over does not speak for it"
 
 
 # A focus sort ------------------------------------------------------------------------------------------------
