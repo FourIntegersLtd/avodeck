@@ -51,7 +51,7 @@ def insert(
     names = ", ".join(row)
     marks = ", ".join(["%s"] * len(row))
     admin.execute(f"insert into app.focus_terms ({names}) values ({marks})", list(row.values()))  # noqa: S608
-    return row["id"]  # type: ignore[return-value]
+    return uuid.UUID(str(row["id"]))
 
 
 def attributes(admin: psycopg.Connection, term: uuid.UUID) -> tuple[Any, ...]:

@@ -8,7 +8,7 @@ import json
 from typing import Any
 
 import pytest
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 
 from app.core.packs import focus_terms_of, load_library
 from app.features.setup.focus import pack_term_rows
@@ -32,7 +32,7 @@ FULL: dict[str, Any] = {
 
 
 def document(term: Any) -> dict[str, Any]:
-    doc = FIXTURE.raw("specialty", "focus_topics.yaml")
+    doc: dict[str, Any] = FIXTURE.raw("specialty", "focus_topics.yaml")
     doc["topics"][0]["terms"] = [term]
     return doc
 
