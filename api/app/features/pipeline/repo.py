@@ -551,11 +551,11 @@ async def pages_without_language(conn: AsyncConnection, case_id: uuid.UUID, min_
 async def batch_write_allowed(conn: AsyncConnection, batch_id: uuid.UUID, page_id: uuid.UUID) -> bool:
     """The first statement of every page write of a page-batch child (ADR 0038, F64). False means: write nothing.
 
-    Lock order: the revision locks of a case processed progressively, the batch's run row `for share` (a purge takes the case's run rows `for update` and so waits for the
-    write), then the page row `for share` (a quarantine confirm takes it `for update`). The quarantine status is
-    read in a later statement, once both locks are held, so a confirm that committed meanwhile is seen. Refused
-    when the run is missing or closed, or the page is gone, outside the batch's page range, superseded, set aside as
-    quarantined or a confirmed or deleted quarantine."""
+    Lock order: the revision locks of a case processed progressively, the batch's run row `for share` (a purge takes
+    the case's run rows `for update` and so waits for the write), then the page row `for share` (a quarantine
+    confirm takes it `for update`). The quarantine status is read in a later statement, once both locks are held, so
+    a confirm that committed meanwhile is seen. Refused when the run is missing or closed, or the page is gone,
+    outside the batch's page range, superseded, set aside as quarantined or a confirmed or deleted quarantine."""
     await lock_if_progressive(conn)
     cur = await conn.execute(
         "select 1 from app.pipeline_batches b join app.pipeline_runs r on r.job_id = b.run_job_id"
