@@ -11,13 +11,14 @@ import json
 import math
 import os
 from collections import deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from app.core.ai.lane_quota import MINUTE
 from app.core.packs import REPO
 from app.evals import capacity_sim as sim
 
@@ -28,20 +29,44 @@ HEADLINE = "Synthetic service times: not evidence that a target is met"
 SIZES = (1_000, 4_000)
 CONCURRENT = ((5, 4_000),)
 MAX_PROCESSES = 4
-TRUNCATION_RATES = (0.0, 0.001, 0.002, 0.005)
-PAGES_PER_CALL = (2, 3, 5)
 # The limit the report is written for, then the two more careful ones (see capacity_sim.py).
 MAIN, STRICT, WORST = "reservation", "settled", "max_tokens"
 NO_LIMIT = 10**12
-# A relief that takes less than this off a P95 is not called a constraint: at 1,000 pages the P95 of 100 runs moved
-# by 76 s between five seed sets and three quotas that do not bind differently.
-NOISE_S = 80.0
-RELIEFS = (
-    "no minute quota or request limit",
-    "no concurrency cap",
-    "no answer cut off",
-    "generation twice as fast",
-    "OCR twice as fast",
+
+
+def _no_quota(values: dict[str, Any]) -> None:
+    for lane in values["lanes"].values():
+        lane.update(tpm=NO_LIMIT, rpm=NO_LIMIT)
+
+
+def _no_concurrency_cap(values: dict[str, Any]) -> None:
+    for lane in values["lanes"].values():
+        lane["concurrency"] = NO_LIMIT
+
+
+def _no_cut_off(values: dict[str, Any]) -> None:
+    for lane in values["lanes"].values():
+        lane["truncation_rate"] = 0.0
+
+
+def _faster_generation(values: dict[str, Any]) -> None:
+    for lane in values["lanes"].values():
+        lane["service_samples"] = [[first, rate * 2] for first, rate in lane["service_samples"]]
+
+
+def _faster_ocr(values: dict[str, Any]) -> None:
+    clock = values["clock"]
+    clock["ocr_latency_samples_s"] = [seconds / 2 for seconds in clock["ocr_latency_samples_s"]]
+    clock["ocr_submit_per_s"] *= 2
+
+
+# (the column's label, what is named if it binds, what it changes). `_binding` reads them in this order.
+RELIEFS: tuple[tuple[str, str, Callable[[dict[str, Any]], None]], ...] = (
+    ("no minute quota or request limit", "the minute quota or request limit", _no_quota),
+    ("no concurrency cap", "the concurrency cap", _no_concurrency_cap),
+    ("no answer cut off", "cut-off answers", _no_cut_off),
+    ("generation twice as fast", "generation speed", _faster_generation),
+    ("OCR twice as fast", "OCR", _faster_ocr),
 )
 
 
@@ -90,7 +115,7 @@ def _settled_peak(calls: Sequence[sim.Call]) -> int:
     for call in sorted(calls, key=lambda c: c.ended_s):
         window.append(call)
         total += call.settled
-        while window[0].ended_s + 60.0 <= call.ended_s:
+        while window[0].ended_s + MINUTE <= call.ended_s:
             total -= window.popleft().settled
         peak = max(peak, total)
     return peak
@@ -142,21 +167,16 @@ def _case(job: Job) -> dict[str, Any]:
     return row
 
 
-def _changed(values: Mapping[str, Any], relief: str) -> dict[str, Any]:
+def _changed(values: Mapping[str, Any], change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
+    changed = copy.deepcopy(dict(values))
+    change(changed)
+    return changed
+
+
+def _cut_off_shape(values: Mapping[str, Any], share: float, group_pages: int) -> dict[str, Any]:
     changed = copy.deepcopy(dict(values))
     for lane in changed["lanes"].values():
-        if relief == RELIEFS[0]:
-            lane.update(tpm=NO_LIMIT, rpm=NO_LIMIT)
-        elif relief == RELIEFS[1]:
-            lane["concurrency"] = NO_LIMIT
-        elif relief == RELIEFS[2]:
-            lane["truncation_rate"] = 0.0
-        elif relief == RELIEFS[3]:
-            lane["service_samples"] = [[first, rate * 2] for first, rate in lane["service_samples"]]
-    if relief == RELIEFS[4]:
-        clock = changed["clock"]
-        clock["ocr_latency_samples_s"] = [seconds / 2 for seconds in clock["ocr_latency_samples_s"]]
-        clock["ocr_submit_per_s"] *= 2
+        lane.update(truncation_fits_split_share=share, truncation_fits_group_pages=group_pages)
     return changed
 
 
@@ -174,19 +194,12 @@ def _verdict(value: float, limit: float, strict: bool) -> str:
     return "inside" if inside else "outside"
 
 
-def _binding(base: float, relieved: Sequence[float]) -> str:
+def _binding(base: float, relieved: Sequence[float], noise_s: float) -> str:
     gains = [base - after for after in relieved]
     best = max(range(len(gains)), key=gains.__getitem__)
-    if gains[best] < NOISE_S:
-        return f"none of these alone (no relief takes {NOISE_S:.0f} s off)"
-    named = {
-        0: "the minute quota or request limit",
-        1: "the concurrency cap",
-        2: "cut-off answers",
-        3: "generation speed",
-        4: "OCR",
-    }
-    return f"{named[best]} ({gains[best]:.0f} s)"
+    if gains[best] < noise_s:
+        return f"none of these alone (no relief takes {noise_s:.0f} s off)"
+    return f"{RELIEFS[best][1]} ({gains[best]:.0f} s)"
 
 
 def render(
@@ -198,7 +211,9 @@ def render(
     sources: Sequence[tuple[str, Any, str]] = (),
     workers: int | None = None,
 ) -> str:
+    large = values["runs_large"] if runs is None else runs
     runs = values["runs"] if runs is None else runs
+    noise_s, vary = values["noise_s"], values["sensitivity"]
     gates = values["gates"]
     small = values["small_bundle"]
     cases = [(pages, 1) for pages in sizes] + [(pages, bundles) for bundles, pages in concurrent]
@@ -206,7 +221,8 @@ def render(
 
     def job(inputs: Mapping[str, Any], pages: int, bundles: int = 1, behind: tuple[int, float] | None = None) -> str:
         key = json.dumps([inputs, pages, bundles, behind], sort_keys=True)
-        jobs[key] = (inputs, pages, bundles, runs, behind)
+        total = pages * bundles + (behind[0] if behind else 0)
+        jobs[key] = (inputs, pages, bundles, large if total > sizes[0] else runs, behind)
         return key
 
     plans = []
@@ -219,16 +235,30 @@ def render(
         plan["main"] = [job(base, *case) for case in cases]
         plan["strict"] = [job({**base, "limiter_hold": STRICT}, *case) for case in cases]
         plan["worst"] = [job({**base, "limiter_hold": WORST}, *case) for case in cases]
-        plan["reliefs"] = [[job(_changed(base, relief), *case) for relief in RELIEFS] for case in cases]
+        plan["reliefs"] = [[job(_changed(base, change), *case) for *_, change in RELIEFS] for case in cases]
+        alone = _cut_off_shape(base, 1.0, 1)  # the other end of the assumption the binding table rests on
+        plan["fit_alone"] = [
+            (job(alone, *case), [job(_changed(alone, change), *case) for *_, change in RELIEFS]) for case in cases
+        ]
+        shapes = [("endless", base)]
+        shapes += [
+            (
+                "long pages fit alone" if size == 1 else f"long pages fit in 1-{size} pages",
+                _cut_off_shape(base, 1.0, size),
+            )
+            for size in vary["fits_group_pages"]
+        ]
+        shapes.append(("none cut off", _changed(base, _no_cut_off)))
+        plan["shapes"] = [(label, job(inputs, sizes[0])) for label, inputs in shapes]
         plan["truncation"] = []
-        for rate in TRUNCATION_RATES:
+        for rate in vary["truncation_rates"]:
             changed = copy.deepcopy(base)
             for lane in sim.LANES:
                 changed["lanes"][lane]["truncation_rate"] = rate
             plan["truncation"].append((rate, job(changed, sizes[0])))
         plan["per_call"] = [
             (size, job({**base, "batching": {**base["batching"], "pages_per_call": size}}, sizes[0]))
-            for size in PAGES_PER_CALL
+            for size in vary["pages_per_call"]
         ]
         plan["alone"] = job(base, small["pages"])
         plan["behind"] = job(base, sizes[-1], 1, (small["pages"], small["after_s"]))
@@ -241,7 +271,8 @@ def render(
         "# Capacity simulation of the pipeline's clock",
         "",
         "Written by `python -m app.evals.capacity_sim_report` from `evals/capacity/synthetic.yaml`; do not edit.",
-        f"Every figure is modelled, from {runs} seeded runs per case. Every service time, rate and share is made up.",
+        f"Every figure is modelled, from {runs} seeded runs per case up to {sizes[0]:,} pages in all and {large} for "
+        "larger ones. Every service time, rate and share is made up.",
         "Lane quotas are scenarios, not known AWS limits.",
         "It has not been checked against a timed run, so no figure here sizes a limiter, a pool or a quota request.",
         "",
@@ -269,15 +300,21 @@ def render(
 
         lines += ["", "### What binds all pages checked (P95 in seconds with one limit lifted)", ""]
         lines += [
-            f"| Case | As it is | {' | '.join(RELIEFS)} | Binding constraint |",
-            "|---|" + "---|" * (len(RELIEFS) + 2),
+            "These rows assume a cut-off answer is endless: it fills the cap however small the group (only a lone "
+            "page under the wider cap can fit). The last column runs the other end, where every long page fits once "
+            "it is alone. Nothing measured says which is nearer.",
+            "",
+            f"| Case | As it is | {' | '.join(label for label, *_ in RELIEFS)} | Binding if endless "
+            "| Binding if long pages fit alone |",
+            "|---|" + "---|" * (len(RELIEFS) + 3),
         ]
-        for row, keys in zip(rows, plan["reliefs"], strict=True):
+        for row, keys, (alone_key, alone_keys) in zip(rows, plan["reliefs"], plan["fit_alone"], strict=True):
             relieved = [done[key]["completion"][2] for key in keys]
-            base_p95 = row["completion"][2]
+            base_p95, alone_p95 = row["completion"][2], done[alone_key]["completion"][2]
+            alone_binding = _binding(alone_p95, [done[key]["completion"][2] for key in alone_keys], noise_s)
             lines.append(
                 f"| {row['name']} | {base_p95:.0f} | {' | '.join(f'{t:.0f}' for t in relieved)} "
-                f"| {_binding(base_p95, relieved)} |"
+                f"| {_binding(base_p95, relieved, noise_s)} | {alone_binding}, from {alone_p95:.0f} s |"
             )
 
         lines += ["", "### The bundle's clock (seconds)", ""]
@@ -323,6 +360,16 @@ def render(
                 f"The synthetic concurrency cap, not only the quota, holds calls back in: {'; '.join(capped)}.",
             ]
 
+        lines += ["", f"### What a cut-off answer is, at {sizes[0]:,} pages (complete, seconds)", ""]
+        lines += ["| Cut-off answers | P50 | P95 | Pages given up (mean) | Gate |", "|---|---|---|---|---|"]
+        for label, key in plan["shapes"]:
+            row = done[key]
+            checked = row["completion"][2]
+            verdict = _verdict(checked, gates["complete_p95_s"], strict=True)
+            lines.append(f"| {label} | {row['completion'][0]:.0f} | {checked:.0f} | {row['failed']:.2f} | {verdict} |")
+        if all(done[key]["completion"][2] >= gates["complete_p95_s"] for _, key in plan["shapes"]):
+            lines += ["", f"Every one of these misses the {gates['complete_p95_s']} s gate."]
+
         lines += ["", f"### Sensitivity at {sizes[0]:,} pages (complete, seconds)", ""]
         lines += ["| Changed | P50 | P95 | Pages given up (mean) |", "|---|---|---|---|"]
         varied = [(f"Truncation rate {rate} a page", key) for rate, key in plan["truncation"]]
@@ -348,9 +395,10 @@ def render(
         "- What binds: each limit is lifted on its own and the P95 run again. Two limits close together can each "
         "look small, because the other then holds.",
         "- Draws are keyed on pages and calls, but which pages share a lane 2 or split call depends on timing. "
-        "A P95 over a rare long tail also moves with the seeds, by tens of seconds at 1,000 pages: differences "
-        "of that size between columns, rows or scenarios are noise, including a run that is slower with more quota.",
-        "- A page runs long at the truncation rate, so a longer answer is cut off more often. A cut-off group is "
+        f"A P95 over a rare long tail also moves with the seeds, by up to about {noise_s} s here: differences of "
+        "that size between columns, rows or scenarios are noise, including a run that is slower with more quota.",
+        "- A page runs long at the truncation rate, so a longer answer is cut off more often. A page that fits once "
+        "split is answered with a full batch cap of tokens. A cut-off group is "
         "split in half and each half asked in turn; a lone page is asked once with the wider cap; a lane 1 page "
         "still cut off goes to lane 2, and a lane 2 page is given up.",
         "- A failed call gives its tokens back to the quota and its input is still in the cost; a cut-off one "

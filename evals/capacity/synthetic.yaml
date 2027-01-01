@@ -5,15 +5,21 @@
 # Run: cd api && poetry run python -m app.evals.capacity_sim_report
 
 runs: {value: 100, source: synthetic}
+# Seeds for a case with more pages in all than the smallest report size: fewer, to keep the run short.
+runs_large: {value: 25, source: synthetic}
+# A relief that takes less than this off a P95 is not called a constraint.
+# Measured: over five seed sets, each lane 1 quota and both cut-off extremes, the P95 spread was at most 101 s at
+# 1,000 pages, 163 s at 4,000 and 89 s for 5 bundles, at the run counts above. Measure again if an input changes.
+noise_s: {value: 165, source: measured}
 # What an open call counts against the minute quota (see capacity_sim.py): reservation, settled or max_tokens.
-# The report runs all three whatever this says; `reservation` is what app/core/ai/lane_quota.py does.
-limiter_hold: {value: settled, source: synthetic}
+# `reservation` is what app/core/ai/lane_quota.py does; the report also shows the other two beside it.
+limiter_hold: {value: reservation, source: modelled}
 deadline_s: {value: 300, source: modelled}
 gates:
   visible_p95_s: {value: 90, source: modelled}
   complete_p95_s: {value: 300, source: modelled}
 
-# AWS quotas for lane 1 are unknown: each row is a scenario, not a fact.
+# Each lane's tokens a minute. AWS quotas for lane 1 are unknown: each row is a scenario, not a fact.
 scenarios:
   - name: {value: "lane 1 at 5M", source: synthetic}
     lane1_tpm: {value: 5000000, source: synthetic}
@@ -43,7 +49,6 @@ escalation:
 
 lanes:
   lane1:
-    tpm: {value: 10000000, source: synthetic}
     rpm: {value: 10000, source: synthetic}
     concurrency: {value: 1000, source: synthetic}
     weight: {value: 10, source: modelled}
@@ -57,6 +62,8 @@ lanes:
     error_rate: {value: 0.01, source: synthetic}
     truncation_rate: {value: 0.001, source: synthetic, note: "chance that one page makes its answer run long"}
     truncation_fits_wider_share: {value: 0.5, source: synthetic, note: "such a page, alone under the wider cap"}
+    truncation_fits_split_share: {value: 0.0, source: synthetic, note: "long pages that fit once split; 0 = endless"}
+    truncation_fits_group_pages: {value: 1, source: synthetic, note: "the largest group such a page fits in"}
     max_retries: {value: 3, source: synthetic}
     output_tokens_per_page_samples: {value: [700, 900, 1000, 1100, 1100, 1200, 1300, 1500], source: synthetic}
     sweep_output_tokens_samples: {value: [150, 250, 300, 500], source: synthetic}
@@ -65,7 +72,6 @@ lanes:
     price_input_usd_per_million: {value: 0.11, source: modelled, note: "list price in ADR 0049, 31 Dec 2026"}
     price_output_usd_per_million: {value: 0.55, source: modelled, note: "list price in ADR 0049, 31 Dec 2026"}
   lane2:
-    tpm: {value: 20000000, source: modelled}
     rpm: {value: 40000, source: modelled}
     concurrency: {value: 400, source: synthetic}
     weight: {value: 5, source: modelled}
@@ -79,6 +85,8 @@ lanes:
     error_rate: {value: 0.01, source: synthetic}
     truncation_rate: {value: 0.001, source: synthetic, note: "chance that one page makes its answer run long"}
     truncation_fits_wider_share: {value: 0.5, source: synthetic, note: "such a page, alone under the wider cap"}
+    truncation_fits_split_share: {value: 0.0, source: synthetic, note: "long pages that fit once split; 0 = endless"}
+    truncation_fits_group_pages: {value: 1, source: synthetic, note: "the largest group such a page fits in"}
     max_retries: {value: 3, source: synthetic}
     output_tokens_per_page_samples: {value: [700, 900, 1000, 1100, 1100, 1200, 1300, 1500], source: synthetic}
     sweep_output_tokens_samples: {value: [150, 250, 300, 500], source: synthetic}
@@ -90,6 +98,12 @@ lanes:
 small_bundle:
   pages: {value: 200, source: synthetic}
   after_s: {value: 60.0, source: synthetic}
+
+# What the sensitivity tables vary.
+sensitivity:
+  truncation_rates: {value: [0.0, 0.001, 0.002, 0.005], source: synthetic}
+  pages_per_call: {value: [2, 3, 5], source: synthetic}
+  fits_group_pages: {value: [1, 2], source: synthetic, note: "long pages that all fit in a group this small"}
 
 clock:
   scan_s: {value: 5.0, source: synthetic, note: "fixed part of the virus scan"}

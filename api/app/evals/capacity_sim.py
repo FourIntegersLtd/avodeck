@@ -1,5 +1,6 @@
-"""A seeded discrete-event simulation of the pipeline's clock (work package P2d, plan B7). Standard library
-only; every number comes from the caller's inputs (`evals/capacity/synthetic.yaml`). It reads no page text.
+"""A seeded discrete-event simulation of the pipeline's clock (work package P2d, plan B7). It imports only the
+limiter's window from the app; every number comes from the caller's inputs (`evals/capacity/synthetic.yaml`). It
+reads no page text.
 
 Order of a page: scan, split, render, OCR, a lane 1 batch, then a sweep question and/or a lane 2 batch.
 A page is checked when the last answer it waits for lands; the blind QA call adds load but is not waited for.
@@ -15,7 +16,9 @@ the settlement the call turns out to have (a limiter that knew every answer's le
 `max_tokens` the larger of that and the largest possible settlement.
 
 An answer is cut off when a page in it runs long (`truncation_rate`, per page, so a longer answer is cut off more
-often) or is longer than its cap. As `ask_group` does, a cut-off group is split in half and each half asked in turn;
+often) or is longer than its cap. A long page is endless (it fills any cap) unless it is one of
+`truncation_fits_split_share`, which is answered within the batch cap once its group has at most
+`truncation_fits_group_pages` pages. As `ask_group` does, a cut-off group is split in half and each half asked in turn;
 a lone page is asked once with the wider cap; a lane 1 page still cut off escalates to lane 2 (ADR 0049).
 
 Page-level draws are keyed on the page, so they hold when a quota changes. Call-level draws (time, length, error)
@@ -35,9 +38,11 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.core.ai.lane_quota import MINUTE
+
 LANES = ("lane1", "lane2")
 # A minute, and a hair, so that a charge admitted exactly a minute ago has left however the clock rounds.
-WINDOW_S = 60.000001
+WINDOW_S = MINUTE + 0.000001
 HOLDS = ("reservation", "settled", "max_tokens")
 WIDE = ("wider", "retry")  # kinds asked under the wider cap
 
@@ -319,7 +324,10 @@ class _Run:
         else:
             output = sum(draw.choices(config["output_tokens_per_page_samples"], k=call.pages))
         cut = output > maximum
-        if call.kind != "sweep" and self.runs_long(call, config):
+        long = [] if call.kind == "sweep" else self.long_pages(call, config)
+        if long and self.fit_split(call, long, config):
+            cut, output = False, config["max_tokens"]["batch"]
+        elif long:
             cut, output = True, maximum
             lone_wider = call.pages == 1 and call.kind in WIDE and maximum > config["max_tokens"]["batch"]
             page = (call.lane, call.bundle, call.page_ids[0])
@@ -332,9 +340,16 @@ class _Run:
         call.output_tokens = output
         call.duration_s = first_token_s + output / tokens_per_s
 
-    def runs_long(self, call: Call, config: Mapping[str, Any]) -> bool:
+    def long_pages(self, call: Call, config: Mapping[str, Any]) -> list[int]:
         rate = config["truncation_rate"]
-        return any(self.share("long", call.lane, call.bundle, page) < rate for page in call.page_ids)
+        return [page for page in call.page_ids if self.share("long", call.lane, call.bundle, page) < rate]
+
+    def fit_split(self, call: Call, long: Sequence[int], config: Mapping[str, Any]) -> bool:
+        """Whether this group is now small enough for every long page in it to be answered in full."""
+        share = config["truncation_fits_split_share"]
+        return call.pages <= config["truncation_fits_group_pages"] and all(
+            self.share("splits", call.lane, call.bundle, page) < share for page in long
+        )
 
     def start(self, lane: _Lane, stats: LaneStats, call: Call) -> None:
         call.admitted_s = self.now
