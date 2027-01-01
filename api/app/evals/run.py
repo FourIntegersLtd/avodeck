@@ -153,6 +153,8 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     lane = parser.add_argument_group("lanes-live (paid, or --recorded); also --confirm-paid, --out, --scratch-dir")
     lane.add_argument("--recorded", action="store_true", help="answer from recordings; never reaches the network")
     lane.add_argument("--max-pounds", type=float, help="no request is sent that could take the spend past this")
+    lane.add_argument("--pipeline", choices=["v4", "old"], default="v4", help="old: both pipeline switches off")
+    lane.add_argument("--sample-pages", type=int, help="the fixed sample of this many pages (default: every page)")
     lane.add_argument("--replay", type=Path, help="with --recorded: answer from this saved run, e.g. to tune")
     lane.add_argument("--resume", type=Path, help="a stopped run to carry on: only what it never got is paid for")
     rec = parser.add_argument_group("extraction-recorded (free, offline)")

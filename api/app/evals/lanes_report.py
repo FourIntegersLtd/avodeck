@@ -382,8 +382,9 @@ def _pages(state: Mapping[str, Any]) -> list[Figure]:
 
 
 def _unread_copies(state: Mapping[str, Any]) -> dict[str, int]:
-    """Each copy the job never sent to a model, and the page it copies. A page with a report was sent."""
-    sent = {int(r["page"]) for r in state.get("reports") or []}
+    """Each copy the job never sent to a model, and the page it copies. A page with a report was sent; the old
+    pipeline leaves no reports, so the run's own list of pages asked about counts too."""
+    sent = {int(r["page"]) for r in state.get("reports") or []} | {int(n) for n in state.get("asked") or []}
     return {
         n: int(p["copy_of"])
         for n, p in (state.get("pages") or {}).items()
