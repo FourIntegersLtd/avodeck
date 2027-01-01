@@ -190,7 +190,9 @@ def test_a_paid_run_needs_its_bounds_prices_and_a_place_to_write(
     }
     argv = [part for flag, value in given.items() if flag != missing for part in (flag, value)]
 
-    assert run.main(["--task", "focus-benchmark", "--confirm-paid", *argv], env=ENV) == 2
+    sonnet_only = cell_env(BEDROCK_SONNET_MODEL_ID=SONNET, **AWS_KEYS)  # so that the one price given is enough
+
+    assert run.main(["--task", "focus-benchmark", "--confirm-paid", *argv], env=sonnet_only) == 2
     assert boto.calls == 0
 
 
