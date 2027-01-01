@@ -26,6 +26,9 @@ from app.core.errors import ApiError
 from app.core.http import DbConn
 
 
+MOST_PAGE_NO = 2**31 - 1  # what `pages.bundle_page_no` can hold: a larger number is no page
+
+
 class PageReadLog(Protocol):
     """Who has read which page. Slice B implements it on `page_reads`; `create_app(page_reads=...)`."""
 
@@ -56,6 +59,8 @@ class PageReads:
     """
 
     async def has_read(self, conn: AsyncConnection, case_id: uuid.UUID, page_no: int, person_id: uuid.UUID) -> bool:
+        if page_no > MOST_PAGE_NO:
+            return False
         cur = await conn.execute(
             "select exists (select 1 from app.current_read_page_ids(%s, %s, %s))", (case_id, person_id, page_no)
         )
