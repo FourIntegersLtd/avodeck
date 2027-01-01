@@ -28,6 +28,14 @@ class _Rows(Layout):
         place = self._places[row[0]]
         return place.turn, place.across
 
+    def box(self, word: PageWord) -> Sequence[float]:
+        """The word's box for `dates.line_numbers`, turned upright when its text runs another way."""
+        place = self._places.get(word.word_id)
+        if place is None or not place.turn:
+            return word.polygon or ()
+        top, bottom = place.across - place.height / 2, place.across + place.height / 2
+        return (place.along, top, place.along, bottom)
+
     def gaps(self, row: Sequence[str]) -> list[tuple[float, float]]:
         ends = [
             (self._places[a], self._places[b]) for a, b in pairwise(self.row(row[0], row)) if not self.touching(a, b)
@@ -45,13 +53,12 @@ class _Rows(Layout):
         a, b = self._places[one[0]], self._places[two[0]]
         if a.turn != b.turn or abs(a.across - b.across) > _ROW_GAP * max(a.height, b.height):
             return False
-        if self.prose(one) and self.prose(two):
-            return False
         return any(left < end and start < right for left, right in self.gaps(one) for start, end in self.gaps(two))
 
 
 def _table_rows(words: Sequence[PageWord], layout: _Rows) -> list[list[str]]:
-    """The printed rows that sit next to another row of the same table."""
+    """The printed rows that sit next to another row of the same table. A block of such rows of which half or more
+    are two long runs of words is two columns of running text, not a table."""
     rows: list[list[str]] = []
     for word in (w for w in words if layout.placed(w.word_id)):
         row = next((r for r in rows if layout.together(r[0], word.word_id)), None)
@@ -60,8 +67,15 @@ def _table_rows(words: Sequence[PageWord], layout: _Rows) -> list[list[str]]:
         else:
             row.append(word.word_id)
     rows.sort(key=layout.down)
-    joined = [layout.one_table(a, b) for a, b in pairwise(rows)]
-    return [row for row, above, below in zip(rows, [False, *joined], [*joined, False], strict=False) if above or below]
+    blocks = [rows[:1]]
+    for above, below in pairwise(rows):
+        if layout.one_table(above, below):
+            blocks[-1].append(below)
+        else:
+            blocks.append([below])
+    return [
+        row for block in blocks if len(block) > 1 and 2 * sum(map(layout.prose, block)) < len(block) for row in block
+    ]
 
 
 def _cuts(texts: Sequence[str], splitters: Sequence[str]) -> list[int]:
@@ -96,7 +110,7 @@ def _cuts(texts: Sequence[str], splitters: Sequence[str]) -> list[int]:
 def segment(words: Sequence[PageWord], splitters: Sequence[str]) -> tuple[Occurrence, ...]:
     """The page's occurrences in the order of their first words; every word is in exactly one."""
     layout = _Rows((w.word_id, w.polygon or ()) for w in words)
-    lines = dates.line_numbers((w.word_id, w.polygon or ()) for w in words)
+    lines = dates.line_numbers((w.word_id, layout.box(w)) for w in words)
     position = {w.word_id: n for n, w in enumerate(words)}
     found: list[Occurrence] = []
     taken: set[str] = set()

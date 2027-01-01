@@ -159,6 +159,18 @@ def _masked_runs(words: Sequence[PageWord], sent: str) -> tuple[dict[str, tuple[
     return runs, hidden
 
 
+def _identified(words: Sequence[PageWord], identifiers: Sequence[pii.Span]) -> set[str]:
+    """The words under an identifier that is not a name, by its place in `extract.plain_text`."""
+    found: set[str] = set()
+    start = 0
+    for word in words:
+        end = start + len(" ".join(word.text.split()))
+        if any(s.kind != pii.NAME and s.start < end and s.end > start for s in identifiers):
+            found.add(word.word_id)
+        start = end + 1
+    return found
+
+
 class _Refused(Exception):
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -171,7 +183,7 @@ def _shaped(shape: str | None, value: str, cited: Sequence[tuple[str, str]], pac
     if shape == "has_number":
         return any(char.isdigit() for char in value)
     if shape == "date_like":
-        return bool(dates.find(cited, pack))
+        return bool(dates.find(cited, pack) or dates.month_dates([text for _, text in cited], pack))
     if shape == "words":
         return any(char.isalpha() for char in value)
     return False  # a shape this code does not know is never waved through
@@ -180,9 +192,20 @@ def _shaped(shape: str | None, value: str, cited: Sequence[tuple[str, str]], pac
 class _Page:
     """One page's words, and what was refused while reading its answer."""
 
-    def __init__(self, words: Sequence[PageWord], pack: MergedPack, rules: Rules, handwriting: bool, sent: str) -> None:
+    def __init__(
+        self,
+        words: Sequence[PageWord],
+        pack: MergedPack,
+        rules: Rules,
+        handwriting: bool,
+        sent: str | None,
+        identifiers: Sequence[pii.Span],
+    ) -> None:
         self.pack, self.rules, self.handwriting = pack, rules, handwriting
-        self.runs, self.hidden = _masked_runs(words, sent)
+        self.runs, self.hidden = _masked_runs(words, sent or "")
+        if sent is not None and not unmarked(sent):  # nothing is known to have been shown
+            self.hidden.update(w.word_id for w in words)
+        self.hidden |= _identified(words, identifiers)
         self.words = {w.word_id: w.text for w in words}
         self.order = {w.word_id: n for n, w in enumerate(words)}
         self.struck = {w.word_id for w in words if w.struck}
@@ -279,30 +302,41 @@ def _apart(
     where: Mapping[str, Occurrence],
     anchored: set[str],
 ) -> None:
-    """Compares a fact's fields with its record. A date is often printed elsewhere; any other field must agree.
+    """Compares a fact's fields with its record, by the words of each field that are outside it.
 
-    Refuses the fact when no cited word is in the record. A field wholly in another occurrence is coded, and left
-    out when it is one that must not be borrowed from another record (a shaped or mandatory one). A heading, a line
-    above the record with no number that no fact is anchored on, is no record of its own."""
+    Refuses the fact when it has fields and none of their words is in the record; a fact that is only a date may
+    have it printed above. A date is left out when the record prints its own, or when it comes from below, unless
+    that line is nothing but the date. A field from a line above that no fact is anchored on may be a heading or a
+    neighbour: it is kept and coded. Any other field from outside is coded, and left out when it is one that must not
+    be borrowed from another record (a shaped or mandatory one)."""
     within = set(record.word_ids)
-    undated = {name: f for name, f in fields.items() if types[name] != "date"}
-    if fields and not any(within.intersection(f.word_ids) for f in (undated or fields).values()):
+    undated = any(types[name] != "date" for name in fields)
+    if undated and not any(within.intersection(f.word_ids) for f in fields.values()):
         raise _Refused("anchor_mismatch")
+    printed = [(i, page.words[i]) for i in record.word_ids]
+    dated = bool(dates.find(printed, page.pack) or dates.month_dates([t for _, t in printed], page.pack))
 
-    def heading(other: Occurrence) -> bool:
-        above = page.order[other.occurrence_id] < page.order[record.occurrence_id]
-        numbered = any(char.isdigit() for i in other.word_ids for char in page.words[i])
-        return above and not numbered and other.occurrence_id not in anchored
+    def above(other: Occurrence) -> bool:
+        return page.order[other.occurrence_id] < page.order[record.occurrence_id]
 
-    for name, found in undated.items():
-        others = [where[i] for i in found.word_ids if i in where]
-        if within.intersection(found.word_ids) or all(map(heading, others)):
+    for name, found in list(fields.items()):
+        others = [where[i] for i in found.word_ids if i not in within and i in where]
+        if not others:
             continue
-        if f"{kind}.{name}" in page.rules.span_shapes or name in page.rules.mandatory_fields.get(kind, ()):
+        if types[name] == "date":
+            taken = dated or any(
+                not above(o) and (o.occurrence_id in anchored or not set(o.word_ids) <= set(found.word_ids))
+                for o in others
+            )
+        else:
+            loose = all(above(o) and o.occurrence_id not in anchored for o in others)
+            must = f"{kind}.{name}" in page.rules.span_shapes or name in page.rules.mandatory_fields.get(kind, ())
+            taken = must and not loose
+            if not taken:
+                page.codes["field_elsewhere"] = None
+        if taken:
             page.refuse("other_record")
             del fields[name]
-        else:
-            page.codes["field_elsewhere"] = None
 
 
 def read_page(
@@ -314,13 +348,16 @@ def read_page(
     answer_id: str,
     *,
     handwriting: bool = False,
-    sent: str = "",
+    sent: str | None = None,
+    identifiers: Sequence[pii.Span] = (),
 ) -> PointResult:
     """One page's answer (`page_schema`) as facts. `handwriting` says the page was sent as handwriting, so a
     written `value` is read; it must still be found in the cited words. `sent` is the `page_text` the model was
-    shown, without any header of the page before: pass it whenever identifiers were stripped, or a placeholder
-    the model cites is not known to be one."""
-    page = _Page(words, pack, rules, handwriting, sent)
+    shown, without any header of the page before, and `identifiers` is `pii.spans` over `extract.plain_text` of
+    the page's words: pass both whenever identifiers may have been stripped. Leaving `sent` out (None) says
+    nothing was stripped; an empty `sent` refuses every word. Every word an identifier other than a name covers
+    is refused, wherever a placeholder seems to sit."""
+    page = _Page(words, pack, rules, handwriting, sent, identifiers)
     kinds = {k["key"]: k.get("fields", {}) for k in pack.fact_kinds()}
     offered = {o.occurrence_id: o for o in occurrences}
     where = {i: o for o in occurrences for i in o.word_ids}
