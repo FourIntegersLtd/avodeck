@@ -30,6 +30,7 @@ from tests.repository.test_pipeline_record_entries import add_entry
 from tests.support.contracts import add_fact, add_report_version
 from tests.support.focus import add_focus_version
 from tests.support.packs import FIXTURE, LAUNCH
+from tests.support.page_versions import read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -129,7 +130,7 @@ def region(admin: psycopg.Connection, w: dict[str, Any]) -> uuid.UUID:
 
 
 async def read(w: dict[str, Any], page: int = 1, client: str = "client") -> None:
-    response = await w[client].post(f"{w['url']}/pages/{page}/read", json={"dwell_seconds": 5})
+    response = await w[client].post(f"{w['url']}/pages/{page}/read", json=read_body(w["case"], page, 5))
     assert response.status_code == 200
 
 

@@ -93,7 +93,6 @@ from app.features.pipeline import (
     quarantine,
     repo,
     result_rows,
-    review_obligations,
     review_reconcile,
     steplog,
 )
@@ -109,6 +108,7 @@ from app.features.pipeline.shared import (
     Altered,
     Stop,
     cut_window,
+    first_version,
     recut,
     seal_all,
     within_upload_budget,
@@ -538,7 +538,7 @@ async def _split_documents(ctx: JobContext, services: PipelineServices) -> None:
         async with ctx.transaction() as conn:
             await recut(conn, page.id)
             await repo.set_image(conn, page.id, image_path, page_hash)
-            await _first_version(conn, ctx, page, picture_hash)
+            await first_version(conn, ctx, page, picture_hash)
         await source.finished_one(index)
         finished += 1
         if finished % 25 == 0:
@@ -549,16 +549,6 @@ async def _split_documents(ctx: JobContext, services: PipelineServices) -> None:
     finally:
         for source in sources.values():
             await source.close()
-
-
-async def _first_version(conn: AsyncConnection, ctx: JobContext, page: repo.PageRow, picture_hash: bytes) -> None:
-    """The new picture's source version. A half of a split page takes on what was still to read on that page, once
-    every half has its version."""
-    family = await repo.split_family(conn, page.document_id)
-    event = f"{'split' if family else 'ingest'}:{ctx.job_id}"
-    await page_versions.new_source_version(conn, ctx.case_id, page.id, event, picture_hash, rotation=page.rotation)
-    if family:
-        await review_obligations.carry_to_split(conn, ctx.case_id, *family)
 
 
 async def _pictures(page_pdf: bytes, rotation: int) -> Pictures:

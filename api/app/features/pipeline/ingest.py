@@ -52,6 +52,7 @@ from app.features.pipeline.shared import (
     Stop,
     bounded,
     cut_window,
+    first_version,
     recut,
     seal_all,
     within_upload_budget,
@@ -843,12 +844,14 @@ class _Pass:
         pictures = await _all([self._drawn(cut.get(p.source_index), p.rotation) for p in pages])
         plain: list[tuple[str, bytes]] = []
         stored: dict[uuid.UUID, tuple[str, str]] = {}  # page -> image path, page file hash
+        picture_hashes: dict[uuid.UUID, bytes] = {}
         for page, drawn in zip(pages, pictures, strict=True):
             if drawn is None:
                 continue
             page_pdf = cut[page.source_index]
             image = paths.page_image_path(ctx.case_id, page.id)
             stored[page.id] = (image, hashlib.sha256(page_pdf).hexdigest())
+            picture_hashes[page.id] = hashlib.sha256(drawn.image).digest()
             plain += [
                 (paths.page_pdf_path(ctx.case_id, page.id), page_pdf),
                 (paths.thumbnail_path(ctx.case_id, page.id), drawn.thumbnail),
@@ -880,12 +883,14 @@ class _Pass:
                     else:
                         await recut(conn, page.id)
                         await repo.set_image(conn, page.id, image_path, sha256)
+                        await first_version(conn, ctx, page, picture_hashes[page.id])
                     continue
                 if not await repo.insert_page(conn, ctx.case_id, page, image_path=image_path, content_sha256=sha256):
                     continue
                 if image_path is None:
                     await advance_page(conn, page.id, "failed", "ocr_failed")
                 else:
+                    await first_version(conn, ctx, page, picture_hashes[page.id])
                     fresh.append(page.id)
             if fresh:
                 await repo.record_new_pages(conn, fresh)

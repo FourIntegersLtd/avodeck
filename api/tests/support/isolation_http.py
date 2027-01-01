@@ -31,6 +31,7 @@ from tests.support.auth import APP_ORIGIN, CSRF_HEADER, cookie_header
 from tests.support.contracts import add_fact, add_report_version
 from tests.support.isolation_seal import CRYPTO
 from tests.support.isolation_world import IsolationWorld, Tenant, build_isolation_world
+from tests.support.page_versions import served
 from tests.support.seed import Seed
 
 # (previous path segment, placeholder) -> kind of victim object (a key of `Tenant.ids`); None = no seedable object.
@@ -302,6 +303,7 @@ _FOREIGN_VALUE: dict[str, tuple[str, str]] = {
     "fact_ids": ("id", "fact"),
     "other_fact_id": ("id", "fact"),
     "region_id": ("id", "region"),
+    "source_version_id": ("id", "source_version"),
     "region_ids": ("id", "region"),
     "question_id": ("id", "question"),
     "question_ids": ("id", "question"),
@@ -590,6 +592,13 @@ def _b_release(admin: psycopg.Connection, seed: Seed, t: Tenant) -> OwnContext:
         " and q.status in ('suggested', 'confirmed'))",
         (t.case, t.expert, t.ids["page"], t.ids["page"]),
     )
+    return OwnContext()
+
+
+@_own("POST", _CASE + "/pages/{page_no}/read")
+def _b_read(admin: psycopg.Connection, seed: Seed, t: Tenant) -> OwnContext:
+    """The page's picture was shown to the expert, so naming its version records the read."""
+    served(admin, [uuid.UUID(str(t.ids["page"]))], t.expert)
     return OwnContext()
 
 

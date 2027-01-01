@@ -478,6 +478,18 @@ async def test_the_first_page_opens_while_later_pages_are_still_being_cut(
     assert len(h.pages()) == 3
 
 
+async def test_every_streamed_page_has_its_picture_version_as_soon_as_it_is_stored(h: Harness, flag: None) -> None:
+    await h.upload(text_pdf(lines(3)))
+    await h.drain()
+    rows = h.admin.execute(
+        "select p.bundle_page_no, count(v.id), bool_and(v.picture_sha256 is not null)"
+        " from app.pages p left join app.page_source_versions v on v.page_id = p.id and v.superseded_at is null"
+        " join app.cases c on c.bundle_id = p.bundle_id where c.id = %s group by p.bundle_page_no order by 1",
+        (h.case_id,),
+    ).fetchall()
+    assert [tuple(r) for r in rows] == [(n, 1, True) for n in (1, 2, 3)]
+
+
 # --- nothing at rest --------------------------------------------------------------------------------
 
 _writes: list[str] | None = None
