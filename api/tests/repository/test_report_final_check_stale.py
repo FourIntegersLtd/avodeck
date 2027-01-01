@@ -42,6 +42,7 @@ from tests.support.ai import cell
 from tests.support.db import scope_for
 from tests.support.focus import add_focus_version
 from tests.support.packs import BOTH
+from tests.support.page_versions import served
 from tests.support.seed import Seed
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("flag")]
@@ -126,7 +127,7 @@ def new_version(c: Checked) -> None:
 
 def opened(c: Checked) -> None:
     page = c.page(read=False)
-    c.sql("insert into app.page_pictures_served (page_id, person_id) values (%s, %s)", page, c.case.world.expert)
+    served(c.admin, [page], c.case.world.expert)
 
 
 def nothing(_: Checked) -> None:

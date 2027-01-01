@@ -27,6 +27,7 @@ from tests.http.test_reader_focus_piles_routes import (  # noqa: F401
     storage,
     world,
 )
+from tests.support.page_versions import read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -115,7 +116,9 @@ async def test_a_page_brought_back_and_a_page_split_since_are_listed_as_not_sort
     admin.execute("update app.pages set duplicate_of_page_id = null where id = %s", (pages[6],))
     assert await unsorted() == [str(copy), str(piece)]
     for n in SAME:
-        assert (await client.post(f"{base(world)}/pages/{n}/read", json={"dwell_seconds": 9})).status_code == 200
+        assert (
+            await client.post(f"{base(world)}/pages/{n}/read", json=read_body(world["case"], n, 9))
+        ).status_code == 200
     assert (await _get(client, world, "entries/next"))["entry"]["id"] == str(copy)  # it is still to be read
 
 
