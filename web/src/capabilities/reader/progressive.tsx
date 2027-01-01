@@ -251,7 +251,7 @@ export function PagePanel({ state, held, canSettle }: { state: PageReviewState; 
   const words = held.words ?? [];
   if (!review) return null;
   // Said here when what was pressed has gone from the page since (its card or part is no longer there to say it).
-  const gone = problem && !["new", "look", ...review.items.map((i) => i.fact_id), ...review.late_facts, ...review.regions.map((r) => r.id)].includes(problem.at);
+  const gone = problem && !["new", "look", ...review.items.map((i) => i.fact_id), ...review.regions.map((r) => r.id)].includes(problem.at);
   async function save() {
     if (!outcome) return;
     if (await state.ownEyes({ outcome, ...(limitation.trim() ? { limitation: limitation.trim() } : {}) })) {
