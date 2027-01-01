@@ -541,7 +541,7 @@ async def test_with_focused_review_off_the_report_says_nothing_of_the_screening(
     screen.grade(screen.run(), 3, "may", screen.entry(3))
     assert ROWS_HEAD in await lines(client_for, worker_db, screen.w)
 
-    admin.execute("update app.feature_flags set enabled = false where key = 'focus_filter'")
+    admin.execute("update app.feature_flags set enabled = false where key = 'focus_filter' and scope = 'cell'")
 
     assert await lines(client_for, worker_db, screen.w) == []
     assert "screening" not in await check_now(client_for, worker_db, screen.w)
