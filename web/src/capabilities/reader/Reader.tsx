@@ -293,8 +293,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
   // The server answered that the suggestions are shut, so there is nothing more to wait for.
   const [shut, setShut] = useState(false);
 
-  /** `justRead`: the picture on the screen was read a moment ago, so a page still shut has no words yet to suggest from. */
-  const loadFacts = useCallback(async (justRead = false) => {
+  const loadFacts = useCallback(async () => {
     try {
       const { facts: list, reassigned: again, done, total, highlights, needs_check: flagged } = await unwrap(api.GET("/v1/cases/{case_id}/pages/{page_no}/facts", { params: { path: { case_id: caseId, page_no: String(pageNo) } } }));
       // The server answers only once the page was read, so the page counts as read from here.
@@ -310,7 +309,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
         return null; // the open row is worked out at render: the first suggestion, unless findings are checked when cited
       });
     } catch (error) {
-      if (error instanceof ApiError && error.status === 423) { if (!justRead) setRead(false); setShut(true); setFacts(null); setCounts({ done: 0, total: 0, highlights: [] }); setReassigned(false); setNeedsCheck(false); }
+      if (error instanceof ApiError && error.status === 423) { setShut(true); setFacts(null); setCounts({ done: 0, total: 0, highlights: [] }); setReassigned(false); setNeedsCheck(false); return "locked"; }
       else setNotice(errorMessage(error));
     }
   }, [caseId, pageNo, factFromUrl]);
@@ -338,7 +337,8 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
       setTurn(detail.data.turn ?? 0);
     }
     setRead(detail.data.read);
-    if (detail.data.read) void loadFacts();
+    // Read before, but its picture has changed since: the facts are locked again, so the page is to be read again.
+    if (detail.data.read) void loadFacts().then((answer) => answer === "locked" && setRead(false));
   }, [detail.data, loadFacts]);
 
   // An error for the form the expert is filling in, shown under its Save button (not at the top of the panel).
@@ -379,7 +379,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
       setRead(true);
       noteRead(caseId, pageNo);
       caseProgressChanged(caseId);
-      await loadFacts(true);
+      await loadFacts();
       progress.reload();
     } catch (error) {
       if (!here.current) return;

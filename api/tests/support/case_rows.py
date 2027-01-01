@@ -760,7 +760,7 @@ def _after_serving_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -
 
 
 def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[str, int]:
-    """Slice A's page versions, obligations, ledger and AI runs (migrations 0180 to 0184): one obligation
+    """Slice A's page versions, obligations, ledger and AI runs (migrations 0180 to 0184, 0250): one obligation
     carried to a second (with its transfer and disposition), and a run with an event and an answer given twice."""
     page = seed.page(w.case, seed.document(w.case), 980)
 

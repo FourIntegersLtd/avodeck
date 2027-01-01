@@ -27,7 +27,8 @@ from app.core.db import Database
 from app.core.packs import MergedPack as Pack
 from app.features.reader import transcript, transcript_jobs
 from tests.support.files import build_app
-from tests.support.page_versions import shown, version_page
+from tests.support.page_versions import shown
+from tests.support.review_rows import new_page_version
 from tests.support.seed import Seed
 from tests.support.transcript_world import Spec, add_document, add_page
 
@@ -303,22 +304,35 @@ async def test_a_stranger_gets_404_on_every_transcript_route(client_for: Any, wo
     assert (await client.post(f"{base(world)}/transcript/download")).status_code == 404
 
 
-@pytest.mark.parametrize("picture_sent", [True, False])
-async def test_seeing_every_entry_reads_the_page_and_unlocks_its_suggestions_when_its_picture_was_seen(
-    client_for: Any, aconn: psycopg.AsyncConnection, admin: psycopg.Connection, world: dict[str, Any], picture_sent: bool
+async def test_seeing_every_entry_reads_the_page_and_unlocks_its_suggestions(
+    client_for: Any, aconn: psycopg.AsyncConnection, world: dict[str, Any]
 ) -> None:
-    """Ninth review 3.3: suggestions wait for the picture their words came from, not only for the words."""
     doc = await add_document(aconn, world["case"])
     built = await add_page(aconn, CRYPTO, world["case"], doc, 4, [Spec("zz_session", ("a b",))])
-    version_page(admin, world["case"], built.page_id)
-    if picture_sent:
-        shown(admin, world["case"], 4, world["expert"])
     client = await client_for(world["expert"])
     assert (await client.get(f"{base(world)}/pages/4/facts")).status_code == 423
     resp = await client.post(
         f"{base(world)}/transcript/seen", json={"entry_id": str(built.entry_ids[0]), "dwell_ms": transcript.SEEN_MS}
     )
     assert resp.status_code == 200, resp.text
+    assert resp.json() == {"pages_read": [4]}
+    assert (await client.get(f"{base(world)}/pages/4/facts")).status_code == 200
+
+
+@pytest.mark.parametrize("picture_sent", [True, False])
+async def test_words_seen_without_their_picture_read_the_page_but_open_no_suggestions(
+    client_for: Any, aconn: psycopg.AsyncConnection, admin: psycopg.Connection, world: dict[str, Any], picture_sent: bool
+) -> None:
+    """Ninth review 3.3, for a page whose picture is not the backfilled one: suggestions wait for the picture."""
+    doc = await add_document(aconn, world["case"])
+    built = await add_page(aconn, CRYPTO, world["case"], doc, 4, [Spec("zz_session", ("a b",))])
+    new_page_version(admin, world["case"], built.page_id)
+    if picture_sent:
+        shown(admin, world["case"], 4, world["expert"])
+    client = await client_for(world["expert"])
+    resp = await client.post(
+        f"{base(world)}/transcript/seen", json={"entry_id": str(built.entry_ids[0]), "dwell_ms": transcript.SEEN_MS}
+    )
     assert resp.json() == {"pages_read": [4]}
     assert (await client.get(f"{base(world)}/pages/4/facts")).status_code == (200 if picture_sent else 423)
 

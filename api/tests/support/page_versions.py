@@ -8,26 +8,30 @@ from typing import Any
 import psycopg
 
 
-def version_page(admin: psycopg.Connection, case: uuid.UUID, page: uuid.UUID, *, legacy: bool = False) -> uuid.UUID:
-    """The page's current source version, made as the pipeline would if it has none, with its words (the gate opens only
-    for a page that has some). `legacy`: made as the backfill would, so a read that names no version opens the page."""
+def _words_read(admin: psycopg.Connection, pages: list[uuid.UUID]) -> None:
+    """A current text version for each page that has none, read from its current picture: the blind-read gate opens
+    only for the picture the page's words came from."""
+    admin.execute(
+        "insert into app.page_text_versions (case_id, page_id, source_version_id, words_fingerprint, word_count,"
+        " source_event) select v.case_id, v.page_id, v.id, %s, 0, 'zz:words:' || v.id from app.page_source_versions v"
+        " where v.page_id = any(%s) and v.superseded_at is null and not exists (select 1 from app.page_text_versions t"
+        " where t.page_id = v.page_id and t.superseded_at is null)",
+        (bytes(32), pages),
+    )
+
+
+def version_page(admin: psycopg.Connection, case: uuid.UUID, page: uuid.UUID) -> uuid.UUID:
+    """The page's current source version, made as the pipeline would if it has none, with its words read."""
     row = admin.execute(
         "select id from app.page_source_versions where page_id = %s and superseded_at is null", (page,)
     ).fetchone()
     if row is None:
         row = admin.execute(
-            "insert into app.page_source_versions (case_id, page_id, source_event, legacy) values (%s, %s, %s, %s)"
-            " returning id",
-            (case, page, f"zz:{uuid.uuid4()}", legacy),
+            "insert into app.page_source_versions (case_id, page_id, source_event) values (%s, %s, %s) returning id",
+            (case, page, f"zz:{uuid.uuid4()}"),
         ).fetchone()
     assert row is not None
-    admin.execute(
-        "insert into app.page_text_versions (case_id, page_id, source_version_id, words_fingerprint, word_count,"
-        " source_event) select v.case_id, v.page_id, v.id, %s, 0, %s from app.page_source_versions v where v.id = %s"
-        " and not exists (select 1 from app.page_text_versions t where t.page_id = v.page_id"
-        " and t.superseded_at is null)",
-        (bytes(32), f"zz:{uuid.uuid4()}", row[0]),
-    )
+    _words_read(admin, [page])
     return uuid.UUID(str(row[0]))
 
 
@@ -62,6 +66,7 @@ def served(admin: psycopg.Connection, pages: list[uuid.UUID], person: uuid.UUID)
         " app.page_source_versions v where v.page_id = p.id and v.superseded_at is null)",
         (pages,),
     )
+    _words_read(admin, pages)
     admin.execute(
         "insert into app.page_pictures_served (page_id, case_id, person_id, source_version_id)"
         " select page_id, case_id, %s, id from app.page_source_versions"
@@ -84,3 +89,16 @@ def read_body(case: uuid.UUID, page_no: int, dwell: int = 30) -> dict[str, Any]:
         ).fetchall()
         versions = [shown(admin, case, page_no, person) for (person,) in people if person is not None]
     return {"dwell_seconds": dwell, "source_version_id": versions[0]}
+
+
+def backfilled(admin: psycopg.Connection, pages: list[uuid.UUID]) -> None:
+    """The pages as the backfill left them: a legacy picture version with its words read, so that a read naming no
+    version still opens them."""
+    admin.execute(
+        "insert into app.page_source_versions (case_id, page_id, source_event, legacy)"
+        " select (select c.id from app.cases c where c.bundle_id = p.bundle_id order by c.created_at, c.id limit 1),"
+        " p.id, 'backfill:zz', true from app.pages p where p.id = any(%s) and not exists (select 1 from"
+        " app.page_source_versions v where v.page_id = p.id and v.superseded_at is null)",
+        (pages,),
+    )
+    _words_read(admin, pages)
