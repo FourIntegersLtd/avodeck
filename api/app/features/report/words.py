@@ -162,15 +162,15 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_run_nothing": "{search}: did not run. It had nothing to look for.",
         "scope_run_missing": "{search}: there is no record that it ran.",
         "scope_runs_none": "No record was kept of which searches ran.",
-        # what the software could not read reliably, with the figures and the names the screens show (WRONG-006)
+        # what the software could not read reliably, with the figures of the slices that own them (WRONG-006)
         "scope_software_pages": "Avodeck listed no facts from {total}: it could not read {failed} properly, and it"
         " found nothing to list on {empty}.",
         "scope_software_pages_failed": "Avodeck listed no facts from {pages} because it could not read {them}"
         " properly.",
         "scope_software_pages_empty": "Avodeck listed no facts from {pages} because it found nothing to list on"
         " {them}.",
-        "scope_software_entries": 'Avodeck\'s group "Could not be read reliably" holds {entries}: {each} on a page that'
-        " is handwritten or was hard for Avodeck to read. The searches may have missed words there.",
+        "scope_software_entries": "Avodeck could not read {entries} reliably: {each} on a page that is handwritten or"
+        " was hard for Avodeck to read. The searches may have missed words there.",
         "scope_software_each_one": "it is",
         "scope_software_each_other": "each is",
         "scope_software_about": "These figures are about Avodeck's reading, not mine. They leave out pages set aside"
