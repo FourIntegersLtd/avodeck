@@ -53,6 +53,8 @@ the reader and the report read what was confirmed through these functions:
   and jobs both call it; a job reads the same answer as the expert's own request.
 - `case_focus(conn, case_id)`: the parts of that answer (`CaseFocus`: flag on, the case's choice and who set it and
   when, the account default, and `on`), for the screens that show the switch.
+- `core_basis(conn, case_id, pack=None)` and `core_rules(pack)`: what decides today which entries are core, which
+  slice A records on the ledger and `review_obligations.ledger_state` compares (migration 0188).
 - `require_focus_on`: a route dependency, like `flags.require_flag`: 404 until `on_for_case` is true for the
   path's case.
 - `set_case_choice(conn, case_id, enabled)`: records the case's own choice for the named expert (action
@@ -69,6 +71,8 @@ None, False and []. The words are the case's own, so nothing here is logged.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import uuid
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
@@ -130,6 +134,33 @@ async def case_focus(conn: AsyncConnection, case_id: uuid.UUID) -> CaseFocus:
 
 async def on_for_case(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
     return (await case_focus(conn, case_id)).on
+
+
+def core_rules(pack: packs.MergedPack) -> str:
+    """One short value for what the pack always puts in the must-read core: a change of it is a change of this."""
+    always = pack.focus_always_show()
+    rules = [sorted(always["entry_kinds"]), sorted(always["source_types"]), always.get("days_around_index", 0)]
+    return hashlib.sha256(json.dumps(rules).encode()).hexdigest()[:16]
+
+
+async def core_basis(conn: AsyncConnection, case_id: uuid.UUID, pack: packs.MergedPack | None = None) -> str:
+    """What decides today which entries of the case are core, as `case_review_ledgers.core_basis` holds it (migration
+    0188): `off`; `on:<focus version>:<core_rules>`; or `unset:<focus version>:` when focused review is on and core
+    cannot be worked out, because the expert has set no period or the packs are not loaded."""
+    if not await on_for_case(conn, case_id):
+        return "off"
+    current = await current_focus_version(conn, case_id)
+    version = None if current is None else current.version
+    settings = None if version is None else await version_settings(conn, case_id, version)
+    cur = await conn.execute(
+        "select id from app.focus_versions where case_id = %s and version = %s", (case_id, version)
+    )
+    row = await cur.fetchone()
+    version_id = "" if row is None else str(row[0])
+    pack = pack or await _pack_for_case(conn, case_id)
+    if pack is None or settings is None or settings.period is None or settings.period.source != "expert":
+        return f"unset:{version_id}:"
+    return f"on:{version_id}:{core_rules(pack)}"
 
 
 async def require_focus_on(case_id: uuid.UUID, conn: DbConn) -> None:

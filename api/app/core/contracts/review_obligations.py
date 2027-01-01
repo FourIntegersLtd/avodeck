@@ -28,6 +28,8 @@ from datetime import datetime
 
 from psycopg import AsyncConnection
 
+from app.core.contracts.focus import core_basis
+
 # The jobs after which the pipeline reconciles a case again (`compare_copies`), and the focus sort, which changes what
 # is core.
 PIPELINE_RUN_KINDS = (
@@ -73,13 +75,18 @@ async def open_obligations(conn: AsyncConnection, case_id: uuid.UUID) -> list[Op
 async def ledger_state(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
     """Whether the case is reconciled: it has a ledger row with `reconciled_at`, every page of it was reconciled, and
     no pipeline run has finished since. The job that reconciled (`reconciled_job_id`) does so as its last step, so its
-    own end comes after and does not count. Anything else, no row included, is False: never when in doubt."""
+    own end comes after and does not count. It must also have been reconciled under today's answer to what is core
+    (`core_basis`): focused review on or off, the confirmed focus and the pack's rules. Anything else, no row
+    included, is False: never when in doubt."""
+    basis = await core_basis(conn, case_id)
+    if basis.startswith("unset:"):
+        return False
     cur = await conn.execute(
         "select 1 from app.case_review_ledgers l where l.case_id = %s and l.reconciled_at is not null"
-        " and l.pages_reconciled = l.pages_total"
+        " and l.pages_reconciled = l.pages_total and l.core_basis = %s"
         " and not exists (select 1 from app.jobs j where j.case_id = l.case_id and j.kind = any(%s)"
         " and j.id is distinct from l.reconciled_job_id and j.finished_at > l.reconciled_at)",
-        (case_id, list(PIPELINE_RUN_KINDS)),
+        (case_id, basis, list(PIPELINE_RUN_KINDS)),
     )
     return await cur.fetchone() is not None
 
