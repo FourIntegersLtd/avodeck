@@ -541,6 +541,9 @@ async def measured(
     client_for: Any,
     unit_conflict: bool = False,
     field_words: str = '{"value": ["w1"], "unit": ["w3"]}',
+    page_words: dict[str, str] = MEASURED,
+    cited: tuple[str, str] = ("w1", "w3"),
+    others: dict[str, list[list[str]]] | None = None,
 ) -> tuple[dict[str, Any], uuid.UUID]:
     """A case under the fixture packs with one measured result read two ways."""
     expert = seed.person()
@@ -548,7 +551,7 @@ async def measured(
         seed.org(kind="personal", members={expert: "owner"}), expert, status="active", packs=FIXTURE.case_row()
     )
     page = seed.page(case, seed.document(case), 1)
-    for n, (word, text) in enumerate(MEASURED.items(), 1):
+    for n, (word, text) in enumerate(page_words.items(), 1):
         sealed = await CRYPTO.encrypt(aconn, case, text.encode(), purpose=word_purpose(page, word))
         admin.execute(
             "insert into app.ocr_words (page_id, bundle_id, n, word_id, text, polygon, confidence, source)"
@@ -557,12 +560,12 @@ async def measured(
             (n, word, sealed, page),
         )
     fid = uuid.uuid4()
-    others = {"value": [["w2"]], **({"unit": [["w4"]]} if unit_conflict else {})}
+    others = others or {"value": [["w2"]], **({"unit": [["w4"]]} if unit_conflict else {})}
     admin.execute(
         "insert into app.facts (id, case_id, page_id, kind, value, word_ids, fields, field_word_ids,"
-        " conflict_word_ids, needs_resolution) values (%s, %s, %s, 'measurement', '9 ug/L', '{w1,w3}',"
-        " '{\"value\": \"9\", \"unit\": \"ug/L\"}', %s, %s, '{conflict}')",
-        (fid, case, page, field_words, json.dumps(others)),
+        " conflict_word_ids, needs_resolution) values (%s, %s, %s, 'measurement', '9 ug/L', %s,"
+        ' \'{"value": "9", "unit": "ug/L"}\', %s, %s, \'{conflict}\')',
+        (fid, case, page, list(cited), field_words, json.dumps(others)),
     )
     w = {"case": case, "url": f"/v1/cases/{case}", "client": await client_for(expert)}
     await read(w)
@@ -659,9 +662,7 @@ async def test_own_eyes_refuses_a_picture_replaced_while_it_was_fetched(
 
     async def replaced(path: str) -> bytes:
         picture = await fetch(path)
-        admin.execute(
-            "update app.pages set image_path = %s where id = %s", (IMAGE_PATH + ".new", world["pages"][1])
-        )
+        admin.execute("update app.pages set image_path = %s where id = %s", (IMAGE_PATH + ".new", world["pages"][1]))
         return picture
 
     monkeypatch.setattr(storage, "get", replaced)
@@ -766,3 +767,33 @@ async def test_an_answer_that_does_not_fit_the_item_is_422_before_anything_else(
     fid = fact(admin, world, "incomplete")  # the page is not read: the shape is still judged first
     body = {"result_hash": "0" * 64, "item": "incomplete", "choice": "both_stand"}
     assert (await world["client"].post(f"{world['url']}/facts/{fid}/resolve", json=body)).status_code == 422
+
+
+@pytest.mark.parametrize("order", [("value", "unit"), ("unit", "value")])
+async def test_a_result_read_twice_side_by_side_can_be_checked_after_both_answers(
+    world: dict[str, Any],
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    client_for: Any,
+    order: tuple[str, str],
+) -> None:
+    # The page reads "9 ug/L 7 mg/L": each reading is one unbroken run, so the expert can mark the result correct.
+    w, fid = await measured(
+        world,
+        seed,
+        admin,
+        aconn,
+        client_for,
+        field_words='{"value": ["w1"], "unit": ["w2"]}',
+        page_words={"w1": "9", "w2": "ug/L", "w3": "7", "w4": "mg/L"},
+        cited=("w1", "w2"),
+        others={"value": [["w3"]], "unit": [["w4"]]},
+    )
+    words = {"value": ["w3"], "unit": ["w4"]}
+    for field in order:
+        response = await settle(w, fid, item="conflict", field=field, choice="keep_other", word_ids=words[field])
+        assert response.status_code == 200, response.text
+    checked = await verify(w, admin, fid)
+    assert checked.status_code == 200, checked.text
+    assert (checked.json()["value"], checked.json()["fields"]) == ("7 mg/L", {"value": "7", "unit": "mg/L"})
