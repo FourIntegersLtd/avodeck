@@ -24,6 +24,7 @@ from typing import Any, Literal
 from psycopg import AsyncConnection
 
 from app.core.ai.kit import AiKit, InvalidOutput
+from app.core.config import focus_obligations_on
 from app.core.contracts import ai_calls, focus, opinions, profile, questions
 from app.core.contracts.case_identity import identity_for
 from app.core.contracts.citations import Citation, CitationProblem, citation_problems, differs, markers, quote_within
@@ -32,6 +33,7 @@ from app.core.contracts.facts import Fact, citable_facts
 from app.core.contracts.findings import undecided_finding_ids
 from app.core.contracts.reading import PageReadLog, served_page_ids
 from app.core.contracts.record_entries import entries_for_case, entries_unread_pages
+from app.core.contracts.review_obligations import ledger_state
 from app.core.contracts.step_meters import answered_count
 from app.core.contracts.wording_lock import hold_for_a_check
 from app.core.crypto import CaseCrypto
@@ -90,6 +92,7 @@ CORE = (
 )
 FOCUSED = ("core_read_in_full", "review_scope_stated", "spot_check_done")  # in `all_pages_read`'s place
 WORDS = "words_confirmed"  # before them, only while words we unticked wait for the expert to confirm again
+OBLIGATIONS = "obligations_read"  # after them, with `FOCUS_OBLIGATIONS` on: the stricter of the two wins
 MAX_FIXES = 50
 
 _NUMERIC = re.compile(r"\b(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-](\d{4}|\d{2}))\b")
@@ -438,7 +441,8 @@ async def reading_moved_on(
     log is the expert's."""
     focused = await review_scope_active(conn, case_id) is not None
     keys = reading_keys(focused, await words_waiting(conn, case_id) if focused else 0)
-    stored = [r for r in results if r["source"] == "core" and r["key"] in ("all_pages_read", WORDS, *FOCUSED)]
+    ours = ("all_pages_read", WORDS, *FOCUSED, OBLIGATIONS)
+    stored = [r for r in results if r["source"] == "core" and r["key"] in ours]
     if {r["key"] for r in stored} != set(keys):
         return True
     if not own_reads:
@@ -607,6 +611,17 @@ async def _all_pages_read(i: Reading, r: Result) -> Result:
         # and is sealed in the files, so the report is built again without it.
         fixes.append(fix("S16", "build"))
     return r.counted(len(pages) - len(unread), "page", len(pages)).failing(fixes)
+
+
+async def _obligations_read(i: Reading, r: Result) -> Result:
+    """No page is still to be read by the named expert (focused review, ninth review 4.3). Until the case is
+    reconciled the list of them may not be complete, an empty one included: the check is `not_run` with the code
+    `still_checking`, never a pass, and the other reading checks decide."""
+    if not await ledger_state(i.conn, i.case_id):
+        r.outcome, r.code = "not_run", "still_checking"
+        return r
+    r.outcome, r.code = "not_run", "still_checking"
+    return r
 
 
 def _clip_place(item: dict[str, Any]) -> dict[str, str]:
@@ -955,6 +970,7 @@ READING_CHECKS: dict[str, Callable[[Reading, Result], Awaitable[Result]]] = {
     "core_read_in_full": _core_read_in_full,
     "review_scope_stated": _review_scope_stated,
     "spot_check_done": _spot_check_done,
+    OBLIGATIONS: _obligations_read,
 }
 CORE_CHECKS: dict[str, Check] = {
     "report_built": _report_built,
@@ -987,10 +1003,10 @@ PACK_CHECKS: dict[str, Check] = {
 
 def reading_keys(focused: bool, unticked: int) -> tuple[str, ...]:
     """The checks of what the expert reviewed: every page, or with a confirmed focus the focused-review checks (the
-    expert reviews the records the issues point to, not every page), `words_confirmed` first while it applies."""
-    if not focused:
-        return ("all_pages_read",)
-    return (WORDS, *FOCUSED) if unticked else FOCUSED
+    expert reviews the records the issues point to, not every page), `words_confirmed` first while it applies. With
+    `FOCUS_OBLIGATIONS` on, `obligations_read` follows either."""
+    keys: tuple[str, ...] = ((WORDS, *FOCUSED) if unticked else FOCUSED) if focused else ("all_pages_read",)
+    return (*keys, OBLIGATIONS) if focus_obligations_on() else keys
 
 
 def core_keys(focused: bool, unticked: int = 0) -> list[str]:
