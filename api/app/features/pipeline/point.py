@@ -28,6 +28,8 @@ from app.features.pipeline.lane_types import FieldValue, Occurrence, PageWord, P
 PROMPT_VERSION = "2027-01-01.1"
 ANCHOR_MARK = "> "
 _PLACEHOLDER = re.compile(r"\[([A-Z][A-Z_]*)_\d+\]")  # what `pii.strip` puts in place of an identifier
+# Codes that refuse and drop nothing: the field is kept, or only the role label is left off.
+NOT_REFUSALS = ("field_elsewhere", "role_not_printed")
 
 
 class Rules(Protocol):
@@ -47,8 +49,8 @@ class PointResult:
     refused: int  # facts and fields refused
     struck: int  # facts and fields dropped for a crossed-out word
     codes: tuple[str, ...]  # why: distinct fixed codes, in order of first appearance
-    lost: int = 0  # offered facts refused whole, each once
-    hurt: tuple[bool, ...] = ()  # beside `facts`: whether a field of the fact was refused
+    refused_whole: int = 0  # offered facts refused whole, each once
+    crossed_whole: int = 0  # offered facts of crossed-out words only: refused or dropped, never counted
 
 
 @cache
@@ -370,18 +372,26 @@ def read_page(
     where = {i: o for o in occurrences for i in o.word_ids}
     anchored = {str(f.get("record_anchor")) for f in answer.get("facts") or []}
     facts: list[PointedFact] = []
-    hurt: list[bool] = []
-    lost = 0
+    refused_whole = crossed_whole = 0
+
+    def lose(item: Mapping[str, Any]) -> None:
+        nonlocal refused_whole, crossed_whole
+        cited = [str(i) for f in item.get("fields") or [] for i in f.get("word_ids") or []]
+        if cited and page.struck.issuperset(cited):
+            crossed_whole += 1
+        else:
+            refused_whole += 1
+
     for item in answer.get("facts") or []:
         before = page.refused
         kind, entry, record = item.get("kind"), item.get("entry_anchor"), item.get("record_anchor")
         if kind not in kinds:
             page.refuse("unknown_kind")
-            lost += 1
+            lose(item)
             continue
         if record not in offered or entry not in offered:
             page.refuse("anchor_not_offered")
-            lost += 1
+            lose(item)
             continue
         fields: dict[str, FieldValue] = {}
         named: set[str] = set()
@@ -409,13 +419,13 @@ def read_page(
             ids = page.in_order(cited) or page.unmask([i for i in offered[record].word_ids if i not in page.struck])
             if not ids:
                 page.drop_struck()
+                crossed_whole += 1
                 continue
             value = page.value(ids)
         except _Refused as exc:
             page.refuse(exc.code)
-            lost += 1
+            lose(item)
             continue
-        hurt.append(page.refused > before)
         facts.append(
             PointedFact(
                 kind=kind,
@@ -427,6 +437,8 @@ def read_page(
                 clinician_role=page.role(item.get("clinician_role")),
                 answer_ids=(answer_id,),
                 incomplete=any(name not in fields for name in rules.mandatory_fields.get(kind, ())),
+                field_refused=page.refused > before,
             )
         )
-    return PointResult(tuple(facts), page.refused, page.crossed_out, tuple(page.codes), lost, tuple(hurt))
+    codes = tuple(page.codes)
+    return PointResult(tuple(facts), page.refused, page.crossed_out, codes, refused_whole, crossed_whole)

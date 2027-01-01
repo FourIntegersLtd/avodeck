@@ -50,8 +50,8 @@ class LaneOutcome:
     """What one lane's answer for one page came to. Counts and codes only."""
 
     lane: int
-    facts_kept: int = 0  # facts the lane offered that nothing was wrong with
-    facts_refused: int = 0  # refused, missing a refused field, or incomplete: each offered fact once
+    facts_sound: int = 0  # facts the lane offered that nothing was wrong with
+    facts_faulted: int = 0  # refused, missing a refused field, or incomplete: each offered fact once
     coverage_reason: str | None = None  # a code from `coverage.py`
     entry_share: float = 0.0  # the share of the page's countable words inside an entry
     unresolved_regions: int = 0
@@ -82,15 +82,23 @@ class Decision:
     replaces_answer: bool = False  # always: a later answer is merged, never put in place of the first
 
 
+def over_rejected_share(sound: int, faulted: int, limit: float) -> bool:
+    """Whether the faulted facts are more than `limit` of those offered."""
+    offered = sound + faulted
+    return offered > 0 and faulted / offered > limit
+
+
+def coverage_failed(reason: str | None, entry_share: float, unresolved_regions: int) -> bool:
+    """Whether the page's coverage reason is a failed check. A page that was read and holds no fact is not a
+    failure: its entries cover it and nothing is left open."""
+    read_and_empty = reason == "no_facts" and entry_share >= MIN_COVERAGE and not unresolved_regions
+    return reason not in (None, *LIGHT_REASONS) and not read_and_empty
+
+
 def _checks(outcome: LaneOutcome, config: LaneSettings) -> list[Reason]:
-    asked = outcome.facts_kept + outcome.facts_refused
-    # A page that was read and holds no fact is not a failure: its entries cover it and nothing is left open.
-    read_and_empty = (
-        outcome.coverage_reason == "no_facts" and outcome.entry_share >= MIN_COVERAGE and not outcome.unresolved_regions
-    )
     failed = {
-        "rejected_share": asked > 0 and outcome.facts_refused / asked > config.max_rejected_share,
-        "coverage": outcome.coverage_reason not in (None, *LIGHT_REASONS) and not read_and_empty,
+        "rejected_share": over_rejected_share(outcome.facts_sound, outcome.facts_faulted, config.max_rejected_share),
+        "coverage": coverage_failed(outcome.coverage_reason, outcome.entry_share, outcome.unresolved_regions),
         "refused_with_candidates": outcome.page_refused and outcome.candidates > 0,
         "truncated": outcome.truncated,
         "schema": outcome.schema_invalid,

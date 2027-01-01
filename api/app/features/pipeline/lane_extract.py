@@ -397,12 +397,14 @@ class _Run:
             identifiers=page.identifiers,
         )
         if page.named:
-            kept = [
-                (named, hurt)
-                for f, hurt in zip(result.facts, result.hurt, strict=True)
-                if (named := _without_names(f, page.named, self.rules)) is not None
-            ]
-            result = replace(result, facts=tuple(f for f, _ in kept), hurt=tuple(h for _, h in kept))
+            kept: list[PointedFact] = []
+            faulted = 0  # removed as a name, but already refused a field or incomplete: still counted
+            for fact in result.facts:
+                if (named := _without_names(fact, page.named, self.rules)) is not None:
+                    kept.append(named)
+                elif fact.field_refused or fact.incomplete:
+                    faulted += 1
+            result = replace(result, facts=tuple(kept), refused_whole=result.refused_whole + faulted)
         return answer_id, result
 
     def add(self, page: _Page, facts: Sequence[PointedFact]) -> None:
@@ -447,7 +449,7 @@ class _Run:
             entries = page.entries[-1][0]
             _, result = self.read(page, raw, lane)
             codes.update(dict.fromkeys(result.codes))
-            offered, faulted = len(raw.get("facts") or []), _faulted(result)
+            offered, faulted = len(raw.get("facts") or []) - result.crossed_whole, _faulted(result)
             self.add(page, result.facts)
             raised = sweep.candidates(page.words, page.found, page.facts, self.pack, self.rules)
             unsettled = tuple(c for c in raised if not _said_empty(page, c))  # what is settled stays settled
@@ -464,7 +466,8 @@ class _Run:
                 if answer.pointed:
                     answer_id, swept = self.read(page, self.pointed_page(page, answer), lane)
                     codes.update(dict.fromkeys(swept.codes))
-                    offered, faulted = offered + len(answer.pointed), faulted + _faulted(swept)
+                    offered += len(answer.pointed) - swept.crossed_whole
+                    faulted += _faulted(swept)
                     swept_ids = [answer_id] if swept.facts else []
                     self.add(page, swept.facts)
                 recovered = len(page.facts) - held
@@ -479,8 +482,8 @@ class _Run:
         kept = [{"word_ids": f.word_ids} for f in page.facts]
         outcome = lanes.LaneOutcome(
             lane=lane,
-            facts_kept=offered - faulted,
-            facts_refused=faulted,
+            facts_sound=offered - faulted,
+            facts_faulted=faulted,
             coverage_reason=(
                 coverage.reason_for(ordered=page.loaded.ordered, struck=page.loaded.struck, kept=kept, entries=entries)
                 if result
@@ -836,7 +839,7 @@ class _Run:
             availability_evidence=extract.sort_evidence(output, ordered, struck, self.pack),
             entries=entries,
             entries_rejected=rejected,
-            refusal_codes=list(page.last_codes) if answered else None,
+            refusal_codes=[c for c in page.last_codes if c not in point.NOT_REFUSALS] if answered else None,
             crypto=self.services.crypto,
         )
         await repo.add_possible_duplicates(conn, self.ctx.case_id, [(ids[a], ids[b]) for a, b in pairs])
@@ -1055,7 +1058,7 @@ def _of_this_reading(old: repo.HeldFact, texts: Mapping[str, str]) -> bool:
 
 
 def _faulted(result: point.PointResult) -> int:
-    return result.lost + sum(hurt or fact.incomplete for fact, hurt in zip(result.facts, result.hurt, strict=True))
+    return result.refused_whole + sum(fact.field_refused or fact.incomplete for fact in result.facts)
 
 
 def _without_names(fact: PointedFact, named: frozenset[str], rules: Any) -> PointedFact | None:
