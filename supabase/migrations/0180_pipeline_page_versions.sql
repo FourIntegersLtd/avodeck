@@ -1,4 +1,4 @@
--- 0168 pipeline: the two version histories of a page (focused review, ninth review 1.1 to 1.4 and 4.1).
+-- 0180 pipeline: the two version histories of a page (focused review, ninth review 1.1 to 1.4 and 4.1).
 --
 -- * `page_source_versions`: the picture the expert sees. `page_text_versions`: the words the AI reads. A new picture
 --   needs a new expert read; new words on the same picture do not. Only `superseded_at` is ever changed.
@@ -7,7 +7,7 @@
 -- * `app.pages` has no `case_id` (a page belongs to a bundle, ADR 0034), so the page-and-case pair is held by a
 --   trigger, not a composite foreign key: the page must be in the case's bundle.
 -- * Backfill: one legacy source version per existing page, dated now. Fingerprints need the case key, which SQL
---   cannot open, so the text versions are written by the reconciliation job (0170).
+--   cannot open, so the text versions are written by the reconciliation job (0182).
 -- * The purge order is spliced in by a later 9000-range migration (P1c).
 
 set role app_migrator;
@@ -82,11 +82,11 @@ grant select on app.page_source_versions, app.page_text_versions to app_api, app
 grant insert, update (superseded_at) on app.page_source_versions, app.page_text_versions to app_worker;
 
 create policy page_source_versions_view on app.page_source_versions for select to app_api
-  using (case_id in (select app.accessible_case_ids('case.view')));
+  using (case_id in (select app.accessible_case_ids('case.view_content')));
 create policy page_source_versions_job on app.page_source_versions to app_worker
   using (case_id = app.current_job_case_id()) with check (case_id = app.current_job_case_id());
 create policy page_text_versions_view on app.page_text_versions for select to app_api
-  using (case_id in (select app.accessible_case_ids('case.view')));
+  using (case_id in (select app.accessible_case_ids('case.view_content')));
 create policy page_text_versions_job on app.page_text_versions to app_worker
   using (case_id = app.current_job_case_id()) with check (case_id = app.current_job_case_id());
 
@@ -101,7 +101,7 @@ declare
   v_count integer;
 begin
   insert into app.page_source_versions (case_id, page_id, rotation, straightened, source_event, legacy)
-  select c.id, p.id, p.rotation, p.straightened, 'backfill:0168', true
+  select c.id, p.id, p.rotation, p.straightened, 'backfill:0180', true
     from app.pages p
     join lateral (
       select k.id from app.cases k

@@ -286,6 +286,12 @@ async def test_PV08_a_page_keeps_its_index_in_its_file_and_it_cannot_change(
         admin.execute("update app.pages set source_page_index = 7 where id = %s", (page_id(h, 2),))
 
 
+def forget_versions(admin: psycopg.Connection, *pages: uuid.UUID) -> None:
+    """A page with versions cannot be deleted (0180, restrict): these two tests delete one straight in the database."""
+    for table in ("page_text_versions", "page_source_versions"):
+        admin.execute(f"delete from app.{table} where page_id = any(%s)", (list(pages),))  # noqa: S608
+
+
 async def test_PV08_a_page_is_cut_from_its_stored_index_not_from_where_its_neighbours_are(
     start: Start, admin: psycopg.Connection
 ) -> None:
@@ -301,6 +307,7 @@ async def test_PV08_a_page_is_cut_from_its_stored_index_not_from_where_its_neigh
         ),
     )
     third = page_id(h, 3)
+    forget_versions(admin, page_id(h, 1))
     admin.execute("delete from app.pages where id = %s", (page_id(h, 1),))
     admin.execute(
         "update app.pages set image_path = null, text_source = null where id = any(%s)", ([page_id(h, 2), third],)
@@ -320,6 +327,7 @@ async def test_PV08_a_number_given_up_by_a_deleted_file_is_never_given_to_a_late
     await h.drain()
     assert sorted(p["bundle_page_no"] for p in h.pages()) == [1, 2, 3], "control: numbers run on"
     # Straight in the database: the delete route answers 404 to the expert today (AUDIT-11 NEW-4, no DELETE policy).
+    forget_versions(admin, page_id(h, 3))
     admin.execute("delete from app.uploads where document_id = %s", (second,))
     admin.execute("delete from app.documents where id = %s", (second,))
     await h.upload(text_pdf([["Delta entry recorded today for review"]]), filename="c.pdf", append=True)
