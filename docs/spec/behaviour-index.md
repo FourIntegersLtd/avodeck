@@ -120,6 +120,7 @@ One line per table, answering the behaviour questions in plain words: who owns i
 | `citations` | F | System at build from opinions | Many | Snapshot of the fact; "changed since cited" check | Case deletion |
 | `report_servings` | F | Named expert | One per recipient | Never edited; corrections are new rows | Case deletion |
 | `final_check_runs` | F | System | Many | Append only; with a confirmed focus the results hold `core_read_in_full`, `review_scope_stated` and `spot_check_done` in place of `all_pages_read` | Case deletion |
+| `report_page_manifests` | F | System at signing, with `PIPELINE_PROGRESSIVE_READY` on | One per signed version | Append-only; a signature is refused if the pages changed since the final check | Case deletion |
 | `spot_checks` | F | Named expert sends; colleague answers | Many | Link expires after 7 days; five wrong codes lock it; answers kept once | Case deletion |
 | `spot_check_address_tries` | F | System (the colleague's signed-out routes) | One per address | Tries counted in a 15-minute window; over 20 refused (429) | Deleted a day after its window starts |
 | `report_settings` | F | Named expert or helper (`report.build`) | One per case | Editable | Case deletion |
