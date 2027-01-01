@@ -105,7 +105,7 @@ async def test_batch_children_add_up_to_the_run(
     ) as h:
         await process(h)
         kids = children_of(h)
-        got = dict(
+        got: dict[str, int] = dict(
             admin.execute(
                 "select stage, sum(pages)::int from app.stage_timings where job_id = any(%s)"
                 " and stage in ('ocr', 'sort') group by stage",
@@ -130,7 +130,7 @@ def test_the_table_has_no_free_text_column(admin: psycopg.Connection) -> None:
         "select column_name, data_type from information_schema.columns"
         " where table_schema = 'app' and table_name = 'stage_timings'"
     ).fetchall()
-    types = dict(found)
+    types: dict[str, str] = dict(found)
     assert {"id", *COLUMNS} == set(types)
     assert {n for n, t in found if t == "text"} == {"stage", "outcome"}
     for column in ("stage", "outcome"):
