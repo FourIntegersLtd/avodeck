@@ -80,7 +80,7 @@ class IssueTermOut(BaseModel):
     status: str
     topic_key: str | None = Field(default=None, description="The pack topic a pack word came from.")
     ticked: bool = Field(description="Whether the word will be used: the expert typed it or ticked it.")
-    strength: str = Field(description="How much the word counts on its own, as its pack topic says; the pack's meaning.")
+    strength: str = Field(description="How much the word counts on its own, as its pack topic says.")
     auto: bool = Field(description="The pack marks the word as searched without a tick. Nothing acts on it yet.")
     enabled_by_expert: bool = Field(description="The expert typed or ticked the word.")
     version: int
@@ -453,7 +453,8 @@ async def _last_version(conn: DbConn, case_id: uuid.UUID) -> dict[str, Any] | No
 
 def _same(old: dict[str, Any], new: dict[str, Any]) -> bool:
     """Whether `new` says what the stored version `old` says. A version confirmed before words carried their origin,
-    how they were chosen, or what the pack says of them, has none on its words; that alone is no difference (the expert changed nothing).
+    how they were chosen, or what the pack says of them, has none on its words; that alone is no difference (the
+    expert changed nothing).
     A pack that has moved on since is not the expert's change either, so it is told apart (`_packs_moved_on`): it waits
     for a confirm all the same."""
     if len(old["terms"]) != len(new["terms"]):

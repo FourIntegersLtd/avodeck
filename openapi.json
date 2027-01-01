@@ -9370,7 +9370,7 @@
             "type": "string"
           },
           "strength": {
-            "description": "How much the word counts on its own, as its pack topic says; the pack's meaning.",
+            "description": "How much the word counts on its own, as its pack topic says.",
             "title": "Strength",
             "type": "string"
           },
