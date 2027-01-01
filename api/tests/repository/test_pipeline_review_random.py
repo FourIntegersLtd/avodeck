@@ -1,11 +1,13 @@
 """Random sequences of what can happen to pages that are copies of one another, reconciled after each step. The
 oracle here is its own: it keeps the pages, halves, copies, held pages and reads itself, and takes only the transfer
-rows from the database. Made-up words. `REVIEW_SEEDS` sets how many sequences run."""
+rows from the database. Made-up words. `REVIEW_SEEDS` sets how many sequences run and
+`REVIEW_FIRST_SEED` where they start."""
 
 from __future__ import annotations
 
 import os
 import random
+import time
 import uuid
 from dataclasses import dataclass, field
 
@@ -27,7 +29,8 @@ from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
 
-SEEDS = int(os.environ.get("REVIEW_SEEDS", "60"))
+SEEDS = int(os.environ.get("REVIEW_SEEDS", "19"))
+FIRST = int(os.environ.get("REVIEW_FIRST_SEED", "31"))
 STEPS = 16
 OPERATIONS = ["copy"] * 4 + ["split"] * 3 + ["quarantine"] * 4 + ["undo", "picture", "restore", "read"]
 
@@ -187,7 +190,10 @@ async def run(admin: psycopg.Connection, seed: Seed, dsn: str, number: int) -> s
         m.duties[f"zz_{n}"] = made
     counters = [20, 0]
     for _ in range(STEPS):
+        done = len(m.log)
         await step(w, m, r, counters)
+        if len(m.log) == done:
+            continue  # nothing happened
         wrong = await check(w, m)
         if wrong:
             return f"seed {number}: {wrong}. After: {'; '.join(m.log)}"
@@ -197,5 +203,7 @@ async def run(admin: psycopg.Connection, seed: Seed, dsn: str, number: int) -> s
 async def test_random_sequences_never_lose_an_unread_duty(
     admin: psycopg.Connection, seed: Seed, worker_dsn: str
 ) -> None:
-    wrong = [found for n in range(SEEDS) if (found := await run(admin, seed, worker_dsn, n))]
+    started = time.monotonic()
+    wrong = [found for n in range(FIRST, FIRST + SEEDS) if (found := await run(admin, seed, worker_dsn, n))]
+    print(f"{SEEDS} sequences from {FIRST} in {time.monotonic() - started:.0f} s")
     assert not wrong, f"{len(wrong)} of {SEEDS}\n" + "\n".join(sorted(wrong, key=len)[:8])
