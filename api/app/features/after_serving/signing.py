@@ -7,7 +7,8 @@ case's packs.
 
 - `citations_stand`: every saved citation is still to a citable fact whose words and page match, on a page that is
   not set aside (a confirmed copy, quarantined or replaced) and is readable or typed. Ids only, never words.
-  On a case processed progressively (ADR 0050), every cited page's checks have also finished.
+  On a case processed progressively (ADR 0050), every cited page's checks have also finished and no part of it is
+  left undecided; otherwise it raises 409 `not_signable`, naming the pages as slice F's `signable` does.
 - `draft_matches`: the stored draft's paragraphs are exactly the ones the sign would lock.
 - `freeze`: the pack declarations and the expert's added wording, the expert, and the pack and guideline versions,
   sealed under the same purpose slice F uses, so `GET .../report/versions/{id}/snapshots` shows them.
@@ -18,17 +19,18 @@ from __future__ import annotations
 import io
 import json
 import uuid
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from typing import Any
 
 import docx
 
-from app.core.config import pipeline_progressive_ready
-from app.core.contracts import page_states, profile
+from app.core.contracts import page_reviews, page_states, profile
 from app.core.contracts.citations import Citation, differs
 from app.core.contracts.facts import citable_facts
 from app.core.contracts.reading import PageReadLog
 from app.core.crypto import CaseCrypto
+from app.core.errors import ApiError
 from app.core.hashing import sha256_hex
 from app.core.packs import MergedPack
 from app.features.after_serving.common import fetch_all
@@ -49,19 +51,24 @@ def snapshot_purpose(kind: str) -> str:
     return f"report_snapshot:{kind}"
 
 
-async def _checks_apply(conn: Any, case_id: uuid.UUID) -> bool:
-    """Whether the flag is on and the case has been processed progressively (as slice F's `progressive`)."""
-    if not pipeline_progressive_ready():
-        return False
-    cur = await conn.execute("select processing_state is not null from app.cases where id = %s", (case_id,))
-    row = await cur.fetchone()
-    return bool(row and row[0])
-
-
-async def _all_checked(conn: Any, case_id: uuid.UUID, page_ids: set[uuid.UUID]) -> bool:
-    """Every one of these pages is `checked`; a failed page never is, however it was looked at by eye."""
-    checked = {p.page_id for p in await page_states.page_states(conn, case_id) if p.state == "checked"}
-    return page_ids <= checked
+async def _pages_not_signable(conn: Any, case_id: uuid.UUID, page_ids: set[uuid.UUID]) -> list[dict[str, Any]]:
+    """What stops a signature on these cited pages, in the shape of slice F's signing items. A page must be
+    `checked` (a failed one never is, however it was looked at by eye) with every part of it decided."""
+    cited = [p for p in await page_states.page_states(conn, case_id) if p.page_id in page_ids]
+    decided = {d.region_id for r in await page_reviews.page_reviews(conn, case_id) for d in r.region_dispositions}
+    undecided = Counter(
+        r.page_id for r in await page_states.page_regions_for(conn, list(page_ids)) if r.id not in decided
+    )
+    found = {
+        "processing_incomplete": [(p.page_no, 1) for p in cited if p.state not in ("checked", "failed")],
+        "failed_page_cited": [(p.page_no, 1) for p in cited if p.state == "failed"],
+        "region_undecided": [(p.page_no, undecided[p.page_id]) for p in cited if undecided[p.page_id]],
+    }
+    return [
+        {"code": code, "count": sum(n for _, n in pages), "pages": [p for p, _ in pages]}
+        for code, pages in found.items()
+        if pages
+    ]
 
 
 async def citations_stand(
@@ -72,12 +79,12 @@ async def citations_stand(
     refs = [Citation.model_validate(c) for group in saved for c in group]
     if not refs:
         return True
-    gated = await _checks_apply(conn, case_id)
-    if gated:
+    if await page_states.is_progressive(conn, case_id):
         # The case's revision lock, shared, before any page or fact is read (page_states' lock order).
         await page_states.current_revision(conn, case_id, lock=True)
-        if not await _all_checked(conn, case_id, {c.page_id for c in refs}):
-            return False
+        items = await _pages_not_signable(conn, case_id, {c.page_id for c in refs})
+        if items:
+            raise ApiError("not_signable", "Pages you cite are not ready to sign on.", 409, open=items)
     citable = {f.id: f for f in await citable_facts(conn, case_id, reads, crypto)}
     if any(differs(c, citable.get(c.fact_id)) for c in refs):
         return False

@@ -12,7 +12,7 @@ import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { BackLink, Button, Checkbox, Dialog, DictationBox, LoadError, Loading, Notice, PageRef, TextField, useBusy } from "../../foundation/ui";
 import { WarnIcon } from "./icons";
-import { capitalise, ChooseFile, declarationParts, keyName, longDate, Select, useLocale, useOpenedForm, useWaiting, versionTag, weekdayDate } from "./shared";
+import { capitalise, ChooseFile, declarationParts, keyName, longDate, Select, signRefusal, useLocale, useOpenedForm, useWaiting, versionTag, weekdayDate } from "./shared";
 import { w } from "./words";
 
 type Round = Schemas["RoundOut"];
@@ -20,6 +20,7 @@ type Question = Schemas["WrittenQuestionOut"];
 const ERRORS: Record<string, string> = {
   stale: "after_serving.error.stale",
   invalid: "after_serving.error.invalid",
+  citation_problems: "after_serving.error.citation_problems",
   answers_missing: "after_serving.questions.error.answers_missing",
   already_signed: "after_serving.questions.error.already_signed",
   locked: "after_serving.questions.error.locked",
@@ -300,7 +301,8 @@ function SignAnswers({ caseId, roundId, declarations, onDone }: { caseId: string
   const stepUp = useStepUp();
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string[] | null>(null);
+  const locale = useLocale();
   const sign = async () => {
     setError(null);
     setBusy(true);
@@ -308,7 +310,7 @@ function SignAnswers({ caseId, roundId, declarations, onDone }: { caseId: string
       const out = await stepUp(() => unwrap(api.POST("/v1/cases/{case_id}/written-questions/answers/sign", { params: { path: { case_id: caseId } }, body: { declaration_confirmed: true, round_id: roundId } })));
       if (out) onDone();
     } catch (err) {
-      setError(errorMessage(err, ERRORS));
+      setError(signRefusal(err, ERRORS, locale));
     } finally {
       setBusy(false);
     }
@@ -318,7 +320,7 @@ function SignAnswers({ caseId, roundId, declarations, onDone }: { caseId: string
       <h4>{w("questions.declaration")}</h4>
       {declarationParts(declarations).map((part) => <p key={part} className="av-after-words">{part}</p>)}
       <Checkbox label={w("questions.confirm")} checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-      {error && <Notice tone="error"><p>{error}</p></Notice>}
+      {error && <Notice tone="error">{error.map((line) => <p key={line}>{line}</p>)}</Notice>}
       <div className="av-after-footer">
         <Button disabled={!confirmed || busy} busy={busy} onClick={sign}>{w("questions.sign")}</Button>
       </div>

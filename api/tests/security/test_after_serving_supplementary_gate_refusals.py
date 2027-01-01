@@ -5,6 +5,7 @@ failed or has a part left undecided is `not_signable`, with the pages in the sam
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 from typing import Any
 
@@ -25,14 +26,15 @@ from tests.fixtures.test_after_serving_world import (  # noqa: F401
     model,
     ocr,
     reads,
+    run_job,
     served,
     services,
     storage,
     worker_db,
     world,
 )
-from tests.http.test_after_serving_changes import change_body, t21e_for
-from tests.security.test_after_serving_provenance_integrity import SIGN, draft_supplementary, run_job
+from tests.http.test_after_serving_changes import change_body, make_change, run_job_id
+from tests.security.test_after_serving_provenance_integrity import SIGN
 from tests.security.test_after_serving_supplementary_gate import (  # noqa: F401
     FLAG,
     make_path,
@@ -117,7 +119,7 @@ async def test_of_two_changes_only_the_failed_cited_page_is_named(
     served: World,
 ) -> None:
     expert = await client_for(served.expert)
-    model.answers["T-21e"] = t21e_for(served)
+    await make_change(client_for, worker_db, model, served)  # cites the first page
     second = change_body(
         served,
         paragraph_id=str(served.paragraphs[1]),
@@ -128,15 +130,19 @@ async def test_of_two_changes_only_the_failed_cited_page_is_named(
     model.answers["T-21e"] = lambda _request: {"dependents": []}
     added = await expert.post(served.url("report-changes"), json=second)
     assert added.status_code == 201, added.text
-    await run_job(worker_db, served, added, "find_dependents")
-    _, draft = await draft_supplementary(client_for, worker_db, model, served)
+    await run_job_id(worker_db, served, uuid.UUID(added.json()["job_id"]), "find_dependents")
+    built = await expert.post(served.url("report-changes/supplementary"))
+    await run_job(worker_db, served, built, "build_supplementary")
+    draft = (await expert.get(served.url("report-changes"))).json()["supplementary"]["id"]
     put_states(admin, served, 1, "failed")
     processed(admin, served)
     resp = await expert.post(served.url(f"report/versions/{draft}/sign"), json=SIGN)
     assert refusal(resp) == [item("failed_page_cited", 1)]
 
 
-@pytest.mark.parametrize(("flag", "state", "expected"), [("true", "ready", True), ("true", None, False), ("", "ready", False)])
+@pytest.mark.parametrize(
+    ("flag", "state", "expected"), [("true", "ready", True), ("true", None, False), ("", "ready", False)]
+)
 async def test_a_case_is_progressive_with_the_flag_and_a_processing_state(
     flag: str,
     state: str | None,

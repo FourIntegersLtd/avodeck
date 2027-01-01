@@ -3,11 +3,12 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type SelectHTMLAttributes } from "react";
 import { useSearchParams } from "react-router-dom";
 import { hasMessage, humanise, t } from "../../foundation/i18n";
-import { DEFAULT_LOCALE, formatDay, parseDay } from "../../foundation/i18n/dates";
+import { DEFAULT_LOCALE, formatDay, formatList, parseDay } from "../../foundation/i18n/dates";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
+import { errorMessage } from "../../foundation/lib/errors";
 import { screenPath } from "../../foundation/lib/screens";
 import { useResource } from "../../foundation/lib/useResource";
-import { api, unwrap } from "../../foundation/platform-client";
+import { api, ApiError, unwrap } from "../../foundation/platform-client";
 import { LinkButton } from "../../foundation/ui";
 import { w } from "./words";
 import { useOnCaseChange } from "../../foundation/lib/sse";
@@ -125,4 +126,20 @@ export function ChooseFile({ caseId }: { caseId: string }) {
       )}
     </div>
   );
+}
+
+const PAGE_REASONS = {
+  processing_incomplete: "sign.refused.processing_incomplete",
+  failed_page_cited: "sign.refused.failed_page_cited",
+  region_undecided: "sign.refused.region_undecided",
+} as const;
+type PageRefusal = { code: keyof typeof PAGE_REASONS; pages: number[] };
+
+/** The lines to show when signing is refused: for `not_signable`, which pages and what to do about each. */
+export function signRefusal(error: unknown, errors: Record<string, string>, locale: string): string[] {
+  if (!(error instanceof ApiError) || error.code !== "not_signable") return [errorMessage(error, errors)];
+  const found = (Array.isArray(error.extra.open) ? (error.extra.open as PageRefusal[]) : [])
+    .filter((i) => i.code in PAGE_REASONS && i.pages.length > 0);
+  const why = found.map((i) => w(PAGE_REASONS[i.code], { count: i.pages.length, pages: formatList(i.pages, locale) }));
+  return [w("sign.refused"), ...(why.length ? why : [w("sign.refused.pages")])];
 }
