@@ -1223,9 +1223,12 @@ def _new_facts(
     pack: Any,
     who: Any,
     received: date,
+    *,
+    from_lanes: bool = False,
 ) -> list[repo.NewFact]:
     """The page's facts to store, one for each of `kept` (already checked against their words): result rows checked,
-    dates repaired and judged, fields kept only where the page supports them."""
+    dates repaired and judged, fields kept only where the page supports them. A fact `from_lanes` may cite words that
+    stand apart, so its date never adds the words in between."""
     width, height = size
     facts: list[repo.NewFact] = []
     results = pack.focus_rule_facts().results
@@ -1260,13 +1263,12 @@ def _new_facts(
         )
         when, basis = dates.checked(dated.when, dated.basis, who.dates_of_birth, received)
         extra = dated.cite
-        apart = not provenance.supported(str(f["value"]), f["word_ids"], live)  # only the lanes keep such a fact
         facts.append(
             repo.NewFact(
                 kind=str(f["kind"]),
                 fields=extract.checked_fields(str(f["kind"]), fields, f["word_ids"], ordered, struck, when, pack),
                 value=str(f["value"]),
-                word_ids=date_repair.cited_with(f["word_ids"], extra, ordered, apart=apart)
+                word_ids=date_repair.cited_with(f["word_ids"], extra, ordered, apart=from_lanes)
                 if extra
                 else list(f["word_ids"]),
                 bbox=extract.box(f["word_ids"], polygons, width, height),
