@@ -773,7 +773,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | entries / issues / calls | How many entries were in the batch, how many issues they were asked about, and how many answers the model gave |
 | input_tokens / output_tokens / thinking_tokens | What the model counted; empty when there was no answer, and thinking is always empty because no model client reports it |
 | estimated_input_tokens | A rough count (a quarter of the characters) of each request that was answered, to compare with the model's own count; empty when there was no answer |
-| limiter_wait_ms / rate_limited / wall_ms | Time waiting for a request slot, how often a send failed because the service was busy or could not be reached, and the time the whole batch took |
+| limiter_wait_ms / rate_limited / wall_ms | Time waiting for a request slot or for room in the token quota, how often a send failed because the service was busy or could not be reached, and the time the whole batch took |
 | at | When the row was written |
 
 ### focus_route_runs
