@@ -752,6 +752,26 @@ A joint expert is one with two or more current instructing parties; no separate 
 | times_asked | How many sorts of the version asked the AI about the entry. Counted just before the AI is asked, so an answer that was lost or could not be used counts; taken off again only when the question cannot have reached the AI (it was not there, or the cost limit was reached). A busy service or a refusal counts. After two without a usable answer it is not asked again for that version |
 | batch_id / job_id | Which batch and which job the answer came from, or is asking now. Only the run that wrote the batch may end its question |
 
+### focus_job_marks
+| Field | In plain words |
+|---|---|
+| job_id | The AI read job the times belong to |
+| sorted_at | When the sort this job follows finished |
+| first_ai_answer_at | When this job stored its first answer; empty if it stored none |
+| screened_at | When this job ended with every entry it is for answered, out of tries or with no words; empty otherwise |
+| core_graded_at | When grading of the must-read entries finished. Always empty: that grading does not exist yet |
+| created_at | When the row was written |
+
+### focus_batch_usage
+| Field | In plain words |
+|---|---|
+| job_id / batch_id | Which job asked, and which batch |
+| entries / issues / calls | How many entries were in the batch, how many issues they were asked about, and how many answers the model gave |
+| input_tokens / output_tokens / thinking_tokens | What the model counted; empty when there was no answer, and thinking is always empty because no model client reports it |
+| estimated_input_tokens | A rough count (a quarter of the characters) of each request that was answered, to compare with the model's own count; empty when there was no answer |
+| limiter_wait_ms / rate_limited / wall_ms | Time waiting for a request slot, how often a send failed because the service was busy or could not be reached, and the time the whole batch took |
+| at | When the row was written |
+
 ### focus_route_runs
 | Field | In plain words |
 |---|---|
@@ -1475,7 +1495,12 @@ Decision 0039, flags `focus_filter` and `focus_ai_terms`.
 | issue_id | The issue this word helps find records for |
 | term | A word or short phrase to search for (never a fact about the patient) |
 | origin | `pack` (the specialty's own list), `ai` (suggested by the model, short words only) or `expert` |
-| topic_key | The pack topic it came from, if any |
+| topic_key | The pack topic it came from, if any. One row for each issue, topic and word: a word two topics share is two rows |
+| auto | The pack marks the word as searched without a tick (migration 0386; nothing acts on it yet). Never changes after insert |
+| strength | `strong`, `moderate` or `weak`, as the row's own pack topic says; the meaning is the pack's, and none is computed across topics. The expert's own words are `weak`. Never changes after insert |
+| strength_conditions | What the pack says lifts the word's strength (words nearby, kinds of entry); empty for the expert's own words. Nothing acts on it yet. Never changes after insert |
+| guards | What the pack says stops a match (words before or after, exact only); empty for the expert's own words. Nothing acts on it yet. Never changes after insert |
+| enabled_by_expert | True while the expert's tick is on (read from `status`; cannot be written) |
 | status | `suggested`, `accepted` or `removed`; only accepted words are used, and a word is accepted only when the expert typed it or ticked it |
 | retired | True when a pack word is unticked because the expert reworded the issue (not because they unticked it); rewording back offers such a word again, unticked. Cleared by any tick or untick |
 | chosen | How the expert chose the word when they last did: `typed` or `ticked`; empty while it is not chosen, and for a word chosen before this was kept (then `expert` words count as typed, the others as ticked) |
@@ -1488,7 +1513,7 @@ Decision 0039, flag `focus_filter`.
 | version_no | 1, 2, 3 in order; a change to an issue or a word makes the next one |
 | issue_ids[] / term_ids[] | The issues and words in force in this version, as they were |
 | confirmed_by / confirmed_at | The named expert and when they confirmed it |
-| snapshot | The issues, the words (each with where it came from, `origin`: `pack`, `ai` or `expert`, and what the expert did with it, `chosen`: `typed` or `ticked`; a snapshot written before `chosen` was kept has none, because words were then ticked without being shown) and, if one was given, `index_date`, as confirmed. A snapshot written before origins were kept has none; that alone never counts as a change |
+| snapshot | The issues, the words (each ticked word once for each issue, taken from its row first in pack order, with that row's topic, `strength`, `auto`, `guards` and `strength_conditions` since migration 0386; each with where it came from, `origin`: `pack`, `ai` or `expert`, and what the expert did with it, `chosen`: `typed` or `ticked`; a snapshot written before `chosen` was kept has none, because words were then ticked without being shown) and, if one was given, `index_date`, as confirmed. A snapshot written before origins were kept has none; that alone never counts as a change |
 | snapshot, decision 0048 | What the version froze: `period_start` and `period_end` (the days the expert reads in full), `pack_versions` (each pack layer and its version), `rule_set` (the number of the sorting rules), `routes` (the searches that were on: the words and the meaning search always, `codes`, `rules` and `ai_read` only with the flags `focus_codes`, `focus_rules` and `focus_ai_read`, all beneath `focus_filter`) and `meaning_by_entry` (true when the flag `focus_meaning` was on, so the meaning search compared each entry and not each whole page; left out otherwise). A version without them is read as rule set 1, with the period taken as the pack's days either side of `index_date`, or no period when there is no index date |
 
 ### focus_settings

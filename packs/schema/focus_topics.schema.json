@@ -13,7 +13,7 @@
           "enabled": {"type": "boolean"},
           "label": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$", "description": "An i18n key, never display text."},
           "triggers": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "\\S"}, "description": "Words in an issue that select the topic."},
-          "terms": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "\\S"}, "description": "Words and phrases to look for on a page."},
+          "terms": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/term"}, "description": "Words and phrases to look for on a page."},
           "abbreviations": {"type": "array", "items": {"type": "string", "pattern": "\\S"}},
           "fact_kinds": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "description": "Fact kinds of the specialty where the topic's words are likely to be recorded."},
           "trigger_groups": {"type": "array", "items": {"type": "array", "minItems": 2, "items": {"type": "string", "pattern": "^[^\\W_]+$"}}, "description": "Single words that select the topic when all of a group are in the issue, in any order."},
@@ -185,6 +185,34 @@
   "additionalProperties": false,
   "required": ["topics", "always_show", "unreadable"],
   "$defs": {
+    "phrases": {"type": "array", "items": {"type": "string", "pattern": "\\S"}},
+    "term": {
+      "description": "A word or phrase as a string (moderate, not auto, no guards, no conditions), or with what the pack says of it. Strength words are the pack's to give a meaning.",
+      "anyOf": [
+        {"type": "string", "pattern": "\\S"},
+        {
+          "type": "object",
+          "properties": {
+            "text": {"type": "string", "pattern": "\\S"},
+            "strength": {"enum": ["strong", "moderate", "weak"]},
+            "auto": {"type": "boolean"},
+            "variants": {"$ref": "#/$defs/phrases"},
+            "guards": {
+              "type": "object",
+              "properties": {"not_followed_by": {"$ref": "#/$defs/phrases"}, "not_preceded_by": {"$ref": "#/$defs/phrases"}, "exact_only": {"type": "boolean"}},
+              "additionalProperties": false
+            },
+            "strength_conditions": {
+              "type": "object",
+              "properties": {"requires_nearby": {"$ref": "#/$defs/phrases"}, "requires_kind": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}}},
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false,
+          "required": ["text"]
+        }
+      ]
+    },
     "cue": {"type": "object", "properties": {"before": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "\\S"}}, "after": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "\\S"}}}, "additionalProperties": false},
     "cues": {
       "type": "object",

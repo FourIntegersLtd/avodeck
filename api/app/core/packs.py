@@ -239,6 +239,16 @@ def match_focus_topics(topics: list[dict[str, Any]], text: str) -> list[dict[str
     ]
 
 
+def focus_terms_of(topic: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every term of a focus topic in the object form, with what a bare string leaves unsaid filled in."""
+    found = []
+    for term in topic.get("terms", []):
+        written = copy.deepcopy(term) if isinstance(term, dict) else {"text": str(term)}
+        defaults = {"strength": "moderate", "auto": False, "variants": [], "guards": {}, "strength_conditions": {}}
+        found.append(defaults | written | {"text": " ".join(str(written["text"]).split())})
+    return found
+
+
 def _union(earlier: list[Any], later: list[Any]) -> list[Any]:
     by_key: dict[Any, Any] = {}
     loose: list[Any] = []
