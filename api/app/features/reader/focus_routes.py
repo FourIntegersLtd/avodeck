@@ -71,7 +71,7 @@ from app.features.reader.focus_schemas import (
     SpotAnswerOut,
     SpotEntry,
 )
-from app.features.reader.reading_order import PlacedEntry, entries_moved, reading_order
+from app.features.reader.reading_order import PlacedEntry, reading_order
 from app.features.reader.router import router
 
 View = Annotated[CaseAccess, Depends(require_case_access("case.view_content"))]
@@ -105,7 +105,7 @@ async def list_piles(
     order = await reading_order(conn, case_id)
     listed = order.in_list(which) if which else list(order.entries)
     if entry_id is not None:
-        listed = [e for e in listed if e.entry_id == entry_id]
+        listed = [e for e in listed if e.id == entry_id]
     entries = await _pile_entries(request, conn, case_id, scope.person_id, listed[cursor : cursor + limit])
     only_when: dict[str, Any] = {}  # left out of the answer when they do not apply
     if unticked := await unticked_for_you_count(conn, case_id):
@@ -134,10 +134,12 @@ async def next_entry(
     scope: CurrentScope,
     after: uuid.UUID | None = None,
 ) -> NextEntryOut:
-    """The first entry the person asking has not read, going on from `after` in the order the lists are sent in."""
+    """The first entry the person asking has not read (or, for the named expert, still has to read), going on from
+    `after` in the order the lists are sent in."""
     order = await reading_order(conn, case_id)
     read = await _read_pages(request, conn, case_id, scope.person_id)
-    unread = next((e for e in order.going_on_from(after) if e.page_id not in read), None)
+    mine = await _is_named_expert(conn, case_id, scope.person_id)
+    unread = next((e for e in order.going_on_from(after) if e.page_id not in read or (mine and e.to_read)), None)
     found = await _pile_entries(request, conn, case_id, scope.person_id, [unread]) if unread else []
     return NextEntryOut(status=order.status, entry=found[0] if found else None)
 
@@ -146,9 +148,10 @@ async def next_entry(
 async def reading_left(case_id: uuid.UUID, access: View, _on: On, conn: DbConn) -> ReadingLeftOut:
     """What the named expert has still to read before signing: counts by origin of pages read, and only the numbers of
     those still open (seventh review C.3)."""
+    checked = await ledger_state(conn, case_id)  # before the counts, as its contract says
     counts = await sign_off_counts(conn, case_id)
     out = ReadingLeftOut(read_by_origin=counts.read_by_origin, open_pages=list(counts.open_pages))
-    if not await ledger_state(conn, case_id):
+    if not checked:
         out.checking = True
     return out
 
@@ -159,6 +162,12 @@ async def _read_pages(request: Request, conn: DbConn, case_id: uuid.UUID, person
     return await log.own_read_page_ids(conn, case_id, person_id)
 
 
+async def _is_named_expert(conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID) -> bool:
+    """Only their read ends an obligation."""
+    cur = await conn.execute("select 1 from app.cases where id = %s and named_expert_id = %s", (case_id, person_id))
+    return await cur.fetchone() is not None
+
+
 async def _pile_entries(
     request: Request, conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID, shown: list[PlacedEntry]
 ) -> list[PileEntry]:
@@ -167,15 +176,16 @@ async def _pile_entries(
     read = await _read_pages(request, conn, case_id, person_id)
     open_to = [e for e in shown if e.page_id in read]
     detail = await _detail(request, conn, case_id, open_to) if open_to else None
+    mine = bool(open_to) and await _is_named_expert(conn, case_id, person_id)
     return [
         PileEntry(
-            id=e.entry_id,
+            id=e.id,
             first_page=e.page_no,
             section_position=e.section_position,
             list="to_read" if e.to_read else "other",
             sort_order=e.sort_order,
             read=e.page_id in read,
-            **(detail.of(e) if detail and e.page_id in read else {}),
+            **(detail.of(e, again=mine and e.to_read) if detail and e.page_id in read else {}),
         )
         for e in shown
     ]
@@ -197,7 +207,8 @@ class _Detail:
     def label(self, reason_key: str | None) -> str | None:
         return self.pack.focus_reason_label(reason_key) if self.pack and reason_key else None
 
-    def of(self, e: PlacedEntry) -> dict[str, Any]:
+    def of(self, e: PlacedEntry, *, again: bool) -> dict[str, Any]:
+        """What an entry says once its page is read; `again` when that read did not count and the page is still owed."""
         row = self.rows.get(e.entry_id) if e.entry_id else None
         owed = {
             (o.origin, o.label_key): ObligationOut(
@@ -238,6 +249,7 @@ class _Detail:
             if graded and graded.grade
             else [],
             "processing_state": answer.status if answer else None,
+            **({"read_again": True} if again else {}),
         }
 
     def _term(self, term_id: uuid.UUID | None) -> str | None:
@@ -294,8 +306,7 @@ async def _detail(request: Request, conn: DbConn, case_id: uuid.UUID, entries: l
 @router.get("/focus/searches", response_model=FocusSearchesOut, response_model_exclude_unset=True)
 async def list_searches(case_id: uuid.UUID, access: View, _on: On, conn: DbConn) -> FocusSearchesOut:
     """How each search the current version froze went; one with no run recorded yet is `not_finished`, never left out.
-    A version confirmed before runs were recorded lists none, so nothing untrue is said of it. `moved` counts the
-    entries a new sort put in another group than the last one; it is left out when there is nothing to compare."""
+    A version confirmed before runs were recorded lists none, so nothing untrue is said of it."""
     current = await current_focus_version(conn, case_id)
     settings = await version_settings(conn, case_id, current.version) if current else None
     if current is None or settings is None:
@@ -306,18 +317,12 @@ async def list_searches(case_id: uuid.UUID, access: View, _on: On, conn: DbConn)
         FocusSearchOut(
             route=route,
             status=_outcome(run.status, frozen=route in settings.routes) if run else "not_finished",
-            considered=run.considered if run else 0,
-            raised=run.raised if run else 0,
-            not_covered=run.not_covered if run else 0,
         )
         for route in ROUTES
         for run in [runs.get(route)]
         if run or (recorded and route in settings.routes)
     ]
-    out = FocusSearchesOut(focus_version=current.version, searches=searches)
-    if (moved := await entries_moved(conn, case_id, current)) is not None:
-        out.moved = moved
-    return out
+    return FocusSearchesOut(focus_version=current.version, searches=searches)
 
 
 def _outcome(status: str, *, frozen: bool) -> Any:
@@ -376,11 +381,12 @@ async def _page_numbers(conn: DbConn, case_id: uuid.UUID, page_ids: set[uuid.UUI
 async def read_entry(
     case_id: uuid.UUID, entry_id: uuid.UUID, body: EntryReadIn, access: Read, _on: On, conn: DbConn, scope: CurrentScope
 ) -> EntryReadOut:
+    """Record the entry's page as read. `entry_id` is the page's own for one listed with no entry (`PlacedEntry.id`)."""
     cur = await conn.execute(
-        "select p.id, p.bundle_page_no, p.unreadable, p.image_path from app.record_entries e"
-        " join app.pages p on p.id = e.page_id"
-        " where e.id = %s and e.bundle_id = (select bundle_id from app.cases where id = %s) and not p.quarantined",
-        (entry_id, case_id),
+        "select p.id, p.bundle_page_no, p.unreadable, p.image_path from app.pages p"
+        " where p.id = coalesce((select e.page_id from app.record_entries e where e.id = %s), %s)"
+        " and p.bundle_id = (select bundle_id from app.cases where id = %s) and not p.quarantined",
+        (entry_id, entry_id, case_id),
     )
     row = await cur.fetchone()
     if row is None:

@@ -12,7 +12,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.contracts.focus import MentionLabel, RouteKey
 
-Pile = Literal["match", "possible", "always", "unreadable", "none", "unsorted"]
 ReadingList = Literal["to_read", "other"]
 ObligationOrigin = Literal["core", "processing_exception", "ai_positive"]
 ScoringState = Literal["none", "idle", "scoring", "failed", "partial", "ready"]
@@ -85,10 +84,10 @@ class GradeOut(BaseModel):
 
 class PileEntry(BaseModel):
     """An entry in the reading order. Until the person asking has read its page's current picture only the first six
-    fields are sent, whatever put it in its list (rule 3, seventh review C.1). `id` is None for a page to be read that
-    has no entry."""
+    fields are sent, whatever put it in its list (rule 3, seventh review C.1). `id` is the
+    page's own for a page to be read that has no entry."""
 
-    id: uuid.UUID | None
+    id: uuid.UUID
     first_page: int
     section_position: int  # the page's place in its document
     list: ReadingList
@@ -104,6 +103,9 @@ class PileEntry(BaseModel):
     issues: builtins.list[IssueLinkOut] = []
     grades: builtins.list[GradeOut] = []
     processing_state: str | None = None
+    # Sent only while true, to the named expert: their earlier read did not count for the page's picture, so the page is
+    # still to be read.
+    read_again: bool = False
 
 
 class PileList(BaseModel):
@@ -139,31 +141,17 @@ class NextEntryOut(BaseModel):
 
 
 class FocusSearchOut(BaseModel):
-    """How one search of the version went, in counts of entries. `nothing`: the version froze it and it had
-    nothing to look for; `off`: the version did not freeze it; `not_finished`: nothing is recorded for it yet."""
+    """How one search of the version went, never how much it found: a count could say why an unread page is listed
+    (seventh review C.1). `nothing`: the version froze it and it had nothing to look for; `off`: the version did not
+    freeze it; `not_finished`: nothing is recorded for it yet."""
 
     route: RouteKey
     status: Literal["ran", "partial", "failed", "nothing", "off", "not_finished"]
-    considered: int
-    raised: int
-    not_covered: int
-
-
-class EntriesMoved(BaseModel):
-    """Entries in another group than under the last version that was sorted: counts only (rule 6). An entry of the
-    must-read core moves with its own group, as in the counts of the groups; joining or leaving the core is apart."""
-
-    earlier: int
-    later: int
-    core_joined: int = 0
-    core_left: int = 0
-    added: int = 0  # the last sort did not have them: not moved, but counted in their groups now
 
 
 class FocusSearchesOut(BaseModel):
     focus_version: int | None
     searches: list[FocusSearchOut]
-    moved: EntriesMoved | None = None  # sent only once the records are sorted again: nothing to compare before that
 
 
 class EntryReadIn(BaseModel):

@@ -62,7 +62,7 @@ function EntryHead({
   );
 }
 
-function ReadBadge({ read }: { read: boolean }) {
+function ReadBadge({ read, again = false }: { read: boolean; again?: boolean }) {
   return (
     <span className={`rd-pile-entry__read${read ? "" : " rd-pile-entry__read--not"}`}>
       {read && (
@@ -70,7 +70,7 @@ function ReadBadge({ read }: { read: boolean }) {
           <path d="M5 13l4 4L19 7" />
         </svg>
       )}
-      {w(read ? "piles.is_read" : "piles.not_read")}
+      {w(again ? "piles.read_again" : read ? "piles.is_read" : "piles.not_read")}
     </span>
   );
 }
@@ -79,9 +79,10 @@ const rowClass = (read: boolean) => `rd-pile-entry${read ? " rd-pile-entry--read
 
 function EntryRow({ caseId, entry, locale }: { caseId: string; entry: Entry; locale: string | null | undefined }) {
   const names = [...new Set((entry.matched ?? []).map((m) => m.term).filter((n): n is string => !!n))];
+  const done = entry.read && !entry.read_again;
   return (
     <li>
-      <article className={rowClass(entry.read)} aria-label={w("piles.entry_label", { page: entry.first_page })}>
+      <article className={rowClass(done)} aria-label={w("piles.entry_label", { page: entry.first_page })}>
         <EntryHead entry={entry} locale={locale} />
         <p className="rd-pile-entry__where">{w("piles.section_position", { position: count(entry.section_position, locale) })}</p>
         {entry.list === "other" && <p className="rd-pile-entry__where">{w("piles.sort_order", { level: entry.sort_order })}</p>}
@@ -99,7 +100,7 @@ function EntryRow({ caseId, entry, locale }: { caseId: string; entry: Entry; loc
           <LinkButton variant="outline" to={pageLink(caseId, entry)}>
             {w("piles.read_page", { page: entry.first_page })}
           </LinkButton>
-          <ReadBadge read={entry.read} />
+          <ReadBadge read={done} again={entry.read_again} />
         </div>
       </article>
     </li>
@@ -513,10 +514,11 @@ export function Piles() {
   const notice = NOT_IN_ORDER[data.status];
 
   const searches = <Searches searches={searched} kept={{ chosen, choose, focused }} status={data.status} />;
-  // How far through the open list: counted only when all of it is here, else its total is said.
+  // How far through the open list: counted only when all of it is here, else its total is said. A page read leaves
+  // "To read", so that list says only how many are left in it.
   const groupTotal = pile === "check" ? 0 : (data.counts[pile] ?? 0);
   const groupProgress =
-    next !== null
+    next !== null || (pile === "to_read" && groupTotal > 0)
       ? w("piles.group_total", { count: groupTotal, total: count(groupTotal, locale) })
       : entries.length > 0 && w("piles.progress", { read: count(entries.filter((e) => e.read).length, locale), total: count(entries.length, locale) });
   const extras = (
@@ -588,7 +590,7 @@ export function Piles() {
                   ) : (
                     <ul className="rd-pile-list" aria-labelledby="rd-group">
                       {entries.map((e) => (
-                        <EntryRow key={e.id ?? `page-${e.first_page}`} caseId={caseId} entry={e} locale={locale} />
+                        <EntryRow key={e.id} caseId={caseId} entry={e} locale={locale} />
                       ))}
                     </ul>
                   )}

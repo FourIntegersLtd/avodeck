@@ -897,7 +897,8 @@ export interface paths {
         };
         /**
          * Next Entry
-         * @description The first entry the person asking has not read, going on from `after` in the order the lists are sent in.
+         * @description The first entry the person asking has not read (or, for the named expert, still has to read), going on from
+         *     `after` in the order the lists are sent in.
          */
         get: operations["next_entry_v1_cases__case_id__entries_next_get"];
         put?: never;
@@ -917,7 +918,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Read Entry */
+        /**
+         * Read Entry
+         * @description Record the entry's page as read. `entry_id` is the page's own for one listed with no entry (`PlacedEntry.id`).
+         */
         post: operations["read_entry_v1_cases__case_id__entries__entry_id__read_post"];
         delete?: never;
         options?: never;
@@ -1592,8 +1596,7 @@ export interface paths {
         /**
          * List Searches
          * @description How each search the current version froze went; one with no run recorded yet is `not_finished`, never left out.
-         *     A version confirmed before runs were recorded lists none, so nothing untrue is said of it. `moved` counts the
-         *     entries a new sort put in another group than the last one; it is left out when there is nothing to compare.
+         *     A version confirmed before runs were recorded lists none, so nothing untrue is said of it.
          */
         get: operations["list_searches_v1_cases__case_id__focus_searches_get"];
         put?: never;
@@ -8132,32 +8135,6 @@ export interface components {
             /** Uri */
             uri: string;
         };
-        /**
-         * EntriesMoved
-         * @description Entries in another group than under the last version that was sorted: counts only (rule 6). An entry of the
-         *     must-read core moves with its own group, as in the counts of the groups; joining or leaving the core is apart.
-         */
-        EntriesMoved: {
-            /**
-             * Added
-             * @default 0
-             */
-            added: number;
-            /**
-             * Core Joined
-             * @default 0
-             */
-            core_joined: number;
-            /**
-             * Core Left
-             * @default 0
-             */
-            core_left: number;
-            /** Earlier */
-            earlier: number;
-            /** Later */
-            later: number;
-        };
         /** Entry */
         Entry: {
             /** Author Line */
@@ -8942,16 +8919,11 @@ export interface components {
         };
         /**
          * FocusSearchOut
-         * @description How one search of the version went, in counts of entries. `nothing`: the version froze it and it had
-         *     nothing to look for; `off`: the version did not freeze it; `not_finished`: nothing is recorded for it yet.
+         * @description How one search of the version went, never how much it found: a count could say why an unread page is listed
+         *     (seventh review C.1). `nothing`: the version froze it and it had nothing to look for; `off`: the version did not
+         *     freeze it; `not_finished`: nothing is recorded for it yet.
          */
         FocusSearchOut: {
-            /** Considered */
-            considered: number;
-            /** Not Covered */
-            not_covered: number;
-            /** Raised */
-            raised: number;
             /**
              * Route
              * @enum {string}
@@ -8967,7 +8939,6 @@ export interface components {
         FocusSearchesOut: {
             /** Focus Version */
             focus_version: number | null;
-            moved?: components["schemas"]["EntriesMoved"] | null;
             /** Searches */
             searches: components["schemas"]["FocusSearchOut"][];
         };
@@ -11931,8 +11902,8 @@ export interface components {
         /**
          * PileEntry
          * @description An entry in the reading order. Until the person asking has read its page's current picture only the first six
-         *     fields are sent, whatever put it in its list (rule 3, seventh review C.1). `id` is None for a page to be read that
-         *     has no entry.
+         *     fields are sent, whatever put it in its list (rule 3, seventh review C.1). `id` is the
+         *     page's own for a page to be read that has no entry.
          */
         PileEntry: {
             /** Date Basis */
@@ -11946,8 +11917,11 @@ export interface components {
              * @default []
              */
             grades: components["schemas"]["GradeOut"][];
-            /** Id */
-            id: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
             /**
              * Issues
              * @default []
@@ -11979,6 +11953,11 @@ export interface components {
             raises: components["schemas"]["RaiseOut"][];
             /** Read */
             read: boolean;
+            /**
+             * Read Again
+             * @default false
+             */
+            read_again: boolean;
             /** Section Position */
             section_position: number;
             /** Sort Order */

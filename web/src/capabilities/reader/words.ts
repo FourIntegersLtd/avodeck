@@ -348,6 +348,8 @@ export const WORDS = {
   "piles.groups": "Groups of entries",
   "piles.partial": "Some entries have not been sorted yet. They are listed with the rest, so none is missed.",
   "piles.not_read": "Not read yet",
+  "piles.read_again": "Please read this page again",
+  "piles.read_again_why": "Please read this page again. Your earlier read was recorded before we kept a note of which picture of the page you saw.",
   "piles.page_order": "Show all in page order",
   "piles.entry_label": "Entry on page {{page}}",
   "piles.read_page": "Read page {{page}}",

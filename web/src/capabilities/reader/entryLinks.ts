@@ -14,9 +14,8 @@ export const PAGE_ORDER = { order: "pages" } as const;
  * none of their words found carries the words another search pointed at (sent only once the page was read). */
 export function pageLink(
   caseId: string,
-  entry: { id: string | null; first_page: number; matched?: Entry["matched"]; raises?: Entry["raises"] },
+  entry: { id: string; first_page: number; matched?: Entry["matched"]; raises?: Entry["raises"] },
 ): string {
-  if (entry.id === null) return `/cases/${caseId}/read/${entry.first_page}`; // a page to read with no entry
   const query = new URLSearchParams({ entry: entry.id });
   const ids = foundWords(entry);
   if (ids.length) query.set("match", ids.join(","));

@@ -8,8 +8,9 @@ reads them here.
 - `open_obligations(conn, case_id)`: the obligations still open (2.5). One is open while it has no disposition and
   the case's named expert has no read that counts for citing of its source version. Nobody else's read ends one, and a
   read with no version never does. `OPEN` is that test, for the pipeline to use on the rows it moves.
-- `page_obligations(conn, case_id, page_ids)`: every obligation of those pages' current picture, satisfied or not, for
-  a screen that says why a page was to be read. Show it only for a page the person has read (rule 3).
+- `page_obligations(conn, case_id, page_ids=None)`: every obligation of the current picture of those pages (default:
+  every page), satisfied or not, for a screen that says why a page was to be read. Show it only for a page the person
+  has read (rule 3).
 - `sign_off_counts(conn, case_id)`: pages read that were owed, counted by origin, and the numbers only of the pages
   still open (seventh review C.3).
 - `ledger_state(conn, case_id)`: whether the case's obligations can be trusted to be complete. An empty list of open
@@ -93,16 +94,18 @@ class PageObligation:
 
 
 async def page_obligations(
-    conn: AsyncConnection, case_id: uuid.UUID, page_ids: Sequence[uuid.UUID]
+    conn: AsyncConnection, case_id: uuid.UUID, page_ids: Sequence[uuid.UUID] | None = None
 ) -> list[PageObligation]:
-    """The obligations of the current picture of `page_ids`, satisfied or not, without those disposed of."""
+    """The obligations of the current picture of `page_ids` (default: every page), satisfied or not, without those
+    disposed of."""
+    ids = None if page_ids is None else list(page_ids)
     cur = await conn.execute(
         "select o.page_id, o.entry_id, o.origin, o.label_key from app.page_review_obligations o"
         " join app.page_source_versions s on s.id = o.source_version_id and s.superseded_at is null"
-        " where o.case_id = %s and o.page_id = any(%s)"
+        " where o.case_id = %s and (%s::uuid[] is null or o.page_id = any(%s))"
         " and not exists (select 1 from app.page_review_dispositions d where d.obligation_id = o.id)"
         " order by o.origin, o.created_at, o.id",
-        (case_id, list(page_ids)),
+        (case_id, ids, ids),
     )
     return [PageObligation(*row) for row in await cur.fetchall()]
 
@@ -116,14 +119,14 @@ class SignOffCounts:
 async def sign_off_counts(conn: AsyncConnection, case_id: uuid.UUID) -> SignOffCounts:
     """Pages that were owed and have been read, counted by origin, and the numbers only of the pages still open: a page
     with anything open is in `open_pages` and in no count, so nothing says why it is owed."""
-    still = {o.page_id: o.page_no for o in await open_obligations(conn, case_id)}
-    cur = await conn.execute(
-        "select o.origin, count(distinct o.page_id) from app.page_review_obligations o"
-        " join app.page_source_versions s on s.id = o.source_version_id and s.superseded_at is null"
-        " where o.case_id = %s and not (o.page_id = any(%s))"
-        " and not exists (select 1 from app.page_review_dispositions d where d.obligation_id = o.id)"
-        " group by o.origin",
-        (case_id, list(still)),
+    cur = await conn.execute(  # one statement: a page that becomes owed between two would be counted as read
+        "select o.page_id, p.bundle_page_no, o.origin, s.superseded_at is null and not exists"  # noqa: S608
+        f" (select 1 from app.page_review_dispositions d where d.obligation_id = o.id), {OPEN}"
+        " from app.page_review_obligations o join app.pages p on p.id = o.page_id"
+        " join app.page_source_versions s on s.id = o.source_version_id where o.case_id = %s",
+        (case_id,),
     )
-    found: dict[str, int] = dict(await cur.fetchall())
-    return SignOffCounts({k: found.get(k, 0) for k in ORIGINS}, tuple(sorted(set(still.values()))))
+    rows = await cur.fetchall()
+    still = {page_id: page_no for page_id, page_no, _, _, is_open in rows if is_open}
+    read = {(origin, page_id) for page_id, _, origin, stands, _ in rows if stands and page_id not in still}
+    return SignOffCounts({k: sum(origin == k for origin, _ in read) for k in ORIGINS}, tuple(sorted(still.values())))

@@ -5872,40 +5872,6 @@
         "title": "Enrolment",
         "type": "object"
       },
-      "EntriesMoved": {
-        "description": "Entries in another group than under the last version that was sorted: counts only (rule 6). An entry of the\nmust-read core moves with its own group, as in the counts of the groups; joining or leaving the core is apart.",
-        "properties": {
-          "added": {
-            "default": 0,
-            "title": "Added",
-            "type": "integer"
-          },
-          "core_joined": {
-            "default": 0,
-            "title": "Core Joined",
-            "type": "integer"
-          },
-          "core_left": {
-            "default": 0,
-            "title": "Core Left",
-            "type": "integer"
-          },
-          "earlier": {
-            "title": "Earlier",
-            "type": "integer"
-          },
-          "later": {
-            "title": "Later",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "earlier",
-          "later"
-        ],
-        "title": "EntriesMoved",
-        "type": "object"
-      },
       "Entry": {
         "properties": {
           "author_line": {
@@ -7787,20 +7753,8 @@
         "type": "object"
       },
       "FocusSearchOut": {
-        "description": "How one search of the version went, in counts of entries. `nothing`: the version froze it and it had\nnothing to look for; `off`: the version did not freeze it; `not_finished`: nothing is recorded for it yet.",
+        "description": "How one search of the version went, never how much it found: a count could say why an unread page is listed\n(seventh review C.1). `nothing`: the version froze it and it had nothing to look for; `off`: the version did not\nfreeze it; `not_finished`: nothing is recorded for it yet.",
         "properties": {
-          "considered": {
-            "title": "Considered",
-            "type": "integer"
-          },
-          "not_covered": {
-            "title": "Not Covered",
-            "type": "integer"
-          },
-          "raised": {
-            "title": "Raised",
-            "type": "integer"
-          },
           "route": {
             "enum": [
               "words",
@@ -7827,10 +7781,7 @@
         },
         "required": [
           "route",
-          "status",
-          "considered",
-          "raised",
-          "not_covered"
+          "status"
         ],
         "title": "FocusSearchOut",
         "type": "object"
@@ -7847,16 +7798,6 @@
               }
             ],
             "title": "Focus Version"
-          },
-          "moved": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/EntriesMoved"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "searches": {
             "items": {
@@ -15789,7 +15730,7 @@
         "type": "object"
       },
       "PileEntry": {
-        "description": "An entry in the reading order. Until the person asking has read its page's current picture only the first six\nfields are sent, whatever put it in its list (rule 3, seventh review C.1). `id` is None for a page to be read that\nhas no entry.",
+        "description": "An entry in the reading order. Until the person asking has read its page's current picture only the first six\nfields are sent, whatever put it in its list (rule 3, seventh review C.1). `id` is the\npage's own for a page to be read that has no entry.",
         "properties": {
           "date_basis": {
             "anyOf": [
@@ -15827,16 +15768,9 @@
             "type": "array"
           },
           "id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Id"
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
           },
           "issues": {
             "default": [],
@@ -15902,6 +15836,11 @@
           },
           "read": {
             "title": "Read",
+            "type": "boolean"
+          },
+          "read_again": {
+            "default": false,
+            "title": "Read Again",
             "type": "boolean"
           },
           "section_position": {
@@ -29559,7 +29498,7 @@
     },
     "/v1/cases/{case_id}/entries/next": {
       "get": {
-        "description": "The first entry the person asking has not read, going on from `after` in the order the lists are sent in.",
+        "description": "The first entry the person asking has not read (or, for the named expert, still has to read), going on from\n`after` in the order the lists are sent in.",
         "operationId": "next_entry_v1_cases__case_id__entries_next_get",
         "parameters": [
           {
@@ -29630,6 +29569,7 @@
     },
     "/v1/cases/{case_id}/entries/{entry_id}/read": {
       "post": {
+        "description": "Record the entry's page as read. `entry_id` is the page's own for one listed with no entry (`PlacedEntry.id`).",
         "operationId": "read_entry_v1_cases__case_id__entries__entry_id__read_post",
         "parameters": [
           {
@@ -32408,7 +32348,7 @@
     },
     "/v1/cases/{case_id}/focus/searches": {
       "get": {
-        "description": "How each search the current version froze went; one with no run recorded yet is `not_finished`, never left out.\nA version confirmed before runs were recorded lists none, so nothing untrue is said of it. `moved` counts the\nentries a new sort put in another group than the last one; it is left out when there is nothing to compare.",
+        "description": "How each search the current version froze went; one with no run recorded yet is `not_finished`, never left out.\nA version confirmed before runs were recorded lists none, so nothing untrue is said of it.",
         "operationId": "list_searches_v1_cases__case_id__focus_searches_get",
         "parameters": [
           {

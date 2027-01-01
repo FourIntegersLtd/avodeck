@@ -220,7 +220,9 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
   const [clipBar, setClipBar] = useState<HTMLElement | null>(null);
   const openClip = searchParams.get("clip"); // opened from the tray: its box is outlined
   const entryId = focused ? searchParams.get("entry") : null; // opened from a group: "I've read this page" reads that entry
-  const { opened: openedEntry, settled: entryLookedFor } = useOpenedEntry(caseId, entryId, read); // why it is here, once its page is read
+  const [readRound, setReadRound] = useState(0);
+  const { opened: openedEntry, settled: entryLookedFor } = useOpenedEntry(caseId, entryId, read, readRound); // why it is here, once its page is read
+  const readAgain = read && openedEntry?.entry.read_again === true; // the earlier read did not count: the server still asks for it
   const openedFrom: unknown = useLocation().state;
   // Opened from the reading order, going forward means on in that order (or back to the check it came from), for the button
   // and the keys alike. An entry that is gone once its page is read leaves an ordinary page.
@@ -347,7 +349,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
   const [moving, setMoving] = useState<MoveDraft | null>(null);
 
   async function markRead() {
-    if (busy || read || (entryId && !pictureHere)) return;
+    if (busy || (read && !readAgain) || (entryId && !pictureHere)) return;
     setBusy(true);
     setNotice(null);
     try {
@@ -377,6 +379,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
         return;
       }
       setRead(true);
+      setReadRound((n) => n + 1);
       noteRead(caseId, pageNo);
       caseProgressChanged(caseId);
       await loadFacts();
@@ -1257,6 +1260,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
               </Button>
             </div>
           )}
+          {readAgain && <Notice tone="amber">{w("piles.read_again_why")}</Notice>}
           {matched.boxes.length > 0 && <Notice tone="info">{matched.term ? w("piles.marked", { term: matched.term }) : w("piles.marked_plain")}</Notice>}
           {read && openedEntry && ((openedEntry.entry.raises?.length ?? 0) > 0 || (openedEntry.entry.obligations?.length ?? 0) > 0) && (
             <section className="rd-opened-why">
@@ -1322,11 +1326,11 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
             </>
           )}
         </div>
-        {read && inOrder ? (
+        {read && !readAgain && inOrder ? (
           <Button arrow={check === null} disabled={busy || (check === null && !openedEntry)} onClick={() => void goOnInOrder()}>
             {w(check === null ? "piles.next_entry" : "piles.spot_back")}
           </Button>
-        ) : read ? (
+        ) : read && !readAgain ? (
           <Button arrow disabled={nextPage === null} onClick={() => nextPage !== null && go(nextPage)}>
             {w("read.next")}
           </Button>

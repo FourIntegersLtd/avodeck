@@ -68,8 +68,9 @@ interface OpenedEntry {
 }
 
 /** The entry this page was opened for, asked for by its id once the page is read, so its reasons and words are here
- * without going back, wherever the entry now is in the lists. None before the read, and when the entry is gone. */
-export function useOpenedEntry(caseId: string, entryId: string | null, read: boolean): OpenedEntry {
+ * without going back, wherever the entry now is in the lists. None before the read, and when the entry is gone.
+ * `round` goes up when the page is read again, so that the entry is asked for anew. */
+export function useOpenedEntry(caseId: string, entryId: string | null, read: boolean, round = 0): OpenedEntry {
   const [found, setFound] = useState<OpenedEntry>({ opened: null, settled: false });
   useEffect(() => {
     setFound({ opened: null, settled: false });
@@ -84,6 +85,6 @@ export function useOpenedEntry(caseId: string, entryId: string | null, read: boo
     return () => {
       current = false;
     };
-  }, [caseId, entryId, read]);
+  }, [caseId, entryId, read, round]);
   return found;
 }

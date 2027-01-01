@@ -8,32 +8,28 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from typing import cast, get_args
 
 from psycopg import AsyncConnection
 
 from app.core.contracts.focus import (
     LEVELS,
     EntryRaise,
-    FocusVersion,
     MatchedWords,
-    core_entries,
     entry_bands,
     entry_priorities,
     entry_raises,
     scoring_status,
     sorting_again,
 )
-from app.core.contracts.review_obligations import ledger_state, open_obligations
+from app.core.contracts.review_obligations import ledger_state, open_obligations, page_obligations
 from app.features.reader import repo
-from app.features.reader.focus_schemas import EntriesMoved, Pile, ScoringState
-
-PILES: tuple[Pile, ...] = get_args(Pile)  # the groups of a sort, as `entries_moved` counts them
+from app.features.reader.focus_schemas import ScoringState
 
 
 @dataclass(frozen=True)
 class PlacedEntry:
-    """One entry, or (`entry_id` None) a page to be read that has no entry to stand for it."""
+    """One entry, or (`entry_id` None) a page that is or was to be read and has no entry to stand for it. `id` names
+    either."""
 
     entry_id: uuid.UUID | None
     page_id: uuid.UUID
@@ -44,6 +40,12 @@ class PlacedEntry:
     first_n: int = 0
     matched: tuple[MatchedWords, ...] = ()
     raises: tuple[EntryRaise, ...] = ()
+
+    @property
+    def id(self) -> uuid.UUID:
+        """What it is opened and read by: the page's own id when there is no entry, for a missing one would say, before
+        the read, that the page could not be taken apart (seventh review C.1)."""
+        return self.entry_id or self.page_id
 
     @property
     def _place(self) -> tuple[bool, int, int, int]:
@@ -75,7 +77,7 @@ class ReadingOrder:
         after it, then the rest in order from after it. Reading a page moves it out of "to read", so the walk goes by
         where pages stand and never starts from the list `after` has just left. From the start when there is no such
         entry."""
-        at = next((e for e in self.entries if after is not None and e.entry_id == after), None)
+        at = next((e for e in self.entries if after is not None and e.id == after), None)
         if at is None:
             return list(self.entries)
         here = (at.page_no, at.first_n)
@@ -90,10 +92,10 @@ class ReadingOrder:
 
 
 async def _pages_of(
-    conn: AsyncConnection, case_id: uuid.UUID, entry_ids: list[uuid.UUID], owed: set[uuid.UUID]
+    conn: AsyncConnection, case_id: uuid.UUID, entry_ids: list[uuid.UUID], asked: set[uuid.UUID]
 ) -> tuple[dict[uuid.UUID, tuple[uuid.UUID, int, int, int]], dict[uuid.UUID, tuple[int, int]]]:
     """Where each entry stands (page, its number, its place in its document, first word), and the number and place of
-    each owed page."""
+    each page of `asked`."""
     placed = (
         "with placed as (select id, bundle_page_no, quarantined,"
         " row_number() over (partition by document_id order by bundle_page_no) as position from app.pages"
@@ -107,7 +109,7 @@ async def _pages_of(
     entries = {r[0]: (r[1], r[2], r[3], r[4]) for r in await cur.fetchall()}
     cur = await conn.execute(
         placed + "select id, bundle_page_no, position from placed where id = any(%s) and not quarantined",
-        (case_id, list(owed)),
+        (case_id, list(asked)),
     )
     return entries, {r[0]: (r[1], r[2]) for r in await cur.fetchall()}
 
@@ -134,8 +136,10 @@ async def reading_order(conn: AsyncConnection, case_id: uuid.UUID) -> ReadingOrd
         raised.setdefault(found.entry_id, []).append(found)
     levels = await entry_priorities(conn, case_id, bands.version)
     matched = {r.entry_id: r.matched for r in bands.rows}
+    checking = not await ledger_state(conn, case_id)  # before what is owed, as its contract says
     owed = {o.page_id for o in await open_obligations(conn, case_id)}
-    where, owed_pages = await _pages_of(conn, case_id, [*matched, *waiting], owed)
+    asked = owed | {o.page_id for o in await page_obligations(conn, case_id)}  # read since too: none drops out
+    where, asked_pages = await _pages_of(conn, case_id, [*matched, *waiting], asked)
     entries = [
         PlacedEntry(
             entry_id,
@@ -152,8 +156,8 @@ async def reading_order(conn: AsyncConnection, case_id: uuid.UUID) -> ReadingOrd
     ]
     listed = {e.page_id for e in entries}
     entries += [
-        PlacedEntry(None, page_id, page_no, position, True)
-        for page_id, (page_no, position) in owed_pages.items()
+        PlacedEntry(None, page_id, page_no, position, page_id in owed, 1 if page_id in owed else LEVELS)
+        for page_id, (page_no, position) in asked_pages.items()
         if page_id not in listed
     ]
     return ReadingOrder(
@@ -161,40 +165,5 @@ async def reading_order(conn: AsyncConnection, case_id: uuid.UUID) -> ReadingOrd
         version=bands.version,
         entries=tuple(sorted(entries, key=lambda e: e._place)),
         updating=updating,
-        checking=not await ledger_state(conn, case_id),
+        checking=checking,
     )
-
-
-async def _groups(conn: AsyncConnection, case_id: uuid.UUID, version: int) -> dict[uuid.UUID, tuple[int, bool]]:
-    """Where `version` put each entry it sorted: its group's place in the order they are read, and whether it is in the
-    must-read core. An entry of the core has a group of its own too, and the count beside that group includes it."""
-    must_read = {c.entry_id for c in await core_entries(conn, case_id, version)}
-    rows = (await entry_bands(conn, case_id, version)).rows
-    return {r.entry_id: (PILES.index(cast(Pile, r.band)), r.entry_id in must_read) for r in rows}
-
-
-async def entries_moved(conn: AsyncConnection, case_id: uuid.UUID, current: FocusVersion) -> EntriesMoved | None:
-    """How many entries the sort of the `current` version put in an earlier and in a later group than the last sort
-    before it, and how many joined and left the must-read core. The core is counted apart, so that the moves agree with
-    the counts beside the groups.
-
-    None while it is not finished or has entries it has not sorted yet (where they go is not known), and when
-    no version before it was sorted. An entry only one of the two had has not moved."""
-    if current.version == 1 or await scoring_status(conn, case_id) != "ready":
-        return None
-    if await repo.unsorted_entries(conn, case_id, current.id):
-        return None
-    now = await _groups(conn, case_id, current.version)
-    for earlier in range(current.version - 1, 0, -1):
-        if before := await _groups(conn, case_id, earlier):
-            both = [(was, now[e]) for e, was in before.items() if e in now]
-            core_before = {e for e, (_, core) in before.items() if core}
-            core_now = {e for e, (_, core) in now.items() if core}
-            return EntriesMoved(
-                earlier=sum(new < old for (old, _), (new, _) in both),
-                later=sum(new > old for (old, _), (new, _) in both),
-                core_joined=len(core_now - core_before),
-                core_left=len(core_before - core_now),
-                added=len(now.keys() - before.keys()),
-            )
-    return None
