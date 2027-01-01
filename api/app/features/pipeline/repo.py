@@ -585,8 +585,8 @@ async def mark_lost(conn: AsyncConnection, page_id: uuid.UUID) -> None:
         "update app.pages set unreadable = true where id = %s returning state, text_source is null", (page_id,)
     )
     row = await cur.fetchone()
-    # read again and not drawn: it has no words to be extracted, so it must not look done or still waiting
-    if row is not None and row[1] and row[0] in ("words_available", "extracted", "checked"):
+    # not drawn: it has no words to be extracted, so it must not look done or still waiting
+    if row is not None and row[1] and row[0] in ("cut", "words_available", "extracted", "checked"):
         await walk(conn, {page_id: ("failed", "ocr_failed")})
 
 
@@ -3400,15 +3400,6 @@ async def reopen_bundle_siblings(conn: AsyncConnection) -> None:
 async def close_bundle_siblings(conn: AsyncConnection) -> None:
     """The cases `reopen_bundle_siblings` moved are `ready` again. Call once no page of the bundle is waiting."""
     await conn.execute("select app.close_bundle_siblings()")
-
-
-async def set_date_anchor(conn: AsyncConnection, case_id: uuid.UUID, anchor: dt.date | None) -> None:
-    """The latest date printed in the bundle (the page-batch run keeps the same on its own row)."""
-    await conn.execute(
-        "insert into app.case_processing (case_id, date_anchor) values (%s, %s)"
-        " on conflict (case_id) do update set date_anchor = excluded.date_anchor, updated_at = now()",
-        (case_id, anchor),
-    )
 
 
 async def page_event_times(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[int, int]:

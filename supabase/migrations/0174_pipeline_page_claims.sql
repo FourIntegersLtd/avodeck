@@ -7,9 +7,6 @@ alter table app.pages
   add column extract_job uuid,
   add column extract_claimed_at timestamptz;
 
--- The latest date printed anywhere in the bundle, worked out once the whole of it has been read.
-alter table app.case_processing add column date_anchor date;
-
 -- The cases of a bundle share its pages. A job that reads or extracts them again takes the other `ready` cases out of
 -- `ready`, and puts back those it moved once no page is waiting. Both return nothing: no case learns of another.
 alter table app.case_processing add column reopened_with_bundle boolean not null default false;

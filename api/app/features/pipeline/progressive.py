@@ -14,7 +14,6 @@ import logging
 import uuid
 
 from app.core.contracts import page_states
-from app.core.contracts.fact_dates import latest_printed_date
 from app.core.contracts.page_states import FailureReason, PageStateName, set_processing_state
 from app.core.errors import ProcessingPaused
 from app.core.jobs import JobContext
@@ -83,6 +82,7 @@ async def close(ctx: JobContext) -> None:
     they have run: a failure there leaves the case short of `ready`."""
     await _follow_states(ctx)
     async with ctx.transaction() as conn:
+        await page_states.lock_bundle_revisions(conn)  # before looking: no page moves until this is decided
         pending = any(_page_pending(p) for p in await repo.stream_pages(conn, ctx.case_id))
         if not pending:  # whatever this case still lacks, the pages the others share are done
             await repo.close_bundle_siblings(conn)
@@ -91,8 +91,6 @@ async def close(ctx: JobContext) -> None:
             return
         if state == "attention_needed" and not await repo.has_cut_page(conn, ctx.case_id):
             return  # no page of any file could be drawn: the expert is told so, not that it is ready
-        # the latest date printed anywhere in the bundle, known only now
-        await repo.set_date_anchor(conn, ctx.case_id, await latest_printed_date(conn, ctx.case_id))
         if await repo.one_pass_pending(conn, ctx.case_id) or await repo.unscanned_records(conn, ctx.case_id):
             return
         if await repo.pages_to_match(conn, ctx.case_id):
@@ -253,7 +251,6 @@ async def _extract_as_ready(
 
 async def process(ctx: JobContext, services: PipelineServices) -> None:
     """The bundle job with progressive readiness."""
-    ingest.ONE_PASS.set(False)
     async with ctx.transaction() as conn:
         await page_states.lock_bundle_revisions(conn)
         await repo.begin_own_run(conn, ctx.case_id)

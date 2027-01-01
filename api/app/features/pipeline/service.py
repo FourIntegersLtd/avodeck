@@ -60,7 +60,9 @@ from app.core.contracts.fact_dates import latest_printed_date
 from app.core.contracts.fact_flags import flag_for_recheck
 from app.core.contracts.fact_verifications import log_remaps
 from app.core.contracts.page_states import FailureReason
-from app.core.contracts.pipeline import PROCESS_BUNDLE, PROCESS_PAGES, transcription_purpose
+from app.core.contracts.pipeline import PROCESS_BUNDLE as PROCESS_BUNDLE
+from app.core.contracts.pipeline import PROCESS_PAGES as PROCESS_PAGES
+from app.core.contracts.pipeline import transcription_purpose
 from app.core.contracts.record_entries import RETRY_UNREAD
 from app.core.crypto import CaseCrypto
 from app.core.db import job_checkouts

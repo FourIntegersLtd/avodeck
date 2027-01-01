@@ -824,7 +824,6 @@ order by max(t.finished_at);
 | reprocess_opted_at / reprocess_opted_by | Who chose to have the pages read again with a newer model, and when (verified facts never change) |
 | request_draft | The email to the instructing party you opened and haven't yet said you sent, as you had it (encrypted); cleared when you say it was sent |
 | ready_told_at | When you were last told the bundle is ready, so the same pages are only announced once |
-| date_anchor | The latest date printed anywhere in the bundle, worked out once all of it has been read (`PIPELINE_PROGRESSIVE_READY`; added by 0174). Nothing reads it yet: two-digit years are read back from the day the bundle was received |
 | reopened_with_bundle | Another case on the same bundle read or extracted shared pages again and took this case out of `ready`; that job puts it back and clears this. Holds nothing about the other case (added by 0174) |
 
 ### processing_revisions
