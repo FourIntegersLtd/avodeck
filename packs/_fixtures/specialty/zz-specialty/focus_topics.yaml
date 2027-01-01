@@ -3,7 +3,16 @@ topics:
   - key: zz_alpha_topic
     label: zz.focus.alpha
     triggers: [zzalpha, "zz alpha pair"]
-    terms: [alphaterm, "alpha term pair", zz_alpha_word]
+    terms:
+      - alphaterm
+      - "alpha term pair"
+      - zz_alpha_word
+      - text: zzshared
+        strength: strong
+        auto: true
+        variants: [zzshard]
+        guards: {not_followed_by: [zznote], exact_only: true}
+        strength_conditions: {requires_nearby: [zzcount], requires_kind: [measurement]}
     abbreviations: [AZ, ZA]
     fact_kinds: [session, measurement]
     trigger_groups:
@@ -27,7 +36,7 @@ topics:
   - key: zz_beta_topic
     label: zz.focus.beta
     triggers: [zzbeta]
-    terms: [betaterm, "beta term pair"]
+    terms: [betaterm, "beta term pair", {text: zzshared, strength: weak}]
     abbreviations: [BZ]
     fact_kinds: [measurement]
   - key: zz_gamma_topic
