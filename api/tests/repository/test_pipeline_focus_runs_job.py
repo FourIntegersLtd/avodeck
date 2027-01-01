@@ -321,22 +321,20 @@ async def test_an_entry_that_cannot_be_asked_about_is_a_result_of_the_run(
 async def test_the_purge_of_a_case_takes_its_runs_and_nothing_else_can(
     h: Any, admin: psycopg.Connection, seed: Seed, worker_dsn: str
 ) -> None:
-    """On pages with no page version: the purge order of those arrives with P1c."""
-    entry, page = await Dated(admin, seed, h).entry("zz zzclear")
-    freeze(admin, h)
+    [(entry, text)] = (await seeded(admin, seed, h, 1)).items()
     await run(h)
     job, batch = seed.job(h.case_id, kind="read_focus_entries"), uuid.uuid4()
     async with h.worker_db.job(h.case_id) as conn:
         again = await focus_runs.open_run(conn, h.case_id, a_config(admin, h), job_id=job, waiting=[entry])
-    put_read(admin, again, entry, job, batch, "read", "clear", None)
+    put_read(admin, again, entry, job, batch, "read", "clear", text)
     admin.execute("update app.focus_ai_reads set job_id = %s where entry_id = %s", (job, entry))
     async with h.worker_db.job(h.case_id) as conn:
         await focus_runs.record(conn, h.case_id, again, job, [entry], batch)
     old, new = results(admin, h)
-    assert new["supersedes_id"] == old["id"], "control: one result points at another"
+    assert new["supersedes_id"] == old["id"] and old["text_version_id"] == text, "control: what the rows point at"
     for query, key in (
         ("delete from app.focus_versions where case_id = %s", h.case_id),
-        ("delete from app.pages where id = %s", page),
+        ("delete from app.page_text_versions where id = %s", text),
     ):
         with pytest.raises(psycopg.Error), admin.transaction():
             admin.execute(query, (key,))

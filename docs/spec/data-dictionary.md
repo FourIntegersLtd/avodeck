@@ -747,7 +747,9 @@ A joint expert is one with two or more current instructing parties; no separate 
 | status | asking (a job is asking about it now, or died while it did), read (it was answered), not_read (there was no usable answer), not_eligible (it cannot be asked about) or stale (the page's words changed while it was asked). Only a read entry counts as covered |
 | not_eligible_reason | Why it cannot be asked about: no words, or too long |
 | page_id / text_version_id | The page, and the version of its words the question was asked about |
-| grade | clear (it bears on an issue), may (it could) or none. The first two add a find to `entry_focus_raises`; "none" is kept as a record, never shown, and lowers nothing. Empty when not read |
+| grade | The strongest of the issue grades: clear (it bears on an issue), may (it could), cannot_assess (the AI could not tell for an issue) or none. The first two add a find to `entry_focus_raises`; "none" is kept as a record, never shown, and lowers nothing. Empty when not read |
+| issue_results | One item for each confirmed issue: its id, grade, reason key and the ids of the words the answer rests on (ids only, never text). Empty when not read |
+| assessed_word_ids | The ids of every word the entry was asked about with |
 | reason_key | A short key from the pack's closed list saying why; empty for none and when not read |
 | word_ids | The ids of the entry's own words the answer rests on (ids only, never text) |
 | model_id / prompt_version | The model that answered, and its instructions' version |
@@ -761,7 +763,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | sorted_at | When the sort this job follows finished |
 | first_ai_answer_at | When this job stored its first answer; empty if it stored none |
 | screened_at | When this job ended with every entry it is for answered, out of tries or with no words; empty otherwise |
-| core_graded_at | When grading of the must-read entries finished. Always empty: that grading does not exist yet |
+| core_graded_at | When every must-read entry already owed its page a read, written with `screened_at`; empty otherwise, and when there are none. The AI does not grade these |
 | created_at | When the row was written |
 
 ### focus_batch_usage
@@ -1583,7 +1585,8 @@ Switching it off deletes nothing: confirmed focus versions, scores and spot chec
 | Field | In plain words |
 |---|---|
 | initialised_at | When every page first had a picture version |
-| reconciled_at | When the obligations were last complete; empty means not |
+| reconciled_at | When the obligations were last complete; empty means not. A run empties it as it starts |
+| reconciled_job_id | The job that completed them, if any. That job ends just after, and its own end does not put the ledger in doubt; the end of any other run does. Empty while the case is not reconciled |
 | pages_total / pages_versioned / pages_reconciled | How many pages, and how many are done |
 | updated_at | When this last changed |
 
@@ -1609,7 +1612,7 @@ Switching it off deletes nothing: confirmed focus versions, scores and spot chec
 |---|---|
 | run_id / entry_id / page_id | Which run got this answer, and about what |
 | text_version_id | Which reading of the page's words the answer was about; empty when the page had none yet |
-| status / grade / reason_key / word_ids | The answer, as in `focus_ai_reads`. Content |
+| status / grade / reason_key / word_ids / issue_results / assessed_word_ids | The answer, as in `focus_ai_reads`. Content |
 | batch_id / model_id | Which request got the answer, and which model gave it |
 | supersedes_id | The earlier answer about the same entry that this one takes over from; that one is not changed. Reading a page again gives its entries new ids, so an answer about earlier words is also superseded when its `text_version_id` is (`page_text_versions.superseded_at`) |
 

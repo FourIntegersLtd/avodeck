@@ -1,21 +1,31 @@
 {
-  "about": "Made by hand for the tests; no model produced it. Entries of two or more made-up words, reasons of the fixture pack.",
+  "about": "Made by hand for the tests; no model produced it. Entries of two or more made-up words, one issue, reasons of the fixture pack.",
   "answer": {
-    "entries": [
+    "results": [
       {
         "entry": "e1",
-        "grade": "clear",
-        "reason": "zz_not_a_reason",
-        "word_ids": [
-          "w1",
-          "w2"
+        "issue_results": [
+          {
+            "issue": "i1",
+            "grade": "clear",
+            "reason": "zz_not_a_reason",
+            "spans": [
+              {
+                "from": "w1",
+                "to": "w2"
+              }
+            ]
+          }
         ]
       },
       {
         "entry": "e2",
-        "grade": "none",
-        "reason": null,
-        "word_ids": []
+        "issue_results": [
+          {
+            "issue": "i1",
+            "grade": "none"
+          }
+        ]
       }
     ]
   }

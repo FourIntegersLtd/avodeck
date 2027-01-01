@@ -1,12 +1,15 @@
 {
-  "about": "Made by hand for the tests; no model produced it. Entries of two or more made-up words, reasons of the fixture pack.",
+  "about": "Made by hand for the tests; no model produced it. Entries of two or more made-up words, one issue, reasons of the fixture pack.",
   "answer": {
-    "entries": [
+    "results": [
       {
         "entry": "e2",
-        "grade": "none",
-        "reason": null,
-        "word_ids": []
+        "issue_results": [
+          {
+            "issue": "i1",
+            "grade": "none"
+          }
+        ]
       }
     ]
   }
