@@ -33,11 +33,11 @@ from tests.support.seed import Seed
 pytestmark = pytest.mark.anyio
 COLUMNS = (
     "case_id", "job_id", "stage", "attempt", "pages", "ms", "slowest_page_ms", "model_calls", "input_tokens",
-    "output_tokens", "outcome", "started_at", "finished_at",
+    "output_tokens", "outcome", "started_at", "finished_at", "first_page_ms", "last_page_ms",
 )  # fmt: skip
 INSERT = (
     f"insert into app.stage_timings ({', '.join(COLUMNS)}) values (%(case)s, %(job)s, %(stage)s, 1, 10, 1000, 200,"
-    " 2, 300, 40, %(outcome)s, now() - interval '1 second', now())"
+    " 2, 300, 40, %(outcome)s, now() - interval '1 second', now(), null, null)"
 )
 
 
