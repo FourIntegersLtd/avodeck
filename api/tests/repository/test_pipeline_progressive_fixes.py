@@ -51,7 +51,7 @@ async def test_a_pause_while_reading_sends_no_page_past_the_unread_one(world: Op
 
         w.ocr.before = busy
         await w.run(scanned_pdf(3))
-        assert "done" not in w.statuses.values(), w.statuses
+        assert "paused" in w.statuses.values(), w.statuses
         assert w.model.asked(3) == 0
 
 
