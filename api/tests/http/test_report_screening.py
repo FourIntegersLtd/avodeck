@@ -102,18 +102,20 @@ class Screen:
         if no not in self.sources:
             source = self._one(
                 "insert into app.page_source_versions (case_id, page_id, source_event)"
-                " values (%s, %s, 'zz:1') returning id",
+                " values (%s, %s, %s) returning id",
                 self.w.case,
                 self.page(no),
+                f"zz:{uuid.uuid4()}",
             )
             self.sources[no] = source
             self.texts[no] = self._one(
                 "insert into app.page_text_versions (case_id, page_id, source_version_id, words_fingerprint,"
-                " word_count, source_event) values (%s, %s, %s, %s, 0, 'zz:1') returning id",
+                " word_count, source_event) values (%s, %s, %s, %s, 0, %s) returning id",
                 self.w.case,
                 self.page(no),
                 source,
                 bytes(32),
+                f"zz:{uuid.uuid4()}",
             )
         return self.sources[no]
 
@@ -472,7 +474,7 @@ async def test_a_may_page_set_aside_is_not_listed(
     screen.grade(run, 3, "may")
     admin.execute("update app.pages set quarantined = true where id = %s", (screen.page(3),))
 
-    assert not any("did not open" in line for line in await lines(client_for, worker_db, screen.w))
+    assert not any("possibly linked" in line for line in await lines(client_for, worker_db, screen.w))
 
 
 @pytest.mark.usefixtures("obligations_on")
