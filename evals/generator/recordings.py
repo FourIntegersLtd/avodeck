@@ -46,6 +46,7 @@ from app.core.pdf import embedded_words, split_pages  # noqa: E402
 BUNDLE = "bundles/synthetic-mrs-a"
 PAGE_W, PAGE_H = 595.2756 / 72, 841.8898 / 72
 RETRY_AT, BAD_TWICE_AT = 113, 701                 # planted retry and wrong-twice pages
+OFFLINE_PAGES = (54, 330, 461, 687, 864)           # typed pages in the offline subset; slice A's tests name them
 AVAILABILITY = {"sent_to_gp": "sent_to_clinician"}      # generator label -> T-07b kind
 FIELD_ALIASES = {"clinician": "clinician_name"}
 
@@ -102,20 +103,33 @@ def ocr_words(page: int, source_pdf: bytes, drawn: list[dict], info: dict) -> li
     return out
 
 
-def find_run(words: list[tuple[str, str]], text: str) -> list[str] | None:
-    """The shortest unbroken run of words whose atoms hold `text`'s atoms in order."""
+def find_runs(words: list[tuple[str, str]], text: str) -> list[list[str]]:
+    """Each shortest unbroken run of words whose atoms hold `text`'s atoms in order."""
     needle = provenance.atoms(text)
     if not needle:
-        return None
+        return []
     flat, owner = [], []
     for i, (_, t) in enumerate(words):
         for a in provenance.atoms(t):
             flat.append(a)
             owner.append(i)
-    for s in range(len(flat) - len(needle) + 1):
-        if flat[s:s + len(needle)] == needle:
-            return [words[i][0] for i in range(owner[s], owner[s + len(needle) - 1] + 1)]
-    return None
+    return [[words[i][0] for i in range(owner[s], owner[s + len(needle) - 1] + 1)]
+            for s in range(len(flat) - len(needle) + 1) if flat[s:s + len(needle)] == needle]
+
+
+def find_run(words: list[tuple[str, str]], text: str) -> list[str] | None:
+    return next(iter(find_runs(words, text)), None)
+
+
+def cite(words: list[tuple[str, str]], value: str, quote: str, struck: frozenset | set, used: list) -> list[str] | None:
+    """The fact's own printing of `value`: at the end of its quote where the quote is printed, never a
+    crossed-out one or one an equal fact already cites while another is left."""
+    runs = find_runs(words, value)
+    inside = [run for around in find_runs(words, quote) for run in reversed(runs) if set(run) <= set(around)]
+    ordered = sorted(inside + runs, key=lambda run: (not struck.isdisjoint(run), run in used))    # keeps order
+    if ordered:
+        used.append(ordered[0])
+    return ordered[0] if ordered else None
 
 
 class Stats(dict):
@@ -139,13 +153,15 @@ def entries_from_facts(facts: list[dict], words: list[tuple[str, str]], entry_ki
 
 
 def t07b_output(row: dict, words: list[tuple[str, str]], kinds: dict, stats: Stats, source: str | None,
-                entry_kinds: frozenset = frozenset()) -> dict:
+                entry_kinds: frozenset = frozenset(), struck: frozenset | set = frozenset()) -> dict:
     """The ideal T-07b answer; `source` is the specialty pack's source key for the page."""
     facts = []
+    used: dict[tuple, list] = {}                       # printings each kind and value already cites
     for f in row.get("facts", []):
-        value, ids = f["value"], find_run(words, f["value"])
+        value, quote = f["value"], f["quote"]
+        ids = cite(words, value, quote, struck, used.setdefault((f["kind"], value), []))
         if ids is None:
-            value, ids = f["quote"], find_run(words, f["quote"])
+            value, ids = quote, cite(words, quote, quote, struck, used.setdefault((f["kind"], quote), []))
             stats.bump("fact_value_from_quote" if ids else "fact_not_on_page")
         if ids is None:
             continue
@@ -267,7 +283,7 @@ def main():
             pairs = [(w["id"], w["text"]) for w in words]
             subject = page_subject(pairs)
             output = t07b_output(row, pairs, kinds, stats, source_keys.get(number) if name == "records" else None,
-                                 entry_kinds)
+                                 entry_kinds, {w["id"] for w in words if w["struck"]})
             stats["facts"] = stats.get("facts", 0) + len(output["facts"])
             page_data[number] = {"info": info, "pdf": pdf, "words": words, "pairs": pairs, "subject": subject,
                                  "output": output}
@@ -338,7 +354,7 @@ def write_fixtures(root: Path, page_data: dict, manifest: dict, rec_root: Path, 
         want.append(next(r["page"] for r in rows if pick(r)))
     dup = next(r for r in rows if r["duplicate_of_page"] and by[r["duplicate_of_page"]]["text_source"] == "embedded")
     want += [dup["page"], dup["duplicate_of_page"]]
-    want += [r["page"] for r in rows if r["text_source"] == "embedded" and r["facts"]][::25]
+    want += OFFLINE_PAGES
     chosen: list[int] = []
     for n in want:
         if n not in chosen and len(chosen) < 20:

@@ -11,8 +11,98 @@
         "output": {
           "actions_requested_of_clinician": [],
           "availability_evidence": [],
-          "entries": [],
-          "facts": [],
+          "entries": [
+            {
+              "author_role": null,
+              "first_word_id": "p1w46",
+              "kind": "result",
+              "last_word_id": "p1w47",
+              "specialty": null
+            },
+            {
+              "author_role": null,
+              "first_word_id": "p1w52",
+              "kind": "result",
+              "last_word_id": "p1w53",
+              "specialty": null
+            },
+            {
+              "author_role": null,
+              "first_word_id": "p1w58",
+              "kind": "result",
+              "last_word_id": "p1w59",
+              "specialty": null
+            },
+            {
+              "author_role": null,
+              "first_word_id": "p1w64",
+              "kind": "result",
+              "last_word_id": "p1w65",
+              "specialty": null
+            }
+          ],
+          "facts": [
+            {
+              "clinician_role": null,
+              "fields": {
+                "date": "2021-06-08",
+                "flag": "",
+                "reference_range": "115 - 165",
+                "test": "Haemoglobin"
+              },
+              "kind": "result",
+              "value": "124 g/L",
+              "word_ids": [
+                "p1w46",
+                "p1w47"
+              ]
+            },
+            {
+              "clinician_role": null,
+              "fields": {
+                "date": "2021-06-08",
+                "flag": "",
+                "reference_range": "13 - 150",
+                "test": "Ferritin"
+              },
+              "kind": "result",
+              "value": "31 ug/L",
+              "word_ids": [
+                "p1w52",
+                "p1w53"
+              ]
+            },
+            {
+              "clinician_role": null,
+              "fields": {
+                "date": "2021-06-08",
+                "flag": "",
+                "reference_range": "0.27 - 4.2",
+                "test": "TSH"
+              },
+              "kind": "result",
+              "value": "2.6 mU/L",
+              "word_ids": [
+                "p1w58",
+                "p1w59"
+              ]
+            },
+            {
+              "clinician_role": null,
+              "fields": {
+                "date": "2021-06-08",
+                "flag": "",
+                "reference_range": "< 5.0",
+                "test": "Cholesterol"
+              },
+              "kind": "result",
+              "value": "4.8 mmol/L",
+              "word_ids": [
+                "p1w64",
+                "p1w65"
+              ]
+            }
+          ],
           "printed_dates": [
             "2021-06-07",
             "2021-06-08"
@@ -20,7 +110,7 @@
           "references_out": [],
           "source_type": "results"
         },
-        "output_tokens": 48
+        "output_tokens": 352
       }
     ]
   }

@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import math
 import random
-from datetime import date, timedelta
+import re
+from datetime import date, datetime, timedelta
 
 from PIL import Image, ImageDraw, ImageFont
 from reportlab.lib.units import mm
@@ -49,6 +50,21 @@ def _label(d, trust, title):
 
 
 # ============================================================ GP referral documents (typed, born-digital or scanned)
+def _summary_facts(d: Doc, title: str, row: str):
+    """The facts one row of an attached patient summary prints."""
+    dated = re.search(r"\d{2}-[A-Z][a-z]{2}-\d{4}", row)
+    when = datetime.strptime(dated[0], "%d-%b-%Y").date() if dated else None
+    if title == "Current medication":
+        drug, dose = row.split(" - ")
+        d.fact("prescription", drug, dose=dose)
+    elif title == "Recent results":
+        for test, value, flag in re.findall(r"([A-Za-z]+) (\d+ \S+) \((\w)\)", row):
+            d.fact("result", value, quote=f"{test} {value}", event_date=when, test=test, flag=flag)
+    elif title == "Recent values":
+        finding, value = re.match(r"(Body weight|BP) ([\d./]+(?: kg)?)", row).groups()
+        d.fact("examination", value, quote=f"{finding} {value}", event_date=when, finding=finding)
+
+
 def ers_document(doc_id, *, kind, sent: date, sender, service, body, summary=True, ubrn=None):
     """An e-Referral Service style referral or A&G request letter generated from the GP system."""
     d = Doc(doc_id, "referral", margin_l=18 * mm, margin_r=18 * mm)
@@ -84,8 +100,7 @@ def ers_document(doc_id, *, kind, sent: date, sender, service, body, summary=Tru
             d.text(d.ml, title, "Sans-B", 10, lead=14)
             for row in rows:
                 d.text(d.ml + 5 * mm, row, "Sans", 9.5)
-                if "Ferritin 9" in row:
-                    d.fact("result", "9 ug/L", quote="Ferritin 9 ug/L", event_date="2024-02-14", test="Ferritin")
+                _summary_facts(d, title, row)
             d.y -= 6
     return d
 
@@ -158,7 +173,7 @@ def fluid_chart(day: date, seed: int, trust="Westvale University Hospitals"):
     hand_text(img, (80, y0 + 36 + 13 * 52 + 40), f"24h balance {tin - tout:+d} ml", rng, size=28, messy=0.5, hand=hand, ink=ink)
     pi = PageInfo(f"p2-fluid-{day.isoformat()}", 1, "hospital_notes")
     pi.printed_dates.append(day.isoformat())
-    pi.facts.append(Fact("examination", f"24h balance {tin - tout:+d} ml", f"+{tin - tout} ml", day.isoformat(), {"chart": "fluid", "handwritten": True}))
+    pi.facts.append(Fact("examination", f"24h balance {tin - tout:+d} ml", f"24h balance {tin - tout:+d} ml", day.isoformat(), {"chart": "fluid", "handwritten": True}))
     return img, pi
 
 
@@ -217,11 +232,12 @@ def ctg_strip(day: date, seed: int, page_no: int):
             pts.append((x, y))
         d.line(pts, fill=(30, 30, 30), width=2)
     ink = rng.choice(INKS)
-    hand_text(img, (80, 820), rng.choice(["Reactive. Baseline 140, variability >5, accels present, no decels",
-                                          "Normal CTG. MW to review hourly", "Contractions 3:10. FH normal"]), rng, size=28, messy=0.6, ink=ink)
+    comment = rng.choice(["Reactive. Baseline 140, variability >5, accels present, no decels",
+                          "Normal CTG. MW to review hourly", "Contractions 3:10. FH normal"])
+    hand_text(img, (80, 820), comment, rng, size=28, messy=0.6, ink=ink)
     pi = PageInfo(f"p2-ctg-{day.isoformat()}-{page_no}", 1, "hospital_notes")
     pi.printed_dates.append(day.isoformat())
-    pi.facts.append(Fact("examination", "CTG baseline 140", "Baseline 140", day.isoformat(), {"chart": "ctg", "handwritten": True}))
+    pi.facts.append(Fact("examination", comment, comment, day.isoformat(), {"chart": "ctg", "handwritten": True}))
     return img, pi
 
 
@@ -307,6 +323,8 @@ def inpatient_2024():
         for g in gl:
             eras.text(eras.ml + 5 * mm, f"[ x ]  {g}    Achieved: Y   Initials: {R.choice(['LH', 'KT', 'MO'])}", "Sans", 9.5)
         eras.y -= 6
+    eras.pages[0].facts.append(Fact("letter", "ENHANCED RECOVERY PATHWAY - COLORECTAL SURGERY",
+                                    "ENHANCED RECOVERY PATHWAY - COLORECTAL SURGERY", adm.isoformat(), {"form": True}))
     out.append((eras, "scan", "p2"))
     for i, (wt, dd) in enumerate([("9.2", date(2024, 10, 1))]):
         pass
@@ -318,6 +336,11 @@ def inpatient_2024():
         iron.text(iron.ml, k, "Sans-B", 10, advance=False)
         iron.text(iron.ml + 40 * mm, v, "Sans", 10, lead=16)
     iron.fact("prescription", "Ferric carboxymaltose 1000 mg", event_date=date(2024, 10, 11))
+    iron.fact("result", "109 g/L", quote="Pre Hb 109 g/L", event_date=date(2024, 10, 11), test="Hb")
+    for finding, value, quote in [("Weight", "60.9 kg", "Weight 60.9 kg"), ("Blood pressure", "124/76", "Pre BP 124/76"),
+                                  ("Heart rate", "78", "HR 78"), ("Blood pressure", "120/74", "post BP 120/74"),
+                                  ("Heart rate", "76", "HR 76")]:
+        iron.fact("examination", value, quote=quote, event_date=date(2024, 10, 11), finding=finding)
     iron.printed_date(date(2024, 10, 11))
     out.append((iron, "scan", "p2"))
     out.append((westvale_path("p2-path-postop-d1", collected=date(2024, 10, 22), reported=date(2024, 10, 22), lab_no="WL24-998901",
@@ -366,6 +389,8 @@ def oncology_detail():
         bsa = round(math.sqrt(ht * wt / 3600), 2)
         rx.text(rx.ml, f"Height {ht} cm   Weight {wt} kg   BSA {bsa} m2   Dose banding applied", "Sans", 9.5, lead=18)
         rx.printed_date(dd)
+        for finding, value in [("Height", f"{ht} cm"), ("Weight", f"{wt} kg"), ("BSA", f"{bsa} m2")]:
+            rx.fact("examination", value, quote=f"{finding} {value}", event_date=dd, finding=finding)
         for drug, dose, route, days in [("Oxaliplatin", f"{round(130 * bsa)} mg", "IV over 2 hours", "Day 1"),
                                         ("Capecitabine", f"{round(1000 * bsa / 50) * 50} mg twice daily", "Oral", "Days 1-14"),
                                         ("Ondansetron", "8 mg twice daily", "Oral", "Days 1-3"), ("Dexamethasone", "8 mg", "Oral", "Day 1")]:
@@ -442,6 +467,7 @@ def oncology_detail():
         hna.text(hna.ml + 80 * mm, f"{score}/10", "Sans-B", 10, lead=16)
     hna.para(hna.ml, "Care plan: Macmillan benefits advisor; psychological support offered; fatigue management leaflet.",
              W - hna.ml - hna.mr, "Sans", 10)
+    hna.fact("letter", "HOLISTIC NEEDS ASSESSMENT - CONCERNS CHECKLIST", event_date=date(2024, 11, 12), form=True)
     out.append((hna, None, "p2"))
     return out
 
