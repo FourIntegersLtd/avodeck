@@ -2018,7 +2018,7 @@ async def process_bundle(ctx: JobContext) -> None:
     sort and to run the tail (ADR 0038)."""
     services = current()
     async with ctx.transaction() as conn:
-        await review_reconcile.started(conn, ctx.case_id, ctx.job_id)
+        await review_reconcile.started(conn, ctx.case_id)
         state = await repo.run_state(conn, ctx.job_id)
     if state is not None:
         cap_checkouts(ctx, services)  # a run exists: this job is a batch-mode parent
@@ -2156,7 +2156,7 @@ async def reprocess_case(ctx: JobContext) -> None:
     await _hold_for_run(ctx)
     services = current()
     async with ctx.transaction() as conn:
-        await review_reconcile.started(conn, ctx.case_id, ctx.job_id)
+        await review_reconcile.started(conn, ctx.case_id)
         await repo.reset_for_reprocess(conn, ctx.case_id)
     await ctx.progress(40, step="sort")
     await _sort(ctx, services)
@@ -2172,7 +2172,7 @@ async def retry_unread_pages(ctx: JobContext) -> None:
     await _hold_for_run(ctx)
     services = current()
     async with ctx.transaction() as conn:
-        await review_reconcile.started(conn, ctx.case_id, ctx.job_id)
+        await review_reconcile.started(conn, ctx.case_id)
         await repo.reset_unread(conn, ctx.case_id, ctx.job_id)
     await ctx.progress(40, step="sort")
     await _sort(ctx, services)
@@ -2188,7 +2188,7 @@ async def extract_entries(ctx: JobContext) -> None:
     await _hold_for_run(ctx)
     services = current()
     async with ctx.transaction() as conn:
-        await review_reconcile.started(conn, ctx.case_id, ctx.job_id)
+        await review_reconcile.started(conn, ctx.case_id)
         waiting = await repo.pages_to_read_entries(conn, ctx.case_id)
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
         who = await services.identity(conn, ctx.case_id)

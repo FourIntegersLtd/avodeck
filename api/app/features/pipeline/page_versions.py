@@ -9,7 +9,7 @@ open obligations to it (`review_obligations.carry_to_new_version`) in the same t
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from psycopg import AsyncConnection
@@ -36,6 +36,13 @@ class TextVersion:
     id: uuid.UUID
     words_fingerprint: bytes
     source_event: str
+
+
+async def lock_pages(conn: AsyncConnection, page_ids: Iterable[uuid.UUID]) -> None:
+    """Until the transaction ends, no one else writes a version of these pages, so what is read of them and the
+    versions it is tied to are of one moment. Name them in page order, as every other holder of several takes them."""
+    for page_id in dict.fromkeys(page_ids):
+        await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"page_versions:{page_id}",))
 
 
 async def current_source(conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID) -> SourceVersion | None:
@@ -83,7 +90,7 @@ async def new_source_version(
 ) -> uuid.UUID | None:
     """The page's picture is this one now. The current version is kept when it is the same picture (`force`: a new
     version even so). None when another case holds the page's versions."""
-    await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"page_versions:{page_id}",))
+    await lock_pages(conn, [page_id])
     current = await current_source(conn, case_id, page_id)
     if (
         not force
@@ -127,6 +134,7 @@ async def new_text_version(
     crypto: CaseCrypto,
 ) -> uuid.UUID | None:
     """The page's words are these now, read from its current picture."""
+    await lock_pages(conn, [page_id])
     source = await ensure_source(conn, case_id, page_id, f"reconcile:{event}")
     if source is None:
         return None

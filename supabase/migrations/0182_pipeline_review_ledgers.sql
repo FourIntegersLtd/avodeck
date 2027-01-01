@@ -3,8 +3,7 @@
 -- * `case_review_ledgers`: written only by the worker's reconciliation. A missing row, or no `reconciled_at`, means
 --   "not reconciled", never "nothing to read". `reconciled_job_id` is the job that reconciled: it reconciles as its
 --   last step, so it always ends after `reconciled_at`, and that end alone does not count as a run since. Every other
---   job does. A job takes its own id off when it starts again, so an attempt that changes pages and does not get to
---   reconcile counts like any other run.
+--   job does. A run empties both as it starts, so one that stops half-way leaves the case not reconciled.
 -- * `focus_ai_reads` gains `not_eligible` (with why) and `stale`: an answer about words that changed while the model
 --   was asked keeps its grade for history but is never a read. A claim is the row itself (0164), so the one
 --   `text_version_id` covers both.

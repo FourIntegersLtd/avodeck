@@ -5,10 +5,11 @@ Writes the obligations that need no AI: `core` for each entry the expert reads i
 the pack always shows, `core_reason`), and `processing_exception` for a wordless entry, a page whose reading failed and
 a page whose entries could not be listed. It also moves obligations to the kept page of a confirmed copy.
 
-The ledger is reconciled only when every page has a current source version, every page read has a current text version
-and, with focused review on, the expert has set the period. Never when in doubt. It names the job that reconciled,
-whose own end is no reason to doubt it: a job that starts again takes its name off first (`started`), so what an
-earlier attempt reconciled never speaks for pages a later one changed. Ids and counts only (rule 6).
+The ledger is reconciled only when every file is split into pages, every page has a current source version, every page
+has its words, a current text version and was searched for entries (or failed to be), no other run is under way and,
+with focused review on, the expert has set the period. Never when in doubt. A run takes the mark off as it
+starts (`started`), so a run that stops half-way leaves none. It names the job that reconciled, whose own end comes
+after and is no reason to doubt it. Ids and counts only (rule 6).
 """
 
 from __future__ import annotations
@@ -20,16 +21,20 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from app.core.contracts.focus import core_reason, on_for_case, version_settings
+from app.core.contracts.set_aside import set_aside_sql
 from app.core.crypto import CaseCrypto
-from app.features.pipeline import focus, focus_repo, page_versions, review_obligations
+from app.features.pipeline import focus, focus_repo, page_versions, repo, review_obligations
 
 # The pages of the case's bundle that this case holds: its own picture, or no picture yet. A page cut in two is left
 # out once its halves have versions.
+_RUNS = ("process_bundle", "process_pages", "reprocess_case", "retry_unread_pages", "extract_entries")
 _PAGES = (
     "select p.id, p.text_source is not null, p.unreadable, p.rotation, p.straightened, a.read_failure,"
     " a.entries_failed_at is not null,"
     " p.image_path is null or split_part(p.image_path, '/', 2) = %(case)s::text,"
-    " case when a.duplicate_status = 'confirmed' then p.duplicate_of_page_id end"
+    " case when a.duplicate_status = 'confirmed' then p.duplicate_of_page_id end,"
+    f" {set_aside_sql('p')} or (a.extracted_at is not null"
+    " and (a.entries_extracted_at is not null or a.entries_failed_at is not null))"
     " from app.pages p left join app.page_analysis a on a.page_id = p.id"
     " where p.bundle_id = (select bundle_id from app.cases where id = %(case)s) and not p.quarantined"
     " and not exists (select 1 from app.documents d join app.pages h on h.document_id = d.id"
@@ -49,13 +54,15 @@ class _Page:
     entries_failed: bool
     ours: bool
     copy_of: uuid.UUID | None
+    searched: bool | None  # for entries, or set aside, so that nothing is looked for on it
 
 
-async def started(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID) -> None:
-    """This job runs (again) and may change pages: until it reconciles, its end counts like any other run's."""
+async def started(conn: AsyncConnection, case_id: uuid.UUID) -> None:
+    """A run starts (again) and may change pages: the case is not reconciled until a job reconciles it."""
     await conn.execute(
-        "update app.case_review_ledgers set reconciled_job_id = null where case_id = %s and reconciled_job_id = %s",
-        (case_id, job_id),
+        "update app.case_review_ledgers set reconciled_at = null, reconciled_job_id = null"
+        " where case_id = %s and reconciled_at is not null",
+        (case_id,),
     )
 
 
@@ -101,11 +108,31 @@ async def reconcile(
         if page.copy_of is not None and page.copy_of in versions:
             await review_obligations.transfer_duplicate(conn, case_id, page.id, page.copy_of)
     done = sum(
-        1 for p in pages if p.id in versions and (versions[p.id][1] is not None or (not p.has_words and p.unreadable))
+        1
+        for p in pages
+        if p.id in versions
+        and (
+            (p.has_words and versions[p.id][1] is not None and (p.searched or p.read_failure))
+            or (not p.has_words and p.unreadable)
+        )
     )
-    await _record(
-        conn, case_id, total=len(pages), versioned=len(versions), done=done, core_known=core_known, job_id=job_id
+    known = core_known and not await _unfinished(conn, case_id, job_id)
+    await _record(conn, case_id, total=len(pages), versioned=len(versions), done=done, known=known, job_id=job_id)
+
+
+async def _unfinished(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | None) -> bool:
+    """Whether pages are still to come or to change: a file not split yet, or a run reading pages beside this job
+    (ADR 0038). One that is queued or paused takes the mark off when it starts, and what it left undone shows on the
+    pages."""
+    if await repo.clean_unsplit(conn, case_id):
+        return True
+    cur = await conn.execute(
+        "select exists (select 1 from app.jobs where case_id = %s and kind = any(%s)"
+        " and status = 'running' and id is distinct from %s)",
+        (case_id, list(_RUNS), job_id),
     )
+    row = await cur.fetchone()
+    return bool(row and row[0])
 
 
 async def _splits(conn: AsyncConnection, case_id: uuid.UUID) -> None:
@@ -232,13 +259,12 @@ async def _record(
     total: int,
     versioned: int,
     done: int,
-    core_known: bool,
+    known: bool,
     job_id: uuid.UUID | None,
 ) -> None:
     """The ledger row. Written only when something in it changes, or when a job other than the one it names has
-    finished since it was reconciled or is the run reconciling now, which will. `compare_copies` is the job that only
-    reconciles, so its end is no such reason."""
-    reconciled = core_known and done == total
+    finished since it was reconciled. `compare_copies` is the job that only reconciles, so its end is no such reason."""
+    reconciled = known and done == total
     await conn.execute(
         "insert into app.case_review_ledgers as l (case_id, initialised_at, reconciled_at, reconciled_job_id,"
         " pages_total, pages_versioned, pages_reconciled)"
@@ -255,8 +281,7 @@ async def _record(
         " or (l.pages_total, l.pages_versioned, l.pages_reconciled)"
         " is distinct from (excluded.pages_total, excluded.pages_versioned, excluded.pages_reconciled)"
         " or exists (select 1 from app.jobs j where j.case_id = l.case_id and j.kind <> 'compare_copies'"
-        " and j.id is distinct from l.reconciled_job_id"
-        " and (j.finished_at > l.reconciled_at or (%(reconciled)s and j.id = %(job)s::uuid)))",
+        " and j.id is distinct from l.reconciled_job_id and j.finished_at > l.reconciled_at)",
         {
             "case": case_id,
             "job": job_id,

@@ -330,7 +330,7 @@ async def run_of(
     here = not_set_aside_sql("p")
     cur = await conn.execute(
         f"select count(*) filter (where a.status = 'read' and {here}),"
-        f" count(*) filter (where a.grade in ('clear', 'may') and {here}),"
+        f" count(*) filter (where a.status = 'read' and a.grade in ('clear', 'may') and {here}),"
         " count(*) filter (where a.status = 'read'),"
         f" count(*) filter (where a.status is distinct from 'read' and {here})" + _ASKED_ABOUT,
         {"case": case_id, "version": focus_version_id},
