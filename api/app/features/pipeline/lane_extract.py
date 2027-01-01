@@ -361,6 +361,7 @@ class _Run:
         unresolved: list[UnresolvedRegion] = []
         asked: list[Candidate] = []
         refused = 0
+        unknown: list[sweep_ask.UnknownCitation] = []
         for batch in sweep.batches(found, self.config.sweep_batch_regions):
             text = sweep_ask.question(batch, page.plain)
             output = None
@@ -378,7 +379,8 @@ class _Run:
             pointed += answer.pointed
             unresolved += answer.unresolved
             refused += answer.refused
-        return sweep_ask.SweepAnswer(tuple(pointed), tuple(unresolved), refused), tuple(asked)
+            unknown += answer.unknown
+        return sweep_ask.SweepAnswer(tuple(pointed), tuple(unresolved), refused, tuple(unknown)), tuple(asked)
 
     # --- reading an answer --------------------------------------------------------------------------
 
@@ -397,14 +399,12 @@ class _Run:
             identifiers=page.identifiers,
         )
         if page.named:
-            kept: list[PointedFact] = []
-            faulted = 0  # removed as a name, but already refused a field or incomplete: still counted
-            for fact in result.facts:
-                if (named := _without_names(fact, page.named, self.rules)) is not None:
-                    kept.append(named)
-                elif fact.field_refused or fact.incomplete:
-                    faulted += 1
-            result = replace(result, facts=tuple(kept), refused_whole=result.refused_whole + faulted)
+            kept = (_without_names(fact, page.named, self.rules) for fact in result.facts)
+            result = replace(
+                result,
+                facts=tuple(fact for fact in kept if fact is not None),
+                offered=tuple(_named_count(o, page.named, self.rules) for o in result.offered),
+            )
         return answer_id, result
 
     def add(self, page: _Page, facts: Sequence[PointedFact]) -> None:
@@ -441,7 +441,7 @@ class _Run:
         recovered = 0
         swept_ids: list[str] = []
         codes: dict[str, None] = {}
-        offered = faulted = 0  # the lane's facts, and those refused, short of a refused field, or incomplete
+        tally: list[point.Offered] = []  # each fact the lane offered, once
         entries: list[Any] | None = None
         if raw is not None:
             page.answers.append(page.loaded.masked.restore({**raw, "facts": []}))
@@ -449,7 +449,7 @@ class _Run:
             entries = page.entries[-1][0]
             _, result = self.read(page, raw, lane)
             codes.update(dict.fromkeys(result.codes))
-            offered, faulted = len(raw.get("facts") or []) - result.crossed_whole, _faulted(result)
+            tally = list(result.offered)
             self.add(page, result.facts)
             raised = sweep.candidates(page.words, page.found, page.facts, self.pack, self.rules)
             unsettled = tuple(c for c in raised if not _said_empty(page, c))  # what is settled stays settled
@@ -466,11 +466,13 @@ class _Run:
                 if answer.pointed:
                     answer_id, swept = self.read(page, self.pointed_page(page, answer), lane)
                     codes.update(dict.fromkeys(swept.codes))
-                    offered += len(answer.pointed) - swept.crossed_whole
-                    faulted += _faulted(swept)
+                    _tally(tally, swept.offered)
                     swept_ids = [answer_id] if swept.facts else []
                     self.add(page, swept.facts)
                 recovered = len(page.facts) - held
+                codes.update(dict.fromkeys(u.code for u in answer.unknown))
+                where = {i: o.occurrence_id for o in page.found for i in o.word_ids}
+                _tally(tally, [_unusable(u, where) for u in answer.unknown])
                 left = sweep_ask.still_open(put, answer, page.words, page.found, page.facts, self.pack, self.rules)
                 left += _not_asked([c for c in asked if c not in put])
         else:  # with no answer the page's own words still say what may be on it
@@ -482,8 +484,8 @@ class _Run:
         kept = [{"word_ids": f.word_ids} for f in page.facts]
         outcome = lanes.LaneOutcome(
             lane=lane,
-            facts_sound=offered - faulted,
-            facts_faulted=faulted,
+            facts_sound=sum(o.sound for o in tally),
+            facts_faulted=sum(not o.sound for o in tally),
             coverage_reason=(
                 coverage.reason_for(ordered=page.loaded.ordered, struck=page.loaded.struck, kept=kept, entries=entries)
                 if result
@@ -1057,8 +1059,39 @@ def _of_this_reading(old: repo.HeldFact, texts: Mapping[str, str]) -> bool:
     )
 
 
-def _faulted(result: point.PointResult) -> int:
-    return result.refused_whole + sum(fact.field_refused or fact.incomplete for fact in result.facts)
+def _named_count(offered: point.Offered, named: frozenset[str], rules: Any) -> point.Offered:
+    """The count once names are taken out. A fact removed altogether keeps what it counted as."""
+    fact = None if offered.fact is None else _without_names(offered.fact, named, rules)
+    if fact is None:
+        return offered
+    return replace(offered, sound=not (fact.field_refused or fact.incomplete), fact=fact)
+
+
+def _unusable(answer: sweep_ask.UnknownCitation, where: Mapping[str, str]) -> point.Offered:
+    record = where.get(answer.record_anchor, answer.record_anchor)
+    return point.Offered(answer.kind, answer.word_ids, record, False)
+
+
+def _tally(tally: list[point.Offered], swept: Sequence[point.Offered]) -> None:
+    """Counts the sweep's facts into `tally`: one that is a fact already counted (same kind, and the same cited
+    words, or else one's words within the other's) takes its place, so each fact is counted once."""
+    replaced: set[int] = set()
+
+    def same(a: point.Offered, b: point.Offered) -> bool:
+        return a.kind == b.kind and a.words == b.words and bool(a.words or a.record == b.record)
+
+    def within(a: point.Offered, b: point.Offered) -> bool:
+        return a.kind == b.kind and bool(a.words and b.words) and (a.words <= b.words or b.words <= a.words)
+
+    for new in swept:
+        at = next((i for i, old in enumerate(tally) if same(old, new)), None)
+        if at is None:
+            at = next((i for i, old in enumerate(tally) if i not in replaced and within(old, new)), None)
+        if at is None:
+            at = len(tally)
+            tally.append(new)
+        tally[at] = new
+        replaced.add(at)
 
 
 def _without_names(fact: PointedFact, named: frozenset[str], rules: Any) -> PointedFact | None:

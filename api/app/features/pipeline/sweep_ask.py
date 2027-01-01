@@ -50,10 +50,21 @@ class PointedAnswer:
 
 
 @dataclass(frozen=True)
+class UnknownCitation:
+    """An answer that cites a word the page does not have: no fact is built from it, but it was offered."""
+
+    code: str
+    kind: str
+    word_ids: frozenset[str]  # the cited words the page does have
+    record_anchor: str
+
+
+@dataclass(frozen=True)
 class SweepAnswer:
     pointed: tuple[PointedAnswer, ...]
     unresolved: tuple[UnresolvedRegion, ...]
     refused: int  # answers about a region that was not asked
+    unknown: tuple[UnknownCitation, ...] = ()
 
 
 @cache
@@ -124,6 +135,22 @@ def _pointed(
     return PointedAnswer(str(answer["candidate_id"]), str(kind), str(entry), str(record), fields)
 
 
+def _unknown(
+    answer: Mapping[str, Any], fields_of: Mapping[str, Mapping[str, Any]], words: Mapping[str, PageWord]
+) -> UnknownCitation | None:
+    kind, entry, record = answer.get("kind"), answer.get("entry_anchor"), answer.get("record_anchor")
+    if kind not in fields_of:
+        return None
+    ids = [str(w) for f in answer.get("fields", []) for w in f["word_ids"]]
+    if any(w not in words for w in ids):
+        code = "unknown_word"
+    elif any(a is not None and a not in words for a in (entry, record)):
+        code = "anchor_not_offered"
+    else:
+        return None
+    return UnknownCitation(code, str(kind), frozenset(w for w in ids if w in words), str(record))
+
+
 def read_answer(
     output: Mapping[str, Any] | None, batch: Sequence[Candidate], words: Sequence[PageWord], pack: MergedPack
 ) -> SweepAnswer:
@@ -138,6 +165,7 @@ def read_answer(
     refused = sum(1 for a in answers if a.get("candidate_id") not in asked)
     pointed: list[PointedAnswer] = []
     unresolved: list[UnresolvedRegion] = []
+    unknown: dict[UnknownCitation, None] = {}
     for candidate in batch:
         mine = [a for a in answers if a.get("candidate_id") == candidate.candidate_id]
         said = {bool(a.get("has_fact")) for a in mine}
@@ -150,13 +178,14 @@ def read_answer(
             reason = "unreadable" if candidate.classes == ("low_confidence",) else "no_fact"
         else:
             read = [_pointed(a, candidate, fields_of, by_id) for a in mine]
+            unknown.update(dict.fromkeys(u for a in mine if (u := _unknown(a, fields_of, by_id))))
             usable = list(dict.fromkeys(r for r in read if isinstance(r, PointedAnswer)))
             pointed += usable
             if all(isinstance(r, PointedAnswer) for r in read):
                 continue
             reason = "struck" if "struck" in read else "not_asked"
         unresolved.append(UnresolvedRegion(candidate.word_ids, reason))
-    return SweepAnswer(tuple(pointed), tuple(unresolved), refused)
+    return SweepAnswer(tuple(pointed), tuple(unresolved), refused, tuple(unknown))
 
 
 def still_open(
