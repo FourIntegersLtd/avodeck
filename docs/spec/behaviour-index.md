@@ -117,7 +117,7 @@ One line per table, answering the behaviour questions in plain words: who owns i
 | `lint_issues` | E | Worker; named expert dismisses | Many | Recalculated on save; dismissals kept | Case deletion |
 | `opinion_lint_checks` | E | Named expert's lint request | One per opinion | Replaced on each lint request; stale once the text is saved again | Deleted with its opinion |
 | `report_versions` | F (table and lock trigger: Foundation) | Named expert builds, signs, serves | Many per case | Locked after signing (database refuses changes, 409 `locked`); withdrawn never deleted | Case deletion only |
-| `report_snapshots` | F | System at signing (F; G for a supplementary report or answers) | Several per signed version | Never change | Case deletion |
+| `report_snapshots` | F | System at signing (F; G for a supplementary report or answers) | Several per signed version. `screening_appendix` (focused review, flag `FOCUS_OBLIGATIONS`) is shown only once the version is served | Never change | Case deletion |
 | `report_paragraphs` | F | System at build (includes the generated `review_scope` appendix when the focus is confirmed and focused review is on for the case: flag `focus_filter` and the expert's choice) | Many | Locked with the version | Case deletion |
 | `citations` | F | System at build from opinions | Many | Snapshot of the fact; "changed since cited" check | Case deletion |
 | `report_servings` | F | Named expert | One per recipient | Never edited; corrections are new rows | Case deletion |
