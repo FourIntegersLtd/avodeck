@@ -389,13 +389,13 @@ function Titled({ lead, name }: { lead: string; name: string }) {
   );
 }
 
-/** The pages still to read (of the entries to read in full, or owed to the named expert), folded: the server links to at most the first fifty. */
+/** The pages the named expert still has to read, folded: the server links to at most the first fifty. */
 function PagesToRead({ caseId, result }: { caseId: string; result: Result }) {
   const locale = useLocale();
   const total = result.count.toLocaleString(locale);
   return (
     <details className="rp-fold">
-      <summary>{result.key === "obligations_read" ? w("check.obligation_pages", { total, count: result.count }) : w("check.pages_see", { total })}</summary>
+      <summary>{w("check.obligation_pages", { total, count: result.count })}</summary>
       <div className="av-stack">
         {result.count > result.fixes.length && <p>{w("check.pages_first", { shown: result.fixes.length, total })}</p>}
         <ul className="rp-pages" aria-label={w("check.pages_label")}>

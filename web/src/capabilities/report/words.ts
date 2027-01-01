@@ -157,7 +157,6 @@ const WORDS = {
   "check.explain.all_pages_read": "Every page still in the records must be read and readable (or typed in by you), and the records fully processed, before you sign.",
   "check.name.words_confirmed": "You have confirmed the words we use to sort your records",
   "check.explain.words_confirmed": "We unticked some suggested words that had been ticked for you. Your report still uses the old words until you confirm again. Choose “Check your issues”, tick the words you want, then confirm.",
-  "check.pages_see": "See the {{total}} pages still to read",
   "check.pages_left": "{{read}} of {{total}} pages read. {{left}} to go.",
   "check.pages_label": "Pages still to read",
   "check.pages_first": "These are the first {{shown}} of {{total}} pages. Read these, then check your report again to see the rest.",
