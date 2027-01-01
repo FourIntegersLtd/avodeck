@@ -18,7 +18,7 @@
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
-    "@fontsource/atkinson-hyperlegible": "^5.1.0",
+    "@fontsource/atkinson-hyperlegible": "^6.0.0",
     "@fontsource/ibm-plex-mono": "^5.1.0",
     "@noble/hashes": "1.8.0",
     "@radix-ui/react-collapsible": "1.2.2",
