@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import uuid
 from dataclasses import replace
 from typing import Any
@@ -81,6 +82,23 @@ async def test_two_workers_on_one_case_open_one_run(w: World) -> None:
     assert await status(w, a) == "finished_with_unread"
 
 
+@pytest.mark.parametrize("path", [("paused",), ("failed", "queued")])
+async def test_a_run_is_not_finished_while_another_of_its_jobs_waits_to_go_on(w: World, path: tuple[str, ...]) -> None:
+    """A job on hold, or one that failed and was queued again, goes on with its run."""
+    focus = focus_of(w)
+    first, second = running_job(w), running_job(w)
+    entry = uuid.uuid4()
+    run = await opened(w, config(focus), first, entry)
+    assert await opened(w, config(focus), second, entry) == run
+    for step in path:
+        w.admin.execute("update app.jobs set status = %s where id = %s", (step, second))
+    await ended(w, first)
+    stop(w, first)
+    assert await status(w, run) == "running"
+    w.admin.execute("update app.jobs set status = 'running' where id = %s", (second,))
+    assert await opened(w, config(focus), second, entry) == run
+
+
 @pytest.mark.parametrize(
     "changed",
     [{"model_id": "zz-other"}, {"prompt_version": "zz.2"}, {"pack_versions": {"jurisdiction": "zz@2"}}],
@@ -146,6 +164,41 @@ async def test_a_row_of_another_case_is_refused_by_the_key(
         )
     with pytest.raises(psycopg.errors.ForeignKeyViolation), admin.transaction():
         await opened(other, config(focus_of(w, 2)), running_job(other))
+
+
+@pytest.mark.parametrize("foreign", ["run_id", "text_version_id", "supersedes_id", "page_id"])
+async def test_a_result_names_nothing_of_another_case(
+    w: World, admin: psycopg.Connection, seed: Seed, worker_dsn: str, foreign: str
+) -> None:
+    other = make_world(admin, seed, worker_dsn)
+
+    async def row_of(world: World) -> dict[str, Any]:
+        page = world.pages[0]
+        text = admin.execute(
+            "insert into app.page_text_versions (case_id, page_id, source_version_id, words_fingerprint, word_count,"
+            " source_event) values (%s, %s, %s, %s, 1, 'zz:1') returning id",
+            (world.case_id, page, await world.version(page), os.urandom(32)),
+        ).fetchone()
+        assert text is not None
+        run = await opened(world, config(focus_of(world)), running_job(world))
+        return {"case_id": world.case_id, "run_id": run, "page_id": page, "text_version_id": text[0]}
+
+    def insert(row: dict[str, Any]) -> uuid.UUID:
+        made = admin.execute(
+            f"insert into app.focus_run_results ({', '.join(row)}, entry_id, batch_id, status)"  # noqa: S608
+            f" values ({', '.join(['%s'] * len(row))}, %s, %s, 'read') returning id",
+            (*row.values(), uuid.uuid4(), uuid.uuid4()),
+        ).fetchone()
+        assert made is not None
+        return uuid.UUID(str(made[0]))
+
+    mine, theirs = await row_of(w), await row_of(other)
+    theirs["supersedes_id"] = insert(theirs)
+    mine["supersedes_id"] = insert(mine)
+    insert(mine)
+    with pytest.raises(psycopg.Error) as refused, admin.transaction():
+        insert(mine | {foreign: theirs[foreign]})
+    assert refused.value.sqlstate in ("23503", "23514"), refused.value
 
 
 async def test_an_obligation_names_a_run_of_its_own_case_or_none(
