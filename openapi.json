@@ -39871,7 +39871,7 @@
     },
     "/v1/cases/{case_id}/process/retry": {
       "post": {
-        "description": "Try again: puts the case's failed processing jobs back on the queue (failed to queued). Finished\npages are never read again. Nothing failed is not an error: the answer is a count of 0.",
+        "description": "Try again: puts the case's failed processing jobs back on the queue (failed to queued). Finished\npages are never read again. Nothing failed is not an error: the answer is a count of 0. When the job screen 07\nshows is a stopped compare or reconcile, only that job goes back: an older failed one it never showed may read\npages again and cost money.",
         "operationId": "retry_processing_v1_cases__case_id__process_retry_post",
         "parameters": [
           {
