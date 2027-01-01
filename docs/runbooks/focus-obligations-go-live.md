@@ -227,7 +227,8 @@ Merge it only when all of these hold:
 - Before and after: 8 cases, 1,009 pages, 121 reads, no served version, no running job. The repair had nothing to do.
 - 2 of the 4 cases with pages are reconciled. The other 2 wait on a `process_bundle` job paused before this release, one by the cost guard and one cancelled. They were left alone, because going on with them costs money. Today's check decides for them.
 - `FOCUS_OBLIGATIONS=1` is set on all four services. 1 case has 44 pages to read again.
-- **Not done:** "Check my report" and signing on a live case with the flag on. It needs a signed-in expert. Until then step 7 does not hold.
+- P6a was merged at 23:13 UTC as `9131d1e6c` (PR #526), on the founder's word and before the first condition of step 7 was met (ADR 0051). Migrations `0188` and `0189` are applied, and `FOCUS_OBLIGATIONS` is deleted from the four services. The counts of reconciled and waiting cases did not change.
+- **Still owed:** "Check my report" and signing on a live case. It needs a signed-in expert.
 
 ## What cannot be undone
 
