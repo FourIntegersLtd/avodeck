@@ -34,15 +34,14 @@ def _call_cap(value: str) -> int:
 
 
 def _links(env: Mapping[str, str] | None) -> int:
-    """T-11 recall@10 with the cell's embedder (and reranker, if configured) against `links.FLOOR`."""
+    """T-11 recall@10 with the cell's embedder against `links.FLOOR`."""
     from app.core.ai.embed import embedder_from_env
-    from app.core.ai.rerank import reranker_from_env
     from app.core.packs import REPO
     from app.evals import links
 
     expected = REPO / "evals" / "gb-eaw" / "clin-neg-breach" / "general-practice" / "expected"
     source = os.environ if env is None else env
-    folders = {"EMBEDDER": "bge-small-en-v1.5-int8", "RERANKER": "ms-marco-minilm-l6-int8"}
+    folders = {"EMBEDDER": "bge-small-en-v1.5-int8"}
     models_dir = Path(source.get("MODELS_DIR", "/opt/models"))
     absent = [
         f"{folder}/{name}"
@@ -58,7 +57,7 @@ def _links(env: Mapping[str, str] | None) -> int:
         )
         return NEEDS_CLOUD
     try:
-        result = links.evaluate(embedder_from_env(env), expected, reranker=reranker_from_env(env))
+        result = links.evaluate(embedder_from_env(env), expected)
     except ConfigError as problem:
         print(f"make eval --task links needs EMBEDDER (recorded or onnx): {problem}", file=sys.stderr)
         return NEEDS_CLOUD

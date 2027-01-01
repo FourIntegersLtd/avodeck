@@ -21,7 +21,6 @@ from psycopg import AsyncConnection
 from app.core.ai.clients import live_or_recorded
 from app.core.ai.embed import Embedder, embedder_from_env
 from app.core.ai.kit import AiKit
-from app.core.ai.rerank import reranker_from_env
 from app.core.config import ConfigError
 from app.core.contracts.case_identity import identity_for
 from app.core.crypto import CaseCrypto, key_provider_from_env
@@ -81,7 +80,6 @@ def from_env() -> UnderstandServices:
         crypto=crypto,
         embedder=embedder,
         packs=default_library(),
-        reranker=reranker_from_env() or IdentityReranker(),
     )
 
 

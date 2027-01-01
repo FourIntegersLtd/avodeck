@@ -8,7 +8,7 @@ inputs:
     description: "true: start clamd and wait until it answers (its test skips itself when it cannot be reached)"
     default: "false"
   models:
-    description: "true: fetch the embedder and reranker files (their tests skip without them)"
+    description: "true: fetch the embedder files (their tests skip without them)"
     default: "false"
 runs:
   using: composite
@@ -46,7 +46,7 @@ runs:
       run: docker run -d --name clamav -p 3310:3310 clamav/clamav:1.4 > "$RUNNER_TEMP/clamd.log" 2>&1 < /dev/null &
 
     - uses: ./.github/actions/api-install
-    # The in-process embedder and reranker files (ADR 0029): cached on the lock file, checked by SHA-256.
+    # The in-process embedder files (ADR 0029): cached on the lock file, checked by SHA-256.
     # MODELS_DIR points the tests at this folder.
     - uses: actions/cache@v4
       if: inputs.models == 'true'
