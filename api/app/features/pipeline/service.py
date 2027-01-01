@@ -1010,7 +1010,7 @@ async def _read_words(ctx: JobContext, services: PipelineServices, scope: BatchS
             await repo.set_language(conn, page_id, language.detect(" ".join(w.text for w in page.words), spoken))
             if before:
                 await _settle(conn, ctx.case_id, page_id, before, page, services.crypto, placed=source != "expert")
-            elif page.words and services.kit.settings.lanes.enabled:
+            elif page.words and services.kit is not None and services.kit.settings.lanes.enabled:
                 await repo.forget_extraction(conn, [page_id])  # its first words: it has not been extracted yet
 
     try:
