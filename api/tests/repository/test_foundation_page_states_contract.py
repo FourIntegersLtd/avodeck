@@ -280,9 +280,7 @@ async def test_writing_a_fact_and_moving_a_page_at_once_do_not_deadlock(
     assert doc is not None
     second = seed.page(case, doc[0], 2)
     admin.execute("update app.cases set processing_state = 'extracting' where id = %s", (case,))
-    insert = (
-        "insert into app.facts (case_id, page_id, kind, value, word_ids) values (%s, %s, 'zz_result', 'x', '{w1}')"
-    )
+    insert = "insert into app.facts (case_id, page_id, kind, value, word_ids) values (%s, %s, 'zz_result', 'x', '{w1}')"
     async with worker(worker_dsn, case) as one, worker(worker_dsn, case) as two:
         await one.execute(insert, (case, page))
 

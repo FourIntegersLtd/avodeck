@@ -84,7 +84,7 @@ def stored(admin: psycopg.Connection, fact_id: str) -> tuple[Any, ...]:
 
 
 async def citable(api_db: Database, w: dict[str, Any]) -> list[str]:
-    async with api_db.connection(scope_for(w["expert"])) as conn:
+    async with api_db.request(scope_for(w["expert"])) as conn:
         return [str(f.id) for f in await citable_facts(conn, w["case"], ReaderPageReadLog(), CRYPTO)]
 
 
@@ -121,7 +121,7 @@ async def test_a_rejected_suggestion_with_something_to_resolve_cannot_be_brought
     admin.execute("update app.facts set needs_resolution = '{conflict}' where id = %s", (fact["id"],))
     assert (await act(world, await fact_of(world, fact["id"]), "verify", action="not_right")).status_code == 200
     with pytest.raises(psycopg.Error) as err:
-        async with api_db.connection(scope_for(world["expert"])) as conn:
+        async with api_db.request(scope_for(world["expert"])) as conn:
             await conn.execute("update app.facts set status = 'verified' where id = %s", (uuid.UUID(fact["id"]),))
     assert err.value.sqlstate == "AV409"
     undone = await act(world, await fact_of(world, fact["id"]), "undo")

@@ -531,8 +531,17 @@ def test_the_checks_on_existing_tables_are_added_without_scanning_them(admin: ps
         " where a.attrelid in ('app.pages'::regclass, 'app.cases'::regclass, 'app.facts'::regclass)"
         " and a.attname = any(%s))",
         (
-            ["state", "state_reason", "processing_state", "occurrence_id", "entry_anchor", "field_word_ids",
-             "alternate_word_ids", "conflict_word_ids", "needs_resolution"],
+            [
+                "state",
+                "state_reason",
+                "processing_state",
+                "occurrence_id",
+                "entry_anchor",
+                "field_word_ids",
+                "alternate_word_ids",
+                "conflict_word_ids",
+                "needs_resolution",
+            ],
         ),
     ).fetchall()
     assert len(rows) == 10 and not any(validated for _, validated in rows), rows
@@ -540,9 +549,7 @@ def test_the_checks_on_existing_tables_are_added_without_scanning_them(admin: ps
 
 def test_the_new_select_policies_are_left_in_the_once_per_query_form() -> None:
     sql = migration("0170")
-    assert sql.index("create policy fact_possible_duplicates_job") < sql.index(
-        "select app.use_accessible_id_sets();"
-    )
+    assert sql.index("create policy fact_possible_duplicates_job") < sql.index("select app.use_accessible_id_sets();")
 
 
 def test_the_backfill_gives_existing_pages_their_state(
