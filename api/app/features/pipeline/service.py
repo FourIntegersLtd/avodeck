@@ -104,6 +104,7 @@ REPROCESS_CASE = "reprocess_case"  # the expert's opt-in to extract every page a
 RETRY_UNREAD_PAGES = RETRY_UNREAD  # extract again only the pages the model could not read
 EXTRACT_ENTRIES = "extract_entries"  # read entries only, for a case extracted before entries existed (ADR 0028)
 COMPARE_COPIES = "compare_copies"  # compare the pages a lost picture hash left out
+RECONCILE_REVIEW = "reconcile_review"  # only reconciles, so it may run on a case on hold (migration 0185)
 REPAIR_FACT_DATES = "repair_fact_dates"  # fill event_date from printed words when extraction left it null
 READ_PAGE_BATCH = "read_page_batch"  # a page-batch child of a bundle job (ADR 0038); no case lock
 PURGE_QUARANTINED = "purge_quarantined_pages"  # the daily deletion of quarantined pages' images and text
@@ -2244,6 +2245,11 @@ async def compare_copies(ctx: JobContext) -> None:
     await _hold_for_run(ctx)
     services = current()
     await _duplicates(ctx, services)
+    await _reconcile_now(ctx, services)
+    await ctx.progress(100, step="duplicates")
+
+
+async def _reconcile_now(ctx: JobContext, services: PipelineServices) -> None:
     async with ctx.transaction() as conn:
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
         await review_reconcile.reconcile(
@@ -2254,7 +2260,18 @@ async def compare_copies(ctx: JobContext) -> None:
             event=f"reconcile:{ctx.job_id}",
             job_id=ctx.job_id,
         )
-    await ctx.progress(100, step="duplicates")
+
+
+async def reconcile_review(ctx: JobContext) -> None:
+    """Reconciles the case's page versions and obligations and does nothing else (migration 0185), so it runs on a case
+    on hold: it writes this case's review rows only, asks no model or reading service, starts no job and deletes
+    nothing. On a held case no run is reading, so it does not wait for one: a page-batch run the hold stopped would keep
+    it, and the pages, waiting until the hold ends."""
+    async with ctx.transaction() as conn:
+        held = await repo.case_on_hold(conn, ctx.case_id)
+    if not held:  # taken off hold since it was queued: runs may be reading again
+        await _hold_for_run(ctx)
+    await _reconcile_now(ctx, current())
 
 
 async def repair_fact_dates(ctx: JobContext) -> None:

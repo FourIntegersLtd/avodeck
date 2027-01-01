@@ -1477,6 +1477,12 @@ async def queue_copy_compares(conn: AsyncConnection, queue: str, code_version: s
     await conn.execute("select app.pipeline_queue_review_reconcile(%s, %s)", (queue, code_version))
 
 
+async def case_on_hold(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    cur = await conn.execute("select on_hold from app.cases where id = %s", (case_id,))
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
 async def case_people(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID]:
     """The case's named expert and its organisation."""
     cur = await conn.execute("select named_expert_id, organisation_id from app.cases where id = %s", (case_id,))
