@@ -18,7 +18,7 @@ from tests.repository.test_pipeline_page_versions_support import World, make_wor
 from tests.support.db import scope_for
 from tests.support.focus import add_focus_version
 from tests.support.packs import FIXTURE
-from tests.support.review_rows import add_read, set_quarantine
+from tests.support.review_rows import add_read, set_copy, set_quarantine
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -438,7 +438,8 @@ async def test_the_copy_owes_again_while_the_page_kept_is_removed_unread(w: Worl
     await give(w, copy, kept)
     if undone:
         undo_copy(w, copy)
-    assert await open_pages(w) == [(kept, kept_version)]
+    back = [(copy, copy_version)] if undone else []  # undone, the copy owes its own read again
+    assert await open_pages(w) == [(kept, kept_version), *back]
     set_quarantine(w.admin, kept)
     assert await open_pages(w) == [(copy, copy_version)]
     assert await owe(w, copy, copy_version, "ai_positive", label_key="zz_key") is None  # its own row stays ended
@@ -447,7 +448,29 @@ async def test_the_copy_owes_again_while_the_page_kept_is_removed_unread(w: Worl
     assert await open_pages(w) == []
     set_quarantine(w.admin, copy, False)
     set_quarantine(w.admin, kept, False)
-    assert await open_pages(w) == [(kept, kept_version)]
+    assert await open_pages(w) == [(kept, kept_version), *back]
+
+
+@pytest.mark.parametrize("status", ["kept", "suggested"])
+async def test_a_copy_undone_after_the_page_kept_was_read_owes_its_own_read(w: World, status: str) -> None:
+    (kept, copy), (kept_version, copy_version) = await copies(w)
+    w.entry(copy, 8, 9)  # an entry with no words: the reconciliation itself says the page must be read
+    await reconcile(w)
+    confirm_copy_again(w, copy, kept)
+    await reconcile(w)
+    assert await opened(w) == [kept]
+    add_read(w.admin, w.case_id, kept, w.expert, kept_version)
+    assert await opened(w) == []
+    undo_copy(w, copy)
+    if status == "suggested":  # an assistant marks it again: only a suggestion, so still the page's own to read
+        set_copy(w.admin, copy, kept, status)
+    assert await open_pages(w) == [(copy, copy_version)]
+    await reconcile(w)
+    assert await open_pages(w) == [(copy, copy_version)]
+    async with w.job() as conn:
+        assert len((await sign_off_counts(conn, w.case_id)).open_pages) == 1
+    add_read(w.admin, w.case_id, copy, w.expert, copy_version)
+    assert await open_pages(w) == []
 
 
 async def test_a_read_of_the_page_kept_or_of_the_copy_settles_it(w: World) -> None:
@@ -591,16 +614,18 @@ async def test_one_half_of_the_page_kept_read_does_not_settle_a_copy_that_is_spl
     assert await open_pages(w) == list(zip(halves, versions, strict=True))
 
 
-async def test_both_halves_of_the_page_kept_read_settle_a_copy_split_afterwards(w: World) -> None:
+@pytest.mark.parametrize("undone", [False, True])
+async def test_both_halves_of_the_page_kept_read_settle_a_copy_split_afterwards(w: World, undone: bool) -> None:
     (kept, copy), (_, copy_version) = await copies(w)
     await owe(w, copy, copy_version)
     await give(w, copy, kept)
-    undo_copy(w, copy)
+    if undone:  # no longer a copy: the reads of the page kept say nothing of it
+        undo_copy(w, copy)
     kept_halves, kept_versions = await split(w, kept, 4)
     for half, version in zip(kept_halves, kept_versions, strict=True):
         add_read(w.admin, w.case_id, half, w.expert, version)
-    await split(w, copy, 6)
-    assert await open_pages(w) == []
+    halves, versions = await split(w, copy, 6)
+    assert await open_pages(w) == (list(zip(halves, versions, strict=True)) if undone else [])
 
 
 async def two_texts(w: World, page: uuid.UUID, version: uuid.UUID, entry: uuid.UUID | None) -> None:
