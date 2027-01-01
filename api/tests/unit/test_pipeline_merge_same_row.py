@@ -11,7 +11,7 @@ import pytest
 
 from app.core.config import LaneConfig, LaneSettings
 from app.core.packs import default_library
-from app.features.pipeline import lane_extract, merge, repo
+from app.features.pipeline import lanes, merge, repo, sweep
 from app.features.pipeline.lane_types import FieldValue, PointedFact
 from tests.support.packs import LAUNCH
 from tests.unit.test_pipeline_lane_router_fixes_unit import pointed, words_of
@@ -65,10 +65,17 @@ def test_a_record_one_answer_read_cleanly_is_not_faulted() -> None:
 
 
 def test_merging_in_steps_twice_or_at_once_gives_the_same() -> None:
-    page = merged([poor_result()], [sound_result()])
-    assert merged(merged([poor_result()]).facts, [sound_result()]) == page
-    assert merged(page.facts) == page
-    assert merged([poor_result()], [sound_result()], [poor_result()]) == page
+    # As the packs have it, and unlike the stand-in above: a result with no value stays incomplete however often read.
+    rules = replace(RULES, mandatory_fields={"result": ("test", "value")})
+
+    def read(*answers: Any) -> merge.MergedPage:
+        return merge.merge_page(answers, rules, ORDER)
+
+    page = read([poor_result()], [sound_result()])
+    assert len(page.facts) == 1
+    assert read(read([poor_result()]).facts, [sound_result()]) == page
+    assert read(page.facts) == page
+    assert read([poor_result()], [sound_result()], [poor_result()]) == page
 
 
 def test_a_proven_field_the_sound_reading_lacks_is_carried_over() -> None:
@@ -152,9 +159,11 @@ def test_a_faulted_reading_inside_two_different_sound_facts_is_kept() -> None:
 
 def test_it_gives_way_to_the_one_sound_fact_that_does_not_differ_from_it() -> None:
     poor = fact("prescription", (1, 2), drug=("morphine", (1,)), dose=("5 mg", (2,)), incomplete=True)
-    fits = fact("prescription", (1, 2), drug=("morphine", (1,)), dose=("5", (2,)), answer="a2")
+    fits = fact(
+        "prescription", (1, 2, 4), drug=("morphine", (1,)), dose=("5 mg", (2,)), route=("IV", (4,)), answer="a2"
+    )
     other = fact("prescription", (1, 2, 3), drug=("morphine", (1,)), dose=("10 mg", (3,)), answer="a2")
-    assert [f.word_ids for f in merged([poor], [fits, other]).facts] == [words(1, 2), words(1, 2, 3)]
+    assert [f.word_ids for f in merged([poor], [fits, other]).facts] == [words(1, 2, 4), words(1, 2, 3)]
 
 
 # --- one date written two ways -----------------------------------------------------------------------
@@ -228,8 +237,8 @@ async def test_a_second_lane_that_replaces_a_poor_reading_never_reports_a_negati
         raise AssertionError("nothing is left to ask about")
 
     monkeypatch.setattr(run, "ask_regions", no_sweep)
-    monkeypatch.setattr(lane_extract.sweep, "candidates", lambda *a: ())
-    monkeypatch.setattr(lane_extract.lanes.HashSampler, "__call__", lambda self, purpose, rate: False)
+    monkeypatch.setattr(sweep, "candidates", lambda *a: ())
+    monkeypatch.setattr(lanes.HashSampler, "__call__", lambda self, purpose, rate: False)
     poor = pointed("result", "p1w1", test="p1w1 p1w2")
     good = pointed("result", "p1w1", test="p1w1", value="p1w2")
     for lane, facts in ((1, [poor, poor]), (2, [good])):
@@ -241,8 +250,8 @@ async def test_a_second_lane_that_replaces_a_poor_reading_never_reports_a_negati
 async def test_a_lane_that_folds_two_poor_readings_reports_no_negative_count(monkeypatch: pytest.MonkeyPatch) -> None:
     run = run_of(monkeypatch)
     page = page_of(run, words_of("Lymphocytes 2.7"))
-    monkeypatch.setattr(lane_extract.sweep, "candidates", lambda *a: ())
-    monkeypatch.setattr(lane_extract.lanes.HashSampler, "__call__", lambda self, purpose, rate: False)
+    monkeypatch.setattr(sweep, "candidates", lambda *a: ())
+    monkeypatch.setattr(lanes.HashSampler, "__call__", lambda self, purpose, rate: False)
     page.facts = (
         fact("result", (1,), test=("Lymphocytes", (1,)), incomplete=True),
         fact("result", (2,), value=("2.7", (2,)), incomplete=True),
