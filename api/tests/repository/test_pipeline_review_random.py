@@ -231,6 +231,8 @@ async def check(w: World, m: Model, reconciling: bool) -> str | None:
 
 
 def nothing_lost(w: World, m: Model, found: list[tuple[uuid.UUID, str]]) -> str | None:
+    """Some readable holder owes each unread half. A duty stands on the pages with an undisposed row and on those it
+    came back to; with all of those removed it is asked of every readable holder."""
     for label, first in m.duties.items():
         rows = lineage(w, first)
         for word in (0, 1):
@@ -243,7 +245,7 @@ def nothing_lost(w: World, m: Model, found: list[tuple[uuid.UUID, str]]) -> str 
             owing = {p for p, owed in found if owed == label}
             if live and not owing & holders:
                 return f"{label} is unread and no page owes it, though {sorted(map(m.name, live))} can be read"
-            standing = [p for p, stands in rows if stands and word in m.words[p]]
+            standing = [p for p, stands in rows if (stands or (p in owing and not m.gone(p))) and word in m.words[p]]
             if standing and all(m.gone(p) for p in standing) and (missed := set(live) - owing):
                 return f"{label} was removed unread and {sorted(map(m.name, missed))} not asked"
     return None
