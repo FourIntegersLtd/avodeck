@@ -116,7 +116,7 @@ async def test_what_finished_before_or_changes_no_pages_leaves_it_reconciled(
 
 # Migration 0188: reconciled means reconciled under today's answer to what is core -------------------------------
 
-PERIOD = {"issues": [], "terms": [], "period_start": "2019-01-01", "period_end": "2019-12-31"}
+PERIOD: dict[str, object] = {"issues": [], "terms": [], "period_start": "2019-01-01", "period_end": "2019-12-31"}
 
 
 def switch(admin: psycopg.Connection, case: uuid.UUID, on: bool) -> None:

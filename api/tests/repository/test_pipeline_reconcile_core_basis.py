@@ -19,7 +19,7 @@ from tests.support.focus import add_focus_version
 
 pytestmark = pytest.mark.anyio
 
-PERIOD = {"issues": [], "terms": [], "period_start": "2019-01-01", "period_end": "2019-12-31"}
+PERIOD: dict[str, object] = {"issues": [], "terms": [], "period_start": "2019-01-01", "period_end": "2019-12-31"}
 
 
 def basis(h: Harness) -> Any:  # noqa: F811

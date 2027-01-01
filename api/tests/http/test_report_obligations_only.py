@@ -59,7 +59,7 @@ def no_flag(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> 
         monkeypatch.setenv("FOCUS_OBLIGATIONS", request.param)
 
 
-def test_no_code_reads_the_flag_that_is_gone() -> None:
+async def test_no_code_reads_the_flag_that_is_gone() -> None:
     found = [p.name for p in Path(checks.__file__).parents[2].rglob("*.py") if "FOCUS_OBLIGATIONS" in p.read_text()]
     assert found == []
 
