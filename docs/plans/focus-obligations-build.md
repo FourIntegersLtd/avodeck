@@ -55,7 +55,9 @@ Statuses: not started, running, in review, merged, blocked.
 | P5b appendix rows | `slice/f-screening-appendix` | report-owner | P2c, P3b, P5a | running (started early 2027-01-01 on the parts that need no missing code) |
 | P6a remove the old coverage path and flag | `slice/f-remove-coverage` | report-owner, foundation-owner for the flag | P1d, P3b, P5b | not started |
 | P7a spot check on recorded answers | `slice/0-spot-check` | foundation-owner | P2c | running (started early 2027-01-01 on the parts that need no missing code) |
-| Benchmark (founder gate) | none | parent | P2c, P4a, P4b | not started |
+| P8 benchmark command | `slice/a-focus-benchmark` | pipeline-owner, foundation-owner for the named files | P2c, P4a, P4b to finish | running (started 2027-01-01) |
+| P9 upgrade rehearsal and go-live steps | `slice/0-focus-go-live` | foundation-owner | P1a, P1b, P1c, P2b to finish | running (started 2027-01-01) |
+| Benchmark (founder gate) | none | parent | P8 | approved; not started |
 
 P1c and P1d follow P1b in order, because each changes a table or contract the next reads; each may be stacked on the one before once its code is pushed.
 
@@ -151,7 +153,7 @@ P1c and P1d follow P1b in order, because each changes a table or contract the ne
 - **Benchmark:** one paid live run on the synthetic bundle, Sonnet then Haiku, N = 1, 3, 5, 10, measuring latency, output tokens with thinking configured, the accepted output cap, the in-region token-count call and 429 behaviour. Needs an explicit yes. Only the production limiter values and the cap depend on it.
 - **Production limiter and cap values** after the benchmark.
 - **Switching `FOCUS_OBLIGATIONS` on** in a cell, and the stage 6 removal PR.
-- **Merging the final PR to main:** approved by the founder on 2027-01-01. The main parent merges it once every package but P6a is in and every check passes. This approval does not cover the benchmark, the flag or P6a.
+- **All approved by the founder on 2027-01-01** ("i approve the spend … benchmark everything, build everything, merge everything, and make everything live"): the one benchmark run above, the production limiter and cap values that follow from it, the final PR to main, switching `FOCUS_OBLIGATIONS` on, and merging P6a. The main parent does each of them, and no cloud session does. Order: final PR to main, checks on the live cell, flag on, every case reconciled, then P6a. P6a deletes the way back, so it waits until the new check is seen working.
 
 Decisions already taken by the founder and not to be reopened: no cap on issues per case; straightening is a new picture; `clear_share_warning` and `may` are never shown before the read.
 
