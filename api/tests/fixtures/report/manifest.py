@@ -41,6 +41,12 @@ def own_eyes(
 
 
 def region(admin: psycopg.Connection, page: uuid.UUID) -> uuid.UUID:
+    admin.execute(  # a region names words of its page
+        "insert into app.ocr_words (page_id, bundle_id, n, word_id, text, polygon, confidence, source)"
+        " select id, bundle_id, 2, 'w2', 'x'::bytea, array[0,0,1,0,1,1,0,1]::real[], 0.9, 'ocr'"
+        " from app.pages where id = %s on conflict do nothing",
+        (page,),
+    )
     row = admin.execute(
         "insert into app.page_regions (page_id, word_ids, reason) values (%s, '{w2}', 'not_asked') returning id",
         (page,),
