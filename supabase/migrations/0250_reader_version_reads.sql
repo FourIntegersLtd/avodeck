@@ -7,7 +7,7 @@
 --   share a bundle share its pages, and a page's versions are held by one of them (0180).
 -- * `page_pictures_served` is rebuilt as the receipt: one row for each person and version of a page. `case_id` is the
 --   case that holds the version. Only the API writes it, and nobody changes it. It goes with its page or version
---   (cascade), so deleting a case needs nothing more for it.
+--   (cascade); 9032 puts it in the purge order, so a deleted case's receipts are counted like its other rows.
 -- * `app.page_source_version_for(case, page, version)`: the page's version (the current one when `version` is null)
 --   for a person who may read the case's content, also when another case on the bundle holds the versions.
 -- * Earlier receipts named no version. One is carried to the page's backfilled version only when the picture sent must
@@ -57,7 +57,6 @@ select o.page_id, v.case_id, o.person_id, v.id, o.created_at, o.created_at
   join app.page_source_versions v on v.page_id = o.page_id and v.superseded_at is null and v.legacy
  where p.rotation = 0 and not p.straightened
    and not exists (select 1 from app.page_replacements r where r.page_id = o.page_id);
-
 
 alter table app.page_pictures_served enable row level security;
 revoke all on app.page_pictures_served from app_api, app_worker;

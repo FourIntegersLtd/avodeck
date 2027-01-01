@@ -132,14 +132,21 @@ async def version_shown(
     return now.id if now and await was_served(conn, page_id, person_id, now.id) else None
 
 
-async def has_read_version(
-    conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID, person_id: uuid.UUID, version: PictureVersion
+async def has_read_before(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    page_id: uuid.UUID,
+    person_id: uuid.UUID,
+    version: PictureVersion | None,
 ) -> bool:
-    """Whether this person has read this version (a read that names none counts for a backfilled one)."""
+    """Whether an earlier read stands for a page whose present picture (`version`) this person has not been sent: one
+    that names no picture, while the page still has the picture it had when versions began, or has no version."""
+    if version is not None and not version.legacy:
+        return False
     cur = await conn.execute(
         "select exists (select 1 from app.page_reads where case_id = %s and page_id = %s and person_id = %s"
-        " and (source_version_id = %s or (source_version_id is null and %s)))",
-        (case_id, page_id, person_id, version.id, version.legacy),
+        " and source_version_id is null)",
+        (case_id, page_id, person_id),
     )
     row = await cur.fetchone()
     return bool(row and row[0])

@@ -128,6 +128,7 @@ CASE_TABLES: frozenset[str] = frozenset(
         "page_review_obligations",
         "page_text_versions",
         "page_source_versions",
+        "page_pictures_served",
         "case_review_ledgers",
     }
 )
@@ -268,6 +269,7 @@ PURGE_ORDER: tuple[str, ...] = (
     "page_review_dispositions",
     "page_review_obligations",
     "page_text_versions",
+    "page_pictures_served",  # 0250: a receipt names the picture version it was for; ordered by 9032
     "page_source_versions",
     "case_review_ledgers",
     "pages",
