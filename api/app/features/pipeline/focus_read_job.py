@@ -190,20 +190,19 @@ async def read_focus_entries(ctx: JobContext) -> None:
         if done.paused is not None:
             log.warning("a batch of entries has no AI read for case %s: %s", ctx.case_id, done.paused)
         async with ctx.transaction() as conn:
-            stale.update(
-                await focus_read_repo.store_batch(
-                    conn,
-                    ctx.case_id,
-                    version.id,
-                    batch,
-                    done.reads,
-                    models,
-                    batch_id=claim.batch_id,
-                    unused=(done.unanswered | (claim.entry_ids - sent)) - billed,
-                    prompt_version=task.prompt_version,
-                    job_id=ctx.job_id,
-                )
+            went_stale = await focus_read_repo.store_batch(
+                conn,
+                ctx.case_id,
+                version.id,
+                batch,
+                done.reads,
+                models,
+                batch_id=claim.batch_id,
+                unused=(done.unanswered | (claim.entry_ids - sent)) - billed,
+                prompt_version=task.prompt_version,
+                job_id=ctx.job_id,
             )
+            stale.update(went_stale or ())
             await focus_raises_repo.lock_run(conn, version.id, "ai_read")  # batches stored together count each other
             await record(conn)
         finished += 1
