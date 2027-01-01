@@ -110,7 +110,7 @@ def test_every_miss_has_exactly_one_cause_and_the_causes_add_up() -> None:
         truth += [{**t, "page": n} for t in one]
     whole = {"pages": 900, "facts": stored, "detail": {k.removeprefix("p"): v for k, v in pages.items()}}
     misses = mp.classify(whole, truth)
-    assert len(misses) == len(truth) - sum(1 for _ in whole["facts"] if _["value"] == VALUE)
+    assert len(misses) == len(truth) - sum(1 for s in stored if s["value"] == VALUE)
     assert all(m.cause in mp.CAUSES for m in misses)
     counts = mp.count_by_cause(misses)
     assert sum(counts.values()) == len(misses)
