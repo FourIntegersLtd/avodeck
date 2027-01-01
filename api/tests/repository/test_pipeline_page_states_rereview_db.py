@@ -132,7 +132,7 @@ async def test_a_region_raises_the_revision_of_every_case_on_the_bundle(
 ) -> None:
     from app.core.contracts import page_states as contract
 
-    case, other = world["case"], sibling_of(admin, seed, world)
+    case, other = world["case"], sibling_of(admin, seed, world["case"])
     async with worker(worker_dsn, case) as job:
         cur = await job.execute(
             "insert into app.page_regions (page_id, word_ids, reason) values (%s, '{w1}', 'no_fact') returning id",
