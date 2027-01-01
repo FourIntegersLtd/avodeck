@@ -1,7 +1,8 @@
 """Slice F: the review obligations are the one way of deciding what must be read (package P6a; ninth review 4.3).
 
 No flag is set here, and none changes anything. An open obligation blocks signing; a case that is not reconciled, one
-with no ledger row included, blocks signing and is said to be still checking, never passed; a case with every
+with no ledger row included, blocks signing and is never passed: said to be still checking only while a job is queued
+or running that will finish it, and otherwise said to have stopped, with the place to go. A case with every
 obligation satisfied signs. Both fixture pack combinations run through `combo`.
 """
 
@@ -14,7 +15,7 @@ import psycopg
 import pytest
 
 from app.features.report import checks
-from tests.fixtures.report.focus import add_core, confirm_focus, draw_sample
+from tests.fixtures.report.focus import add_core, confirm_focus, draw_sample, set_choice
 from tests.fixtures.report.world import Reads, World
 from tests.http.test_report_focus_second_pass import (  # noqa: F401
     aconn,
@@ -79,8 +80,38 @@ async def test_an_open_obligation_blocks_signing(
     assert unsigned(admin, ready)
 
 
+PROCESSING = [{"screen": "S07", "item": "processing"}]
+FINISHES_IT = ["process_bundle", "process_pages", "reprocess_case", "retry_unread_pages", "extract_entries",
+               "score_focus", "compare_copies", "reconcile_review"]
+
+
+def job(admin: psycopg.Connection, seed: Seed, w: World, kind: str, status: str, error: str | None = None) -> None:
+    made = seed.job(w.case, kind=kind)
+    if status in ("running", "done", "failed", "paused"):
+        admin.execute("update app.jobs set status = 'running' where id = %s", (made,))
+    if status != "running":
+        admin.execute(
+            "update app.jobs set status = %s, error_code = %s,"
+            " finished_at = case when %s in ('done', 'failed') then now() end where id = %s",
+            (status, error, status, made),
+        )
+
+
+async def blocked_as(
+    client_for: ClientFor, admin: psycopg.Connection, w: World, steps: Steps, code_: str  # noqa: F811
+) -> dict[str, object]:
+    run = await checked(steps)
+    result = found(run)
+    assert result is not None and (result["outcome"], result["code"]) == ("failed", code_)
+    assert run["passed"] is False
+    refused = await sign(client_for, w)
+    assert refused.status_code == 409 and code(refused) == "final_check_failed", refused.text
+    assert unsigned(admin, w)
+    return result
+
+
 @pytest.mark.parametrize("state", NOT_RECONCILED)
-async def test_a_case_that_is_not_reconciled_blocks_signing_as_still_checking(
+async def test_a_case_that_is_not_reconciled_with_nothing_running_says_it_has_stopped(
     client_for: ClientFor,
     seed: Seed,
     admin: psycopg.Connection,
@@ -89,13 +120,66 @@ async def test_a_case_that_is_not_reconciled_blocks_signing_as_still_checking(
     state: Callable[[psycopg.Connection, Seed, World], None],
 ) -> None:
     state(admin, seed, ready)  # with no obligation at all: an empty table is not "nothing to read"
-    run = await checked(steps)
-    result = found(run)
-    assert result is not None and (result["outcome"], result["code"]) == ("failed", "still_checking")
-    assert run["passed"] is False
-    refused = await sign(client_for, ready)
-    assert refused.status_code == 409 and code(refused) == "final_check_failed", refused.text
-    assert unsigned(admin, ready)
+    result = await blocked_as(client_for, admin, ready, steps, "checking_stopped")
+    assert result["fixes"] == PROCESSING
+
+
+@pytest.mark.parametrize("status", ["queued", "running"])
+@pytest.mark.parametrize("kind", FINISHES_IT)
+async def test_while_a_job_that_will_finish_it_is_queued_or_running_it_is_still_checking(
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    ready: World,  # noqa: F811
+    steps: Steps,  # noqa: F811
+    kind: str,
+    status: str,
+) -> None:
+    ledger(admin, ready, reconciled=False)
+    job(admin, seed, ready, kind, status)
+    await blocked_as(client_for, admin, ready, steps, "still_checking")
+
+
+@pytest.mark.parametrize(
+    "kind,status,error",
+    [
+        ("compare_copies", "failed", "job_error"),
+        ("process_bundle", "failed", "job_error"),
+        ("process_bundle", "paused", "processing_paused"),
+        ("process_bundle", "queued", "case_on_hold"),
+        ("process_bundle", "done", None),
+        ("repair_fact_dates", "queued", None),
+    ],
+)
+async def test_a_job_that_will_not_finish_it_does_not_count(
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    ready: World,  # noqa: F811
+    steps: Steps,  # noqa: F811
+    kind: str,
+    status: str,
+    error: str | None,
+) -> None:
+    ledger(admin, ready, reconciled=False)
+    job(admin, seed, ready, kind, status, error)
+    result = await blocked_as(client_for, admin, ready, steps, "checking_stopped")
+    assert result["fixes"] == PROCESSING
+
+
+@pytest.mark.usefixtures("flag")
+async def test_with_no_period_set_it_points_to_the_issues_even_with_a_job_running(
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    ready: World,  # noqa: F811
+    steps: Steps,  # noqa: F811
+) -> None:
+    """Focused review is on and nothing is confirmed yet, so there is no period and no job can finish the list."""
+    set_choice(admin, ready.case, ready.expert, True)
+    job(admin, seed, ready, "compare_copies", "queued")
+    result = await blocked_as(client_for, admin, ready, steps, "checking_stopped")
+    assert result["fixes"] == [{"screen": "issues", "item": "confirm"}]
 
 
 async def test_a_case_with_every_obligation_satisfied_signs(

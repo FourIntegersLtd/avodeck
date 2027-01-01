@@ -49,6 +49,25 @@ describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
   });
 });
 
+const stopped = (fix: { screen: string; item: string }) =>
+  finalCheck({ passed: false, results: [checkResult(), checkResult({ key: KEY, text: null, outcome: "failed", code: "checking_stopped", count: 1, fix, fixes: [fix] })] });
+
+describe.each<[string, { screen: string; item: string }, string, string, string]>([
+  ["the processing screen", processing, `report.check.explain.${KEY}.checking_stopped`, "Fix it", `/cases/${CASE_A}/preparing`],
+  ["the issues, with no period set", { screen: "issues", item: "confirm" }, `report.check.explain.${KEY}.checking_stopped_issues`, "Check your issues", `/cases/${CASE_A}/issues`],
+])("when nothing is working out the pages, it sends the expert to %s", (_, fix, key, link, path) => {
+  test("one plain sentence and one link, never “still checking”", async () => {
+    serve("launch", { check: stopped(fix) });
+    const { container } = renderAt(url);
+    const row = await screen.findByRole("listitem", { name: M[`report.check.name.${KEY}`]! });
+    expect(M[key]).toBeTruthy();
+    expect(within(row).getByText(M[key]!)).toBeInTheDocument();
+    expect(within(row).getByRole("link", { name: link }).getAttribute("href")).toContain(path);
+    expect(screen.queryByText(M["report.check.still.body"]!)).toBeNull();
+    expect(await axeViolations(container)).toEqual([]);
+  });
+});
+
 test("one page still to read is a count and one link", async () => {
   serve("launch", { check: blocked([7]) });
   const { user } = renderAt(url);
