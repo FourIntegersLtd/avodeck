@@ -47,6 +47,7 @@ from tests.support.seed import Seed
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("focus_on", "ai_read_on")]
 RECORDED = Path(__file__).parents[1] / "fixtures" / "t07d"
 ENTRY = re.compile(r"=== ENTRY (e\d+) ===\n((?:.+\n?)*)")
+ISSUE = re.compile(r"^- i\d+: ", re.MULTILINE)
 PERSON = "Zzname Zzsurname"
 
 
@@ -57,24 +58,37 @@ class Reader:
     endpoint = CELL_ENV["BEDROCK_ENDPOINT"]
 
     def __init__(self) -> None:
-        self.script: list[dict[str, Any] | Exception] = []
+        self.script: list[dict[str, Any] | Exception | ModelResponse] = []
         self.requests: list[ModelRequest] = []
 
     async def invoke(self, request: ModelRequest) -> ModelResponse:
         assert request.task_id == "T-07d"
         self.requests.append(request)
-        step = self.script.pop(0) if self.script else {"entries": [self.about(*m) for m in ENTRY.findall(request.text)]}
+        issues = len(ISSUE.findall(request.text))
+        step = (
+            self.script.pop(0)
+            if self.script
+            else {"results": [self.about(*m, issues) for m in ENTRY.findall(request.text)]}
+        )
         if isinstance(step, Exception):
             raise step
+        if isinstance(step, ModelResponse):
+            return step
         return ModelResponse(output=step, input_tokens=10, output_tokens=5)
 
     @staticmethod
-    def about(label: str, lines: str) -> dict[str, Any]:
+    def about(label: str, lines: str, issues: int = 1) -> dict[str, Any]:
+        """`zzclear` and `zzmay` link the entry to the first issue of the request; `zzcannot` cannot be assessed."""
+        results: list[dict[str, Any]] = [{"issue": f"i{n}", "grade": "none"} for n in range(1, issues + 1)]
         for line in lines.splitlines():
             word_id, _, text = line.partition(" ")
+            if text == "zzcannot":
+                results[0]["grade"] = "cannot_assess"
             if text in ("zzclear", "zzmay"):
-                return {"entry": label, "grade": text[2:], "reason": "zz_visit", "word_ids": [word_id]}
-        return {"entry": label, "grade": "none", "reason": None, "word_ids": []}
+                span = {"from": word_id, "to": word_id}
+                results[0] = {"issue": "i1", "grade": text[2:], "reason": "zz_visit", "spans": [span]}
+                break
+        return {"entry": label, "issue_results": results}
 
     def asked(self) -> list[int]:
         """How many entries each call was about."""
