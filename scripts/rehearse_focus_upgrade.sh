@@ -84,12 +84,14 @@ suite_env() {
     APP_ORIGIN="$APP_ORIGIN" "$@"
 }
 # suite <tree> <name>: that tree's whole API and worker suite against whatever schema the database holds.
+# The test ids of pytest's summary lines; a parametrised id may hold spaces.
+failed_ids() { sed -n 's/^\(FAILED\|ERROR\) \(tests\/.*\)$/\2/p' "$1" | sed 's/ - .*//' | sort -u; }
 suite() {
   local tree=$1 name=$2
   run "$tree" suite_env "$PY" -m pytest -q -p no:cacheprovider -n 4 --dist loadfile -m "not serial_db" \
     >"$OUT/suite-$name.log" 2>&1 || true
   run "$tree" suite_env "$PY" -m pytest -q -p no:cacheprovider -m serial_db >>"$OUT/suite-$name.log" 2>&1 || true
-  sed -n 's/^\(FAILED\|ERROR\) \([^ ]*\).*/\2/p' "$OUT/suite-$name.log" | sort -u >"$OUT/failed-$name.txt"
+  failed_ids "$OUT/suite-$name.log" >"$OUT/failed-$name.txt"
   grep -E '^[0-9]+ (passed|failed)|^=.*(passed|failed)' "$OUT/suite-$name.log" || tail -3 "$OUT/suite-$name.log"
 }
 # Of the tests in failed-<name>.txt, those that pass on the matching schema: only these are caused by the gap.
@@ -97,8 +99,12 @@ gap_only() {
   local tree=$1 name=$2
   : >"$OUT/gap-$name.txt"
   [ -s "$OUT/failed-$name.txt" ] || { echo "gap $name: no failures"; return; }
-  run "$tree" suite_env "$PY" -m pytest -q -p no:cacheprovider -rfE $(cat "$OUT/failed-$name.txt") >"$OUT/rerun-$name.log" 2>&1 || true
-  sed -n 's/^\(FAILED\|ERROR\) \([^ ]*\).*/\2/p' "$OUT/rerun-$name.log" | sort -u >"$OUT/still-$name.txt"
+  local ids
+  mapfile -t ids <"$OUT/failed-$name.txt"
+  run "$tree" suite_env "$PY" -m pytest -q -p no:cacheprovider -rfE "${ids[@]}" >"$OUT/rerun-$name.log" 2>&1 || true
+  # A rerun that ran nothing would call every failure the gap's.
+  grep -Eq '[0-9]+ (passed|failed)' "$OUT/rerun-$name.log" || { echo "gap $name: the rerun did not run"; head -5 "$OUT/rerun-$name.log"; exit 1; }
+  failed_ids "$OUT/rerun-$name.log" >"$OUT/still-$name.txt"
   comm -23 "$OUT/failed-$name.txt" "$OUT/still-$name.txt" >"$OUT/gap-$name.txt"
   echo "gap $name: $(wc -l <"$OUT/gap-$name.txt") tests fail only because of the gap" \
     "($(wc -l <"$OUT/still-$name.txt") fail on the matching schema too)"
