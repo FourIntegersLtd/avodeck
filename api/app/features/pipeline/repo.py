@@ -79,11 +79,20 @@ async def record_scan(
     *,
     sha256: str | None = None,
     size: int | None = None,
+    worse_wins: bool = False,
 ) -> bool:
+    """True when this verdict is now the file's: the first one, or (`worse_wins`) a bad one over a clean one."""
+    conflict = (
+        " on conflict (document_id) do update set clean = false, signature = excluded.signature"
+        " where document_scans.clean and not excluded.clean"
+        if worse_wins
+        else " on conflict (document_id) do nothing"
+    )
     cur = await conn.execute(
         "insert into app.document_scans (document_id, bundle_id, clean, signature, sha256, size_bytes)"
         " values (%s, (select bundle_id from app.cases where id = %s), %s, %s, %s, %s)"
-        " on conflict (document_id) do nothing returning document_id",
+        + conflict
+        + " returning document_id",
         (document_id, case_id, clean, signature, sha256, size),
     )
     return await cur.fetchone() is not None
@@ -2266,6 +2275,19 @@ async def close_quarantine(conn: AsyncConnection, q: Quarantine, person_id: uuid
         (person_id, q.id),
     )
     row = await cur.fetchone()
+    # a page of a file whose scan did not find it clean stays hidden, whatever quarantine is ended
+    cur = await conn.execute(
+        "select 1 from app.pages p join app.document_scans s on s.document_id = p.document_id"
+        " where p.id = %s and not s.clean",
+        (q.page_id,),
+    )
+    if await cur.fetchone() is not None:
+        await conn.execute(
+            "update app.pages set quarantined = true, quarantined_at = coalesce(quarantined_at, now()),"
+            " quarantine_reason = null, quarantined_by = null where id = %s",
+            (q.page_id,),
+        )
+        return "undone"
     kept = [uuid.UUID(f["id"]) for f in (row[0] if row else []) if f["status"] in ("verified", "edited")]
     if kept:
         cur = await conn.execute(
@@ -2810,7 +2832,9 @@ async def ingest_documents(conn: AsyncConnection, case_id: uuid.UUID) -> list[In
     """Clean records files not yet cut to the last page, in the order that numbers them."""
     cur = await conn.execute(
         _INGEST + " where d.bundle_id = (select bundle_id from app.cases where id = %s)"
-        " and s.clean and s.split_at is null and d.kind = %s order by d.created_at, d.id",
+        " and s.clean and s.split_at is null and d.kind = %s"
+        # files found in one archive share a time: they keep their place in it
+        " order by d.created_at, (select dp.part_no from app.document_parts dp where dp.document_id = d.id), d.id",
         (case_id, RECORDS_KIND),
     )
     return [IngestDocument(*r) for r in await cur.fetchall()]
@@ -2821,6 +2845,27 @@ async def ingest_document(conn: AsyncConnection, document_id: uuid.UUID) -> Inge
     row = await cur.fetchone()
     assert row is not None
     return IngestDocument(*row)
+
+
+async def is_numbered(conn: AsyncConnection, document_id: uuid.UUID) -> bool:
+    """Whether the file has its page numbers already, or is done with."""
+    cur = await conn.execute(
+        "select 1 from app.document_scans where document_id = %s"
+        " and (first_page_no is not null or split_at is not null)",
+        (document_id,),
+    )
+    return await cur.fetchone() is not None
+
+
+async def has_cut_page(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    """Whether the case has any page that is not `failed`."""
+    cur = await conn.execute(
+        "select exists (select 1 from app.pages p join app.cases c on c.bundle_id = p.bundle_id"
+        " where c.id = %s and p.state is distinct from 'failed')",
+        (case_id,),
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])
 
 
 async def refuse_scan(conn: AsyncConnection, document_id: uuid.UUID, signature: str) -> None:
