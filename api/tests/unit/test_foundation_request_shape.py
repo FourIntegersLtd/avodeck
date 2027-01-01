@@ -246,3 +246,21 @@ async def test_a_dropped_connection_says_whether_the_call_may_have_run(
     with pytest.raises(ServiceBusy) as caught:
         await live.invoke(request(cell().models["sonnet"]))
     assert caught.value.timed_out is timed_out
+
+
+@pytest.mark.parametrize(
+    ("model_id", "thinking", "code"),
+    [
+        ("anthropic.claude-mystery-v1:0", "off", "unknown_model_family"),
+        ("anthropic.claude-sonnet-5-test-v1:0", "lots", "thinking_not_supported"),
+    ],
+)
+async def test_a_refused_shape_is_logged_with_its_reason_and_no_content(
+    model_id: str, thinking: str, code: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    live = LiveBedrock(cell(BEDROCK_SONNET_MODEL_ID=model_id), CREDS)
+    with caplog.at_level(logging.WARNING), pytest.raises((UnknownModel, ShapeNotSupported)) as caught:
+        await live.invoke(request(model_id, text="Ada Pemberton-Vale", thinking=thinking))
+    assert str(caught.value) == code, "a code, so the kit keeps it"
+    assert f"not sent: {code} (task T-test)" in caplog.text
+    assert "Pemberton" not in caplog.text

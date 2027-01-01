@@ -92,6 +92,19 @@ def test_a_call_that_ran_nothing_gives_its_tokens_back_but_counts_as_a_request()
         quota.release(first)
 
 
+def test_a_negative_token_count_is_refused_and_makes_no_room() -> None:
+    quota = limiter()
+    for counts in ((-1, 10), (10, -1)):
+        with pytest.raises(ValueError):
+            quota.admit(*counts, now=0.0)
+    first = quota.admit(500, 10, now=0.0).reservation
+    assert first is not None
+    for spent in ((-1, 10), (10, -1)):
+        with pytest.raises(ValueError):
+            quota.settle(first, input_tokens=spent[0], output_tokens=spent[1], now=1.0)
+    assert quota.used_tokens(now=1.0) == 600, "the reservation is still held"
+
+
 def test_no_token_quota_means_no_token_limit() -> None:
     assert limiter(tpm=None).admit(10**9, 10**6, now=0.0).reservation is not None
 
