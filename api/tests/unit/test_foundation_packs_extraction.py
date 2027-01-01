@@ -65,6 +65,10 @@ def test_the_rules_are_built_once_and_cannot_be_changed(library: packs.PackLibra
     assert pack.extraction_rules() is rules
     with pytest.raises(TypeError):
         rules.high_stakes["session"] = 1.0  # type: ignore[index]
+    with pytest.raises(TypeError):
+        rules.sweep["terms"]["drug"] = ()  # type: ignore[index]
+    with pytest.raises(TypeError):
+        rules.context["polarity"]["negated"] = ()  # type: ignore[index]
 
 
 @pytest.fixture
@@ -123,6 +127,11 @@ BAD = {
     "empty not-a-fact class": (_set("sweep/not_a_fact/furniture", []), "not_a_fact.*furniture"),
     "empty context cues": (_set("context/polarity/negated", []), "context.*negated"),
     "missing slot": (_drop("clause_splitters"), "clause_splitters"),
+    "class that looks for no kind": (_set("sweep/kinds/drug", []), "sweep.*kinds.*drug"),
+    "risk kind listed twice": (
+        _set("high_stakes", [{"kind": "session", "sample_rate": 0.1}, {"kind": "session", "sample_rate": 0}]),
+        "high_stakes.*session",
+    ),
     "unknown key": (_set("zz_extra", []), "zz_extra"),
 }
 
