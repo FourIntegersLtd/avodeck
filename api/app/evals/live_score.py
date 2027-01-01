@@ -18,6 +18,11 @@ NOTHING_WORDS = {"null", "none", "n/a", "-", "unknown"}
 # Field names that hold a measurement: like a mandatory field, what they say must be the expected fact's own.
 _MEASURES = ("value", "unit")
 _STRENGTH = "dose"  # a strength, or how to take it: held to the expected words only when it carries a missing figure
+_STRENGTHS = "dose_unit"  # the pack's words that follow a figure in a strength or a count
+_COUNTS = frozenset(  # of those, what is counted out rather than measured: "2 puffs" says no strength
+    "tablet tablets tab tabs capsule capsules cap caps puff puffs drop drops sachet sachets patch patches spray sprays "
+    "pessary suppository ampoule application spoonful".split()
+)
 
 
 def _share(part: int, whole: int) -> float:
@@ -49,6 +54,25 @@ def _pack_fields() -> tuple[frozenset[str], dict[str, tuple[str, ...]], dict[str
     named = {k: tuple(n for n in v if rules.span_shapes.get(f"{k}.{n}") == "words") for k, v in mandatory.items()}
     strengths = frozenset(str(k["key"]) for k in pack.fact_kinds() if _STRENGTH in k["fields"])
     return frozenset(dated), mandatory, named, strengths
+
+
+@functools.cache
+def _measures() -> frozenset[str]:
+    """The units that make a figure a strength, from the corpus's packs."""
+    from app.core.packs import default_library
+    from app.evals.extraction_live import CODES
+
+    terms = default_library().combine(*CODES).extraction_rules().sweep["terms"][_STRENGTHS]
+    return frozenset(atom for term in terms for atom in atoms(term)) - _COUNTS
+
+
+def _opens_with_strength(dose: tuple[str, ...]) -> bool:
+    """Whether a dose that starts with a figure gives a strength there: a bare figure, a percentage, or a figure
+    with a unit of measure. "1 tablet", "1-2 puffs" and "1 each morning" count."""
+    if not _figure(dose[0]):
+        return False
+    after = next((atom for atom in dose if not _figure(atom) and atom not in {"to", "or"}), None)
+    return after is None or after in _measures() or any("%" in atom for atom in dose)
 
 
 def _figure(atom: str) -> bool:
@@ -93,8 +117,8 @@ def agrees(fact: Mapping[str, Any], wanted: Mapping[str, Any]) -> bool:
         return False
     dose = _text((fact.get("fields") or {}).get(_STRENGTH))
     if collections.Counter(dose) - allowed:  # instructions may say more; another strength may not
-        units = {after for before, after in zip(value, value[1:], strict=False) if _figure(before)}
-        if _figure(dose[0]) or units.intersection(dose):
+        units = {after for before, after in zip(value, value[1:], strict=False) if _figure(before)} - _COUNTS
+        if _opens_with_strength(dose) or units.intersection(dose):
             return False
     names = named.get(kind, ())
     expected = [_text((wanted.get("fields") or {}).get(n)) for n in names]

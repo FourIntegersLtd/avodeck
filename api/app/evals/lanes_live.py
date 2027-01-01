@@ -15,7 +15,8 @@ every open one could cost, must fit the limit; the first request for each model,
 
 Request refusals (a 4xx: an empty balance arrives as one) stop the run after `REFUSALS_IN_A_ROW`, or past
 `REFUSAL_SHARE` of the requests, and are asked again by --resume. A saved file is resumed once: FILE.resumed names
-the file that carried it on.
+the file that carried it on. A resumed file's header names that one, and holds its answers and charges only once a
+"carried" line follows them: without it the copy was cut short, and the file it came from is the one to resume.
 
 FILE is one JSON object a line: a header, each answer as it arrives (requests as hashes), what the job stored, and
 the figures. A crash or a stop keeps every answer already paid for. FILE.spend notes each call before it is sent
@@ -276,6 +277,14 @@ def check_not_resumed(saved: Path) -> None:
         raise ValueError(f"{saved.name} was already resumed into {newer}: resume that one, or its spend is forgotten")
 
 
+def check_carried(saved: Path) -> None:
+    """A resumed file whose copy was cut short is missing answers that would be paid for again."""
+    records = read_lines(saved)
+    older = next(records, {}).get("carried_from")
+    if older and not any(x.get("type") == "carried" for x in records):
+        raise ValueError(f"{saved.name} was not carried whole from {older}: resume {older} instead")
+
+
 def mark_resumed(saved: Path, newer: Path) -> None:
     check_not_resumed(saved)
     with resumed_path(saved).open("x") as marker:
@@ -315,6 +324,7 @@ def replay_charges(path: Path) -> list[dict[str, Any]]:
 # --- saved answers -----------------------------------------------------------------------------------
 
 _PAGE = re.compile(r"^=== PAGE (\d+) ===$", re.MULTILINE)
+_REGION_PAGE = re.compile(r"^p(\d+)w\d+:", re.MULTILINE)  # a sweep question names its regions by word id
 _PLACEHOLDER = re.compile(r"\[([A-Z][A-Z_]*)_\d+\]")
 
 
@@ -489,6 +499,7 @@ class MeteredClient:
         ledger: Ledger | None = None,
         *,
         resume: Saved | None = None,
+        header: Mapping[str, Any] | None = None,
     ) -> None:
         self.inner, self.meter, self.saver = inner, meter, saver
         self.ledger, self.resume = ledger, resume
@@ -506,6 +517,8 @@ class MeteredClient:
         self._first: dict[tuple[str, str, str], asyncio.Lock] = collections.defaultdict(asyncio.Lock)
         if isinstance(inner, LiveAnthropic):
             self._watch(inner)
+        if header is not None:  # the first line: what --resume reads the file's kind from
+            self.saver.write(header)
         if resume is not None:
             self._carry(resume.path)
 
@@ -522,6 +535,10 @@ class MeteredClient:
                     self.failed.append(_charge_of(record))
             elif record.get("type") == "failed" and record.get("charged_usd"):
                 self.carry_charge(_charge_of(record))
+        if ledger_path(path).is_file():
+            for charge in _lost_charges(path, spent_usd(path)):
+                self.carry_charge(charge)
+        self.saver.write({"type": "carried"})
 
     def carry_charge(self, charge: Mapping[str, Any]) -> None:
         model = next((m for m, lane in LANE_OF.items() if lane == charge["lane"]), "")
@@ -706,6 +723,7 @@ class ReplayClient:
         self.unanswered = 0
         self._answered: dict[str | None, set[int]] = collections.defaultdict(set)
         self._missed: dict[str | None, set[int]] = collections.defaultdict(set)
+        self._unswept: set[int] = set()  # a page has several such questions: one answered does not cover another
 
     def _unasked(self, lane: str) -> set[int]:
         return self._missed[lane] - self._answered[lane]
@@ -715,8 +733,8 @@ class ReplayClient:
         return self._unasked("lane1")
 
     def not_finished(self) -> set[int]:
-        """The others whose second-lane question was needed and never sent."""
-        return self._unasked("lane2") - self.never_asked()
+        """The others with a second-lane or sweep question that was needed and never answered."""
+        return (self._unasked("lane2") | self._unswept) - self.never_asked()
 
     async def invoke(self, request: ModelRequest) -> ModelResponse:
         served = self.saved.take(request, repeat=True)
@@ -724,6 +742,8 @@ class ReplayClient:
         if served.missing is not None:  # a changed threshold asks something the run never paid for
             self.unanswered += 1
             self._missed[lane].update(no for no, _ in _blocks(served.missing))
+            if request.task_id == "T-07s":
+                self._unswept.update(int(no) for no in _REGION_PAGE.findall(request.text))
         self._answered[lane].update(no for no, _ in served.pages)
         if served.found and (call := _CALL.get()):
             call.usage, call.seconds = served.usage, served.seconds
@@ -1073,6 +1093,7 @@ async def execute(
         wanted = len(pages) if pages is not None else before.get("pages")
         if before.get("mode") != mode or before.get("pages") != wanted or not ledger_path(resume).is_file():
             raise ValueError("--resume takes a saved run of the same kind and pages, with its .spend file beside it")
+        check_carried(resume)
         check_not_resumed(resume)
         carried = spent_usd(resume)
     cell = run_env(env, limit_usd=limit, pages=len(pages) if pages is not None else 900)
@@ -1092,15 +1113,16 @@ async def execute(
     meter = Meter(math.inf if replay is not None else limit, spent=carried)  # a replay costs nothing
     saver = Saver(out)
     ledger = None if replay is not None else Ledger(out, carried)
-    client = MeteredClient(inner, meter, saver, ledger, resume=Saved(resume, resume=True) if resume else None)
-    saver.write(
-        {"type": "header", "mode": mode, "pages": len(numbers),
-         "limit_pounds": limit_pounds, "usd_per_gbp": USD_PER_GBP, "priced_on": PRICED_ON, "prices_usd": PRICES,
-         "thresholds": {k: v for k, v in cell.items() if _THRESHOLDS.match(k)}}
-    )  # fmt: skip
-    earlier = resume or replay
-    if earlier is not None:  # a resume has copied its file already; these are what is on no line of it
-        for charge in replay_charges(earlier) if replay else _lost_charges(earlier, carried):
+    header = {
+        "type": "header", "mode": mode, "pages": len(numbers),
+        "limit_pounds": limit_pounds, "usd_per_gbp": USD_PER_GBP, "priced_on": PRICED_ON, "prices_usd": PRICES,
+        "thresholds": {k: v for k, v in cell.items() if _THRESHOLDS.match(k)},
+        **({"carried_from": resume.name} if resume else {}),
+    }  # fmt: skip
+    saved = Saved(resume, resume=True) if resume else None
+    client = MeteredClient(inner, meter, saver, ledger, resume=saved, header=header)
+    if replay is not None:
+        for charge in replay_charges(replay):
             client.carry_charge(charge)
     try:
         if resume is not None:
@@ -1235,6 +1257,7 @@ def command(args: argparse.Namespace, env: Mapping[str, str] | None) -> int:
         if args.resume and not (args.resume.is_file() and ledger_path(args.resume).is_file()):
             raise ValueError("the --resume file, or its .spend file, is not there")
         if args.resume:
+            check_carried(args.resume)
             check_not_resumed(args.resume)
         scratch = _scratch_from(args.scratch_dir)
     except (ConfigError, ValueError) as problem:

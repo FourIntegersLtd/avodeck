@@ -62,13 +62,15 @@ def _number(value: float) -> str:
 
 def render(figures: Sequence[Figure], *, partial: str | None = None) -> str:
     lines = [f"PARTIAL: {partial}"] if partial else []
+    twinned = {f["name"].removesuffix(".lenient") for f in figures if f["name"].endswith(".lenient")}
     for f in figures:
         gate = "gate 0" if f["kind"] == "zero" else (f"gate {f['gate']:.2f}" if f["gate"] is not None else "")
         name = str(LABELS.get(f["name"], f["name"]))
         if name.endswith(".lenient"):
             name = f"{name.removesuffix('.lenient')} (lenient)"
+        strict = " [strict]" if f["name"] in twinned else ""
         if f["value"] is None:
-            lines.append(f"{name}: not measured" + (f" ({gate})" if gate else ""))
+            lines.append(f"{name}: not measured" + (f" ({gate})" if gate else "") + strict)
             continue
         if f["kind"] == "total":
             text = f"{name} = {_number(f['value'])} (over {_number(f['whole'])} {f['of']})"
@@ -77,7 +79,7 @@ def render(figures: Sequence[Figure], *, partial: str | None = None) -> str:
         ok = passed(f)
         if ok is not None:
             text += f" {gate} {'ok' if ok else 'FAIL'}"
-        lines.append(text.replace(" )", ")"))
+        lines.append(text.replace(" )", ")") + strict)
     return "\n".join(lines)
 
 
@@ -134,18 +136,22 @@ def _accuracy(state: Mapping[str, Any], truth: Mapping[str, Any]) -> list[Figure
         counts = loose.by_kind.get(kind, recorded_score.Counts())
         out.append(figure(f"recall.kind.{kind}.lenient", counts.matched, counts.matched + counts.missed))
     for lane in LANES:
-        counts = score.by_lane.get(lane, recorded_score.Counts())
-        out.append(figure(f"recall.{lane}", counts.matched, whole if counts.matched + counts.extra else 0))
-        out.append(figure(f"precision.{lane}", counts.matched, counts.matched + counts.extra, gate=0.95))
+        for scored, tail, floor in ((score, "", 0.95), (loose, ".lenient", None)):
+            counts = scored.by_lane.get(lane, recorded_score.Counts())
+            stored = counts.matched + counts.extra
+            out.append(figure(f"recall.{lane}{tail}", counts.matched, whole if stored else 0))
+            out.append(figure(f"precision.{lane}{tail}", counts.matched, stored, gate=floor))
     kinds = sorted({str(f["kind"]) for f in wanted} | set(score.by_kind) | set(GATED_KINDS))
     for kind in kinds:
         counts = score.by_kind.get(kind, recorded_score.Counts())
         floor = 0.90 if kind in GATED_KINDS else None
         out.append(figure(f"recall.kind.{kind}", counts.matched, counts.matched + counts.missed, gate=floor))
         out.append(figure(f"precision.kind.{kind}", counts.matched, counts.matched + counts.extra))
-    actions = [c for k, c in score.by_kind.items() if k in set(truth.get("action_kinds") or ())]
-    matched = sum(c.matched for c in actions)
-    out.append(figure("recall.clinical_actions", matched, matched + sum(c.missed for c in actions), gate=0.90))
+    for scored, tail, floor in ((score, "", 0.90), (loose, ".lenient", None)):
+        actions = [c for k, c in scored.by_kind.items() if k in set(truth.get("action_kinds") or ())]
+        matched = sum(c.matched for c in actions)
+        of_all = matched + sum(c.missed for c in actions)
+        out.append(figure(f"recall.clinical_actions{tail}", matched, of_all, gate=floor))
     right, filled, expected_fields = (
         _fields(found, wanted, truth.get("read_date") or (lambda text: None)) if whole else (0, 0, 0)
     )
