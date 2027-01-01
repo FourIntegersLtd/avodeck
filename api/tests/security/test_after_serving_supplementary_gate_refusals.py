@@ -219,8 +219,8 @@ async def test_a_cited_page_whose_facts_changed_since_they_were_acknowledged_is_
     put_state(admin, served, "checked")
     processed(admin, served)
     admin.execute(
-        "insert into app.late_fact_acknowledgements (case_id, page_id, person_id, revision, fact_ids, result_hash)"
-        " values (%s, %s, %s, 0, '{}', repeat('a', 64))",
+        "insert into app.late_fact_acknowledgements (case_id, page_id, person_id, revision, fact_ids, fact_versions, result_hash)"
+        " values (%s, %s, %s, 0, '{}', '{}', repeat('a', 64))",
         (served.case, served.pages[path.page], served.expert),
     )
     assert refusal(await sign(client_for, served, path)) == [item("late_facts_unacknowledged", path.page)]
