@@ -3,6 +3,7 @@ never the words of a page (rule 6): the screen finds the matched words again fro
 
 from __future__ import annotations
 
+import builtins
 import uuid
 from datetime import date
 from typing import Literal
@@ -13,6 +14,7 @@ from app.core.contracts.focus import MentionLabel, RouteKey
 
 Pile = Literal["match", "possible", "always", "unreadable", "none", "unsorted"]
 ReadingList = Literal["to_read", "other"]
+ObligationOrigin = Literal["core", "processing_exception", "ai_positive"]
 ScoringState = Literal["none", "idle", "scoring", "failed", "partial", "ready"]
 Answer = Literal["relevant", "not_relevant"]
 
@@ -42,7 +44,7 @@ class ObligationOut(BaseModel):
     """Why the page was to be read. `label` is the case pack's words for `label_key` when it has them; the screen has
     its own for the others."""
 
-    origin: Literal["core", "processing_exception", "ai_positive"]
+    origin: ObligationOrigin
     label_key: str
     label: str | None
 
@@ -96,11 +98,11 @@ class PileEntry(BaseModel):
     kind: str | None = None
     event_date: date | None = None
     date_basis: str | None = None  # `please_check`: the screen says to check the date on the page
-    matched: list[MatchedOut] = []
-    raises: list[RaiseOut] = []
-    obligations: list[ObligationOut] = []
-    issues: list[IssueLinkOut] = []
-    grades: list[GradeOut] = []
+    matched: builtins.list[MatchedOut] = []
+    raises: builtins.list[RaiseOut] = []
+    obligations: builtins.list[ObligationOut] = []
+    issues: builtins.list[IssueLinkOut] = []
+    grades: builtins.list[GradeOut] = []
     processing_state: str | None = None
 
 

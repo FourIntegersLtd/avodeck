@@ -13,7 +13,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
 from fastapi import Depends, Query, Request
 from psycopg.errors import CheckViolation
@@ -39,6 +39,7 @@ from app.core.contracts.focus import (
     version_settings,
 )
 from app.core.contracts.pipeline import EntryPointMissing
+from app.core.contracts.reading import PageReadLog
 from app.core.contracts.record_entries import checked_date_entries
 from app.core.contracts.review_obligations import PageObligation, ledger_state, page_obligations, sign_off_counts
 from app.core.errors import ApiError
@@ -59,6 +60,7 @@ from app.features.reader.focus_schemas import (
     IssueLinkOut,
     MatchedOut,
     NextEntryOut,
+    ObligationOrigin,
     ObligationOut,
     PileEntry,
     PileList,
@@ -153,7 +155,8 @@ async def reading_left(case_id: uuid.UUID, access: View, _on: On, conn: DbConn) 
 
 async def _read_pages(request: Request, conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID) -> set[uuid.UUID]:
     """The pages whose current picture the person has read."""
-    return await request.app.state.page_reads.own_read_page_ids(conn, case_id, person_id)
+    log: PageReadLog = request.app.state.page_reads
+    return await log.own_read_page_ids(conn, case_id, person_id)
 
 
 async def _pile_entries(
@@ -198,7 +201,7 @@ class _Detail:
         row = self.rows.get(e.entry_id) if e.entry_id else None
         owed = {
             (o.origin, o.label_key): ObligationOut(
-                origin=o.origin, label_key=o.label_key, label=self.label(o.label_key)
+                origin=cast(ObligationOrigin, o.origin), label_key=o.label_key, label=self.label(o.label_key)
             )
             for o in self.obligations
             if o.page_id == e.page_id and o.entry_id in (None, e.entry_id)
@@ -408,6 +411,7 @@ Limit = Annotated[int, Query(ge=1, le=500)]
 
 
 async def _spot_view(
+    request: Request,
     conn: DbConn,
     case_id: uuid.UUID,
     person_id: uuid.UUID,
@@ -423,12 +427,14 @@ async def _spot_view(
         )
     answers: dict[str, str] = draw["answers"]
     rows = await focus_spot_check.entries(conn, case_id, draw["entry_ids"], person_id)
+    # What an entry is and when shows only for a page whose current picture this person has read (rule 3).
+    opened = await _read_pages(request, conn, case_id, person_id)
     entries = [
         SpotEntry(
             id=r["id"],
-            kind=r["kind"] if r["read"] else None,
-            event_date=r["event_date"] if r["read"] else None,
-            date_basis=r["date_basis"] if r["read"] else None,
+            kind=r["kind"] if r["page_id"] in opened else None,
+            event_date=r["event_date"] if r["page_id"] in opened else None,
+            date_basis=r["date_basis"] if r["page_id"] in opened else None,
             first_page=r["page"],
             last_page=r["page"],
             answer=answers.get(str(r["id"])),  # type: ignore[arg-type]
@@ -479,6 +485,7 @@ async def _current_draw(conn: DbConn, case_id: uuid.UUID, bands: EntryBands) -> 
 
 @router.get("/focus/spot-check", response_model=FocusSpotCheckOut, response_model_exclude_unset=True)
 async def read_spot_check(
+    request: Request,
     case_id: uuid.UUID,
     access: View,
     _on: On,
@@ -489,11 +496,12 @@ async def read_spot_check(
 ) -> FocusSpotCheckOut:
     bands = await entry_bands(conn, case_id)
     draw = await _current_draw(conn, case_id, bands)
-    return await _spot_view(conn, case_id, scope.person_id, bands.version, draw, cursor, limit)
+    return await _spot_view(request, conn, case_id, scope.person_id, bands.version, draw, cursor, limit)
 
 
 @router.post("/focus/spot-check", response_model=FocusSpotCheckOut, response_model_exclude_unset=True)
 async def draw_spot_check(
+    request: Request,
     case_id: uuid.UUID,
     access: SpotCheck,
     _on: On,
@@ -512,7 +520,7 @@ async def draw_spot_check(
         pile = await _pile_to_draw_from(conn, case_id, bands)
         await focus_spot_check.create(conn, case_id, bands.focus_version_id, scope.person_id, pile)
     draw = await _current_draw(conn, case_id, bands)
-    return await _spot_view(conn, case_id, scope.person_id, bands.version, draw, cursor, limit)
+    return await _spot_view(request, conn, case_id, scope.person_id, bands.version, draw, cursor, limit)
 
 
 @router.put(
@@ -521,6 +529,7 @@ async def draw_spot_check(
     response_model_exclude_unset=True,
 )
 async def answer_spot_check(
+    request: Request,
     case_id: uuid.UUID,
     entry_id: uuid.UUID,
     body: SpotAnswerIn,
@@ -547,7 +556,7 @@ async def answer_spot_check(
         draw = await focus_spot_check.find(conn, case_id, bands.focus_version_id)  # type: ignore[arg-type]
     elif given != body.answer:
         raise ApiError("conflict", "That answer has been given and is kept as it was.", 409)
-    view = await _spot_view(conn, case_id, scope.person_id, bands.version, draw, cursor, limit)
+    view = await _spot_view(request, conn, case_id, scope.person_id, bands.version, draw, cursor, limit)
     offer = body.answer == "relevant" and focus_words.can_add_focus_word()
     return SpotAnswerOut(**view.model_dump(), offer_add_word=offer)
 

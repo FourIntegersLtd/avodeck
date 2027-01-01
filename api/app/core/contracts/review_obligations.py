@@ -8,6 +8,10 @@ reads them here.
 - `open_obligations(conn, case_id)`: the obligations still open (2.5). One is open while it has no disposition and
   the case's named expert has no read that counts for citing of its source version. Nobody else's read ends one, and a
   read with no version never does. `OPEN` is that test, for the pipeline to use on the rows it moves.
+- `page_obligations(conn, case_id, page_ids)`: every obligation of those pages' current picture, satisfied or not, for
+  a screen that says why a page was to be read. Show it only for a page the person has read (rule 3).
+- `sign_off_counts(conn, case_id)`: pages read that were owed, counted by origin, and the numbers only of the pages
+  still open (seventh review C.3).
 - `ledger_state(conn, case_id)`: whether the case's obligations can be trusted to be complete. An empty list of open
   obligations means "nothing to read" only when it is True.
 """
@@ -15,6 +19,7 @@ reads them here.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from psycopg import AsyncConnection
@@ -73,3 +78,51 @@ async def ledger_state(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
         (case_id, list(PIPELINE_RUN_KINDS)),
     )
     return await cur.fetchone() is not None
+
+
+ORIGINS = ("core", "processing_exception", "ai_positive")
+
+
+@dataclass(frozen=True)
+class PageObligation:
+    page_id: uuid.UUID
+    entry_id: uuid.UUID | None
+    origin: str
+    label_key: str
+
+
+async def page_obligations(
+    conn: AsyncConnection, case_id: uuid.UUID, page_ids: Sequence[uuid.UUID]
+) -> list[PageObligation]:
+    """The obligations of the current picture of `page_ids`, satisfied or not, without those disposed of."""
+    cur = await conn.execute(
+        "select o.page_id, o.entry_id, o.origin, o.label_key from app.page_review_obligations o"
+        " join app.page_source_versions s on s.id = o.source_version_id and s.superseded_at is null"
+        " where o.case_id = %s and o.page_id = any(%s)"
+        " and not exists (select 1 from app.page_review_dispositions d where d.obligation_id = o.id)"
+        " order by o.origin, o.created_at, o.id",
+        (case_id, list(page_ids)),
+    )
+    return [PageObligation(*row) for row in await cur.fetchall()]
+
+
+@dataclass(frozen=True)
+class SignOffCounts:
+    read_by_origin: dict[str, int]
+    open_pages: tuple[int, ...]
+
+
+async def sign_off_counts(conn: AsyncConnection, case_id: uuid.UUID) -> SignOffCounts:
+    """Pages that were owed and have been read, counted by origin, and the numbers only of the pages still open: a page
+    with anything open is in `open_pages` and in no count, so nothing says why it is owed."""
+    still = {o.page_id: o.page_no for o in await open_obligations(conn, case_id)}
+    cur = await conn.execute(
+        "select o.origin, count(distinct o.page_id) from app.page_review_obligations o"
+        " join app.page_source_versions s on s.id = o.source_version_id and s.superseded_at is null"
+        " where o.case_id = %s and not (o.page_id = any(%s))"
+        " and not exists (select 1 from app.page_review_dispositions d where d.obligation_id = o.id)"
+        " group by o.origin",
+        (case_id, list(still)),
+    )
+    found: dict[str, int] = dict(await cur.fetchall())
+    return SignOffCounts({k: found.get(k, 0) for k in ORIGINS}, tuple(sorted(set(still.values()))))
