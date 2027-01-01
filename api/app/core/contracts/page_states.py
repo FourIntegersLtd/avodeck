@@ -1,0 +1,166 @@
+"""Page states, processing revisions and the lane results both the reader and the report build on (ADR 0049, 0050).
+
+Every function runs on the caller's connection, so row-level security applies, and inside the caller's
+transaction. Whoever changes a case's facts or regions calls `record_revision` in the same transaction;
+`advance_page` and `resolve_fact` do so themselves. States, ids, word ids and codes only: never page text (rule 6).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+from datetime import datetime
+from typing import Literal
+
+from psycopg import AsyncConnection
+from pydantic import BaseModel, ConfigDict
+
+PageStateName = Literal["cut", "words_available", "extracted", "checked", "failed"]
+FailureReason = Literal["ocr_failed", "extraction_failed"]
+ProcessingState = Literal[
+    "uploading", "security_check", "pages_available", "reading", "extracting", "checking", "ready", "attention_needed"
+]
+RegionReason = Literal["no_fact", "unreadable", "struck", "not_asked", "conflict", "unresolved_after_escalation"]
+ResolutionItem = Literal["incomplete", "conflict", "possible_duplicate", "late"]
+
+
+class PageState(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    page_id: uuid.UUID
+    page_no: int
+    state: PageStateName
+    reason: FailureReason | None  # for support and the report's checks, never shown to the expert (ADR 0050)
+    changed_at: datetime
+
+
+class PageRegion(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: uuid.UUID
+    page_id: uuid.UUID
+    word_ids: list[str]
+    reason: RegionReason
+    created_at: datetime
+
+
+class ProcessingRevision(BaseModel):
+    """`number` is what is compared; `hash` is for the audit trail. Number 0: nothing recorded yet."""
+
+    model_config = ConfigDict(frozen=True)
+
+    case_id: uuid.UUID
+    number: int
+    hash: str
+
+
+_LOCK_KEY = "hashtextextended('processing_revision:' || %s::text, 0)"
+
+# One line for each page state, fact version and live region of the case, in a fixed order.
+_MANIFEST = """
+with pages as (
+  select p.id, p.state from app.pages p
+   where p.bundle_id = (select bundle_id from app.cases where id = %(case)s)
+)
+select line from (
+  select 'p:' || id::text || ':' || state as line from pages
+  union all
+  select 'f:' || f.id::text || ':' || f.version::text from app.facts f where f.case_id = %(case)s
+  union all
+  select 'r:' || r.id::text from app.page_regions r join pages on pages.id = r.page_id where r.superseded_at is null
+) m order by line
+"""
+
+
+async def current_revision(conn: AsyncConnection, case_id: uuid.UUID, lock: bool = False) -> ProcessingRevision:
+    """The case's latest revision. With `lock`, no new one can be recorded until the transaction ends."""
+    if lock:
+        await conn.execute(f"select pg_advisory_xact_lock_shared({_LOCK_KEY})", (case_id,))  # noqa: S608
+    cur = await conn.execute(
+        "select number, hash from app.processing_revisions where case_id = %s order by number desc limit 1", (case_id,)
+    )
+    row = await cur.fetchone()
+    number, digest = (int(row[0]), str(row[1])) if row else (0, "")
+    return ProcessingRevision(case_id=case_id, number=number, hash=digest)
+
+
+async def record_revision(conn: AsyncConnection, case_id: uuid.UUID) -> ProcessingRevision:
+    """The next revision of the case, numbered under a lock held until the transaction ends."""
+    await conn.execute(f"select pg_advisory_xact_lock({_LOCK_KEY})", (case_id,))  # noqa: S608
+    cur = await conn.execute(_MANIFEST, {"case": case_id})
+    digest = hashlib.sha256("\n".join(str(r[0]) for r in await cur.fetchall()).encode()).hexdigest()
+    number = (await current_revision(conn, case_id)).number + 1
+    await conn.execute(
+        "insert into app.processing_revisions (case_id, number, hash) values (%s, %s, %s)", (case_id, number, digest)
+    )
+    return ProcessingRevision(case_id=case_id, number=number, hash=digest)
+
+
+async def advance_page(
+    conn: AsyncConnection, page_id: uuid.UUID, to: PageStateName, reason: FailureReason | None = None
+) -> None:
+    """Move a page (state-machines.md "Page"; the database refuses any other move) and record the revision of
+    each case that reads its bundle. Raises LookupError for a page the caller cannot see."""
+    cur = await conn.execute(
+        "update app.pages set state = %s, state_reason = %s where id = %s returning bundle_id", (to, reason, page_id)
+    )
+    row = await cur.fetchone()
+    if row is None:
+        raise LookupError("no such page")
+    cases = await conn.execute(
+        "select id from app.cases where bundle_id = %s and status <> 'deleted' order by id", (row[0],)
+    )
+    for (case_id,) in await cases.fetchall():
+        await record_revision(conn, case_id)
+
+
+async def set_processing_state(conn: AsyncConnection, case_id: uuid.UUID, state: ProcessingState) -> None:
+    """The case's internal progress. Never its status. Setting it also turns on the "late" rule for the case."""
+    cur = await conn.execute(
+        "update app.cases set processing_state = %s where id = %s and processing_state is distinct from %s",
+        (state, case_id, state),
+    )
+    if cur.rowcount == 0:
+        seen = await conn.execute("select 1 from app.cases where id = %s and processing_state = %s", (case_id, state))
+        if await seen.fetchone() is None:
+            raise LookupError("no such case")
+
+
+async def page_states(conn: AsyncConnection, case_id: uuid.UUID) -> list[PageState]:
+    """Every page of the case's bundle in page order: nothing is hidden."""
+    cur = await conn.execute(
+        "select p.id, p.bundle_page_no, p.state, p.state_reason, p.state_changed_at from app.pages p"
+        " where p.bundle_id = (select bundle_id from app.cases where id = %s) order by p.bundle_page_no",
+        (case_id,),
+    )
+    return [
+        PageState(page_id=i, page_no=n, state=s, reason=r, changed_at=at) for i, n, s, r, at in await cur.fetchall()
+    ]
+
+
+async def page_regions(conn: AsyncConnection, page_id: uuid.UUID) -> list[PageRegion]:
+    """The page's unresolved regions. A hint about what the page holds: serve it only behind blind read."""
+    cur = await conn.execute(
+        "select id, word_ids, reason, created_at from app.page_regions"
+        " where page_id = %s and superseded_at is null order by created_at, id",
+        (page_id,),
+    )
+    return [
+        PageRegion(id=i, page_id=page_id, word_ids=w, reason=r, created_at=at) for i, w, r, at in await cur.fetchall()
+    ]
+
+
+async def resolve_fact(conn: AsyncConnection, fact_id: uuid.UUID, item: ResolutionItem) -> bool:
+    """Clear one entry of `facts.needs_resolution`. Write the event that settles it first, in the same
+    transaction: the database refuses (AV409) unless `app.fact_resolution_settled(fact, item)` says it is there.
+    False when the fact does not carry the item (or the caller cannot change it)."""
+    cur = await conn.execute(
+        "update app.facts set needs_resolution = array_remove(needs_resolution, %s)"
+        " where id = %s and %s = any(needs_resolution) returning case_id",
+        (item, fact_id, item),
+    )
+    row = await cur.fetchone()
+    if row is None:
+        return False
+    await record_revision(conn, row[0])
+    return True

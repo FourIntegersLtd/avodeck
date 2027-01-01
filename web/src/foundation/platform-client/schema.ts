@@ -2468,6 +2468,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/cases/{case_id}/page-states": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Page States */
+        get: operations["page_states_v1_cases__case_id__page_states_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cases/{case_id}/pages": {
         parameters: {
             query?: never;
@@ -2734,6 +2751,23 @@ export interface paths {
         put?: never;
         /** Mark Read */
         post: operations["mark_read_v1_cases__case_id__pages__page_no__read_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/pages/{page_no}/regions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Page Regions */
+        get: operations["page_regions_v1_cases__case_id__pages__page_no__regions_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7113,7 +7147,7 @@ export interface components {
         ClipIn: {
             /** Label */
             label?: string | null;
-            region: components["schemas"]["Region"];
+            region: components["schemas"]["Region-Input"];
             /**
              * Turn
              * @description How the page was turned (clockwise degrees) where the box was drawn. Left out: the page's saved turn.
@@ -7151,7 +7185,7 @@ export interface components {
             label: string;
             /** Page No */
             page_no: number;
-            region: components["schemas"]["Region"];
+            region: components["schemas"]["app__features__reader__clips_schemas__Region"];
             /** Removed At */
             removed_at: string | null;
             /**
@@ -11604,6 +11638,11 @@ export interface components {
              */
             role: "entry" | "later";
         };
+        /** PageRegions */
+        PageRegions: {
+            /** Regions */
+            regions: components["schemas"]["app__features__pipeline__page_states_schemas__Region"][];
+        };
         /** PageReplacement */
         PageReplacement: {
             /**
@@ -11637,6 +11676,52 @@ export interface components {
             filename: string;
             /** Found */
             found: number;
+        };
+        /** PageStateCounts */
+        PageStateCounts: {
+            /**
+             * Checked
+             * @default 0
+             */
+            checked: number;
+            /**
+             * Cut
+             * @default 0
+             */
+            cut: number;
+            /**
+             * Extracted
+             * @default 0
+             */
+            extracted: number;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+            /**
+             * Words Available
+             * @default 0
+             */
+            words_available: number;
+        };
+        /** PageStateItem */
+        PageStateItem: {
+            /** Page No */
+            page_no: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "cut" | "words_available" | "extracted" | "checked" | "failed";
+        };
+        /** PageStates */
+        PageStates: {
+            counts: components["schemas"]["PageStateCounts"];
+            /** Pages */
+            pages: components["schemas"]["PageStateItem"][];
+            /** Revision */
+            revision: number;
         };
         /** PageSummary */
         PageSummary: {
@@ -12584,7 +12669,7 @@ export interface components {
          * Region
          * @description Where on the page, as fractions 0..1 of the page as shown (x across from the left, y down from the top).
          */
-        Region: {
+        "Region-Input": {
             /** X0 */
             x0: number;
             /** X1 */
@@ -15558,6 +15643,35 @@ export interface components {
             set_by: string;
             /** Until */
             until: string | null;
+        };
+        /** Region */
+        app__features__pipeline__page_states_schemas__Region: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "no_fact" | "unreadable" | "struck" | "not_asked" | "conflict" | "unresolved_after_escalation";
+            /** Word Ids */
+            word_ids: string[];
+        };
+        /**
+         * Region
+         * @description Where on the page, as fractions 0..1 of the page as shown (x across from the left, y down from the top).
+         */
+        app__features__reader__clips_schemas__Region: {
+            /** X0 */
+            x0: number;
+            /** X1 */
+            x1: number;
+            /** Y0 */
+            y0: number;
+            /** Y1 */
+            y1: number;
         };
         /**
          * Box
@@ -22349,6 +22463,46 @@ export interface operations {
             };
         };
     };
+    page_states_v1_cases__case_id__page_states_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageStates"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     list_pages_v1_cases__case_id__pages_get: {
         parameters: {
             query?: {
@@ -23073,6 +23227,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReadOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    page_regions_v1_cases__case_id__pages__page_no__regions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+                page_no: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageRegions"];
                 };
             };
             /** @description Validation Error */

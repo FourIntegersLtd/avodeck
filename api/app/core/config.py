@@ -200,6 +200,11 @@ def queue_retention_days(env: Mapping[str, str] | None = None) -> int:
     return env_int(source, "QUEUE_RETENTION_DAYS", DEFAULT_QUEUE_RETENTION_DAYS, minimum=1)
 
 
+def pipeline_progressive_ready(env: Mapping[str, str] | None = None) -> bool:
+    """`PIPELINE_PROGRESSIVE_READY`, off by default (ADR 0050): the case opens while the bundle is still read."""
+    return env_bool(os.environ if env is None else env, "PIPELINE_PROGRESSIVE_READY")
+
+
 DEFAULT_PIPELINE_BATCH_WINDOW = 2
 
 

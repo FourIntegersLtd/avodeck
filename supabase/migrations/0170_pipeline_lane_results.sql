@@ -1,0 +1,266 @@
+-- 0170 pipeline: processing revisions, lane results and facts that need the expert (ADR 0049 rules 3 and 4,
+-- ADR 0050 section 2). Every new column holds ids, word ids, field names or short codes, never page text (rule 6).
+
+set role app_migrator;
+
+-- Shapes -----------------------------------------------------------------------------------------
+
+create function app.is_word_id(p text) returns boolean
+  language sql immutable strict parallel safe
+  set search_path = ''
+as $$ select p ~ '^[a-z]{1,2}[0-9]{1,6}([a-z]{1,2}[0-9]{1,6})?$' $$;
+
+create function app.are_word_ids(p jsonb) returns boolean
+  language sql immutable parallel safe
+  set search_path = ''
+as $$
+  select case when jsonb_typeof(p) <> 'array' then false else not exists (
+    select 1 from jsonb_array_elements(p) e
+     where jsonb_typeof(e) <> 'string' or not app.is_word_id(e #>> '{}')) end
+$$;
+
+-- {field name: [word id]}, or with `p_spans` {field name: [[word id]]} (one list for each other answer).
+create function app.is_field_word_ids(p jsonb, p_spans boolean) returns boolean
+  language sql immutable parallel safe
+  set search_path = ''
+as $$
+  select case when jsonb_typeof(p) <> 'object' then false else not exists (
+    select 1 from jsonb_each(p) f
+     where f.key !~ '^[a-z][a-z0-9_]{0,39}$'
+        or case
+             when not p_spans then not app.are_word_ids(f.value)
+             when jsonb_typeof(f.value) <> 'array' then true
+             else exists (select 1 from jsonb_array_elements(f.value) s where not app.are_word_ids(s))
+           end) end
+$$;
+grant execute on function app.is_word_id(text), app.are_word_ids(jsonb), app.is_field_word_ids(jsonb, boolean)
+  to app_api, app_worker;
+
+-- Facts ------------------------------------------------------------------------------------------
+
+alter table app.facts
+  add column occurrence_id text
+    check (occurrence_id ~ '^[a-z]{0,3}[0-9]{1,9}([_.:-]?[a-z]{0,3}[0-9]{1,9}){0,3}$'),
+  add column entry_anchor text check (app.is_word_id(entry_anchor)),
+  add column field_word_ids jsonb not null default '{}' check (app.is_field_word_ids(field_word_ids, false)),
+  add column alternate_word_ids jsonb not null default '{}' check (app.is_field_word_ids(alternate_word_ids, true)),
+  add column conflict_word_ids jsonb not null default '{}' check (app.is_field_word_ids(conflict_word_ids, true)),
+  add column answer_ids uuid[] not null default '{}',
+  add column needs_resolution text[] not null default '{}'
+    check (needs_resolution <@ array['incomplete', 'conflict', 'possible_duplicate', 'late']
+           and cardinality(needs_resolution) <= 4);
+
+-- The hook for the event that settles an item. The reader package replaces this function to look for its own
+-- event (the acknowledgement, or the resolution the expert recorded). Until then nothing is settled.
+create function app.fact_resolution_settled(p_fact uuid, p_item text) returns boolean
+  language sql stable
+  set search_path = ''
+as $$ select false $$;
+
+create function app.facts_resolution_guard() returns trigger
+  language plpgsql
+  security definer
+  set search_path = ''
+as $$
+declare
+  changed boolean := true;
+begin
+  if session_user not in ('app_api', 'app_worker') then
+    return new;
+  end if;
+  if tg_op = 'UPDATE' then
+    if session_user = 'app_api'
+       and (new.occurrence_id, new.entry_anchor, new.field_word_ids, new.alternate_word_ids, new.conflict_word_ids,
+            new.answer_ids)
+           is distinct from (old.occurrence_id, old.entry_anchor, old.field_word_ids, old.alternate_word_ids,
+                             old.conflict_word_ids, old.answer_ids) then
+      perform app.refuse('how a fact was read is written by the worker only');
+    end if;
+    if exists (select 1 from unnest(old.needs_resolution) i
+                where i <> all (new.needs_resolution) and not app.fact_resolution_settled(old.id, i)) then
+      perform app.refuse('an item is cleared only with the event that settles it');
+    end if;
+    changed := (new.value, new.fields, new.word_ids, new.event_date, new.date_basis)
+                 is distinct from (old.value, old.fields, old.word_ids, old.event_date, old.date_basis)
+               or new.value_sealed is distinct from old.value_sealed;
+    changed := changed and not app.fact_only_sealed(old, new);
+  end if;
+  -- "late": the system added or changed a fact on a page the named expert had already read. Only for a case
+  -- processed progressively (`processing_state` set), so nothing changes for the others.
+  if session_user = 'app_worker' and changed and 'late' <> all (new.needs_resolution) and exists (
+    select 1 from app.cases c
+      join app.page_reads r on r.case_id = c.id and r.person_id = c.named_expert_id
+     where c.id = new.case_id and c.processing_state is not null and r.page_id = new.page_id
+  ) then
+    new.needs_resolution := array_append(new.needs_resolution, 'late');
+  end if;
+  if tg_op = 'UPDATE' and new.status in ('verified', 'edited') and cardinality(new.needs_resolution) > 0 and (
+       new.status is distinct from old.status
+       or (session_user = 'app_api' and new.needs_resolution = old.needs_resolution)
+     ) then
+    perform app.refuse('a fact that needs resolving cannot be verified');
+  end if;
+  return new;
+end
+$$;
+create trigger facts_resolution_guard before insert or update on app.facts
+  for each row execute function app.facts_resolution_guard();
+
+-- Processing revisions ---------------------------------------------------------------------------
+
+create table app.processing_revisions (
+  case_id uuid not null references app.cases (id) on delete cascade,
+  number integer not null check (number > 0),
+  hash text not null check (hash ~ '^[0-9a-f]{64}$'),
+  created_at timestamptz not null default now(),
+  primary key (case_id, number)
+);
+
+create function app.processing_revisions_guard() returns trigger
+  language plpgsql
+  security definer
+  set search_path = ''
+as $$
+begin
+  perform pg_advisory_xact_lock(hashtextextended('processing_revision:' || new.case_id::text, 0));
+  if new.number is distinct from
+     (select coalesce(max(r.number), 0) + 1 from app.processing_revisions r where r.case_id = new.case_id) then
+    perform app.refuse('a revision takes the next number');
+  end if;
+  return new;
+end
+$$;
+create trigger processing_revisions_guard before insert on app.processing_revisions
+  for each row execute function app.processing_revisions_guard();
+
+-- Lane results: page children, so they belong to the page's bundle (ADR 0034) -------------------------
+
+create function app.page_child_bundle() returns trigger
+  language plpgsql
+  set search_path = ''
+as $$
+begin
+  new.bundle_id := (select p.bundle_id from app.pages p where p.id = new.page_id);
+  return new;
+end
+$$;
+
+create table app.page_stage_results (
+  id uuid primary key default gen_random_uuid(),
+  bundle_id uuid not null references app.bundles (id),
+  page_id uuid not null references app.pages (id) on delete cascade,
+  stage text not null check (stage ~ '^[a-z][a-z0-9_]{0,39}$'),
+  stage_version integer not null check (stage_version > 0),
+  answer_ids uuid[] not null default '{}',
+  created_at timestamptz not null default now(),
+  unique (page_id, stage, stage_version)
+);
+create index page_stage_results_bundle on app.page_stage_results (bundle_id);
+create trigger page_stage_results_bundle before insert on app.page_stage_results
+  for each row execute function app.page_child_bundle();
+
+create table app.page_regions (
+  id uuid primary key default gen_random_uuid(),
+  bundle_id uuid not null references app.bundles (id),
+  page_id uuid not null references app.pages (id) on delete cascade,
+  word_ids text[] not null check (cardinality(word_ids) > 0),
+  reason text not null check (reason in
+    ('no_fact', 'unreadable', 'struck', 'not_asked', 'conflict', 'unresolved_after_escalation')),
+  created_at timestamptz not null default now(),
+  superseded_at timestamptz
+);
+create index page_regions_page on app.page_regions (page_id) where superseded_at is null;
+create index page_regions_bundle on app.page_regions (bundle_id);
+create trigger page_regions_bundle before insert on app.page_regions
+  for each row execute function app.page_child_bundle();
+
+create function app.page_regions_guard() returns trigger
+  language plpgsql
+  set search_path = ''
+as $$
+begin
+  if tg_op = 'INSERT' then
+    if exists (select 1 from unnest(new.word_ids) w where not exists
+                 (select 1 from app.ocr_words o where o.page_id = new.page_id and o.word_id = w)) then
+      perform app.refuse('a region names words of its own page');
+    end if;
+  elsif old.superseded_at is not null and new.superseded_at is distinct from old.superseded_at then
+    perform app.refuse('a superseded region stays superseded');
+  end if;
+  return new;
+end
+$$;
+create trigger page_regions_guard before insert or update on app.page_regions
+  for each row execute function app.page_regions_guard();
+
+-- Possible duplicates ------------------------------------------------------------------------------
+
+create table app.fact_possible_duplicates (
+  case_id uuid not null references app.cases (id) on delete cascade,
+  fact_id uuid not null references app.facts (id) on delete cascade,
+  other_fact_id uuid not null references app.facts (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  resolved_at timestamptz,
+  primary key (fact_id, other_fact_id),
+  check (fact_id <> other_fact_id)
+);
+create index fact_possible_duplicates_case on app.fact_possible_duplicates (case_id);
+create index fact_possible_duplicates_other on app.fact_possible_duplicates (other_fact_id);
+
+create function app.fact_possible_duplicates_guard() returns trigger
+  language plpgsql
+  set search_path = ''
+as $$
+begin
+  if (select count(*) from app.facts f
+       where f.id in (new.fact_id, new.other_fact_id) and f.case_id = new.case_id) <> 2 then
+    perform app.refuse('a pair joins two facts of one case');
+  end if;
+  return new;
+end
+$$;
+create trigger fact_possible_duplicates_guard before insert on app.fact_possible_duplicates
+  for each row execute function app.fact_possible_duplicates_guard();
+
+-- Access -------------------------------------------------------------------------------------------
+
+alter table app.processing_revisions enable row level security;
+alter table app.page_stage_results enable row level security;
+alter table app.page_regions enable row level security;
+alter table app.fact_possible_duplicates enable row level security;
+revoke all on app.processing_revisions, app.page_stage_results, app.page_regions, app.fact_possible_duplicates
+  from public, app_api, app_worker;
+
+grant select, insert on app.processing_revisions to app_api, app_worker;
+grant select on app.page_stage_results, app.page_regions, app.fact_possible_duplicates to app_api, app_worker;
+grant insert on app.page_stage_results, app.page_regions, app.fact_possible_duplicates to app_worker;
+grant update (superseded_at) on app.page_regions to app_worker;
+grant update (resolved_at) on app.fact_possible_duplicates to app_api;
+
+create policy processing_revisions_view on app.processing_revisions for select to app_api
+  using (app.can_access_case(case_id, 'case.view_content'));
+create policy processing_revisions_add on app.processing_revisions for insert to app_api
+  with check (app.can_access_case(case_id, 'fact.verify'));
+create policy processing_revisions_job on app.processing_revisions to app_worker
+  using (case_id = app.current_job_case_id()) with check (case_id = app.current_job_case_id());
+
+create policy page_stage_results_view on app.page_stage_results for select to app_api
+  using (app.can_access_bundle(bundle_id, 'case.view_content'));
+create policy page_stage_results_job on app.page_stage_results to app_worker
+  using (bundle_id = (select c.bundle_id from app.cases c where c.id = app.current_job_case_id()))
+  with check (bundle_id = (select c.bundle_id from app.cases c where c.id = app.current_job_case_id()));
+
+create policy page_regions_view on app.page_regions for select to app_api
+  using (app.can_access_bundle(bundle_id, 'case.view_content'));
+create policy page_regions_job on app.page_regions to app_worker
+  using (bundle_id = (select c.bundle_id from app.cases c where c.id = app.current_job_case_id()))
+  with check (bundle_id = (select c.bundle_id from app.cases c where c.id = app.current_job_case_id()));
+
+create policy fact_possible_duplicates_view on app.fact_possible_duplicates for select to app_api
+  using (app.can_access_case(case_id, 'case.view_content'));
+create policy fact_possible_duplicates_change on app.fact_possible_duplicates for update to app_api
+  using (app.can_access_case(case_id, 'fact.verify')) with check (app.can_access_case(case_id, 'fact.verify'));
+create policy fact_possible_duplicates_job on app.fact_possible_duplicates to app_worker
+  using (case_id = app.current_job_case_id()) with check (case_id = app.current_job_case_id());
+
+reset role;
