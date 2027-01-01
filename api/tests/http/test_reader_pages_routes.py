@@ -33,6 +33,7 @@ from app.core.storage import CaseFileStorage
 from app.features.pipeline.paths import page_image_path
 from tests.fixtures.stub_facts import load_stub_facts
 from tests.support.files import build_app, local_storage
+from tests.support.page_versions import read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -73,7 +74,7 @@ def base(w: dict[str, Any]) -> str:
 
 
 async def mark_read(client: httpx.AsyncClient, w: dict[str, Any], n: int, dwell: int = 30) -> httpx.Response:
-    return await client.post(f"{base(w)}/pages/{n}/read", json={"dwell_seconds": dwell})
+    return await client.post(f"{base(w)}/pages/{n}/read", json=read_body(w["case"], n, dwell))
 
 
 async def test_suggestions_stay_hidden_until_the_page_is_read(

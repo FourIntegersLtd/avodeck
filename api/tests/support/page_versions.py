@@ -1,0 +1,61 @@
+"""A fixture page's picture version and served receipt, for tests that mark a page read (P1b). Made-up ids only."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import psycopg
+
+
+def version_page(admin: psycopg.Connection, case: uuid.UUID, page: uuid.UUID) -> uuid.UUID:
+    """The page's current source version, made as the pipeline would if it has none."""
+    row = admin.execute(
+        "select id from app.page_source_versions where page_id = %s and superseded_at is null", (page,)
+    ).fetchone()
+    if row is None:
+        row = admin.execute(
+            "insert into app.page_source_versions (case_id, page_id, source_event) values (%s, %s, 'zz:test')"
+            " returning id",
+            (case, page),
+        ).fetchone()
+    assert row is not None
+    return row[0]
+
+
+def page_of(admin: psycopg.Connection, case: uuid.UUID, page_no: int) -> uuid.UUID:
+    row = admin.execute(
+        "select p.id from app.pages p join app.cases c on c.bundle_id = p.bundle_id"
+        " where c.id = %s and p.bundle_page_no = %s",
+        (case, page_no),
+    ).fetchone()
+    assert row is not None
+    return row[0]
+
+
+def shown(admin: psycopg.Connection, case: uuid.UUID, page_no: int, person: uuid.UUID) -> str:
+    """The version id of the page, with the receipt the image route would have written for this person."""
+    page = page_of(admin, case, page_no)
+    version = version_page(admin, case, page)
+    admin.execute(
+        "insert into app.page_pictures_served (page_id, case_id, person_id, source_version_id)"
+        " select page_id, case_id, %s, id from app.page_source_versions where id = %s on conflict do nothing",
+        (person, version),
+    )
+    return str(version)
+
+
+ADMIN_DSN = ""  # set by conftest's `test_database_dsns`, so that a call site needs no database fixture of its own
+
+
+def read_body(case: uuid.UUID, page_no: int, dwell: int = 30) -> dict[str, Any]:
+    """The body of `POST .../pages/{n}/read` for whoever on the case sends it: the named expert and every case member
+    have the receipt the image route would have written. A page the case does not have gets a made-up version."""
+    with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
+        people = admin.execute(
+            "select named_expert_id from app.cases where id = %s"
+            " union select person_id from app.case_members where case_id = %s",
+            (case, case),
+        ).fetchall()
+        versions = [shown(admin, case, page_no, person) for (person,) in people if person is not None]
+    return {"dwell_seconds": dwell, "source_version_id": versions[0]}

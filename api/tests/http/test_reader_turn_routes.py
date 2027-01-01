@@ -30,6 +30,7 @@ from app.core.storage import CaseFileStorage
 from app.features.pipeline.paths import page_image_path
 from tests.fixtures.stub_facts import PAGE_HEIGHT, PAGE_WIDTH, load_stub_facts
 from tests.support.files import build_app, local_storage
+from tests.support.page_versions import read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -124,7 +125,9 @@ async def test_every_turn_and_undo_keeps_the_words_their_boxes_and_the_facts_exa
     client_for: Any, admin: psycopg.Connection, world: dict[str, Any]
 ) -> None:
     client = await client_for(world["expert"])
-    assert (await client.post(f"{base(world)}/pages/118/read", json={"dwell_seconds": 9})).status_code == 200
+    assert (
+        await client.post(f"{base(world)}/pages/118/read", json=read_body(world["case"], 118, 9))
+    ).status_code == 200
     words = (await client.get(f"{base(world)}/pages/118/words")).json()
     facts = (await client.get(f"{base(world)}/pages/118/facts")).json()["facts"]
     assert facts and all(f["bbox"] for f in facts)
@@ -140,7 +143,7 @@ async def test_after_a_turn_a_fact_is_still_checked_against_the_words_it_cites(
 ) -> None:
     """Rule 2 after a turn: re-citing a fact's own words for its own value passes; other words do not."""
     client = await client_for(world["expert"])
-    await client.post(f"{base(world)}/pages/118/read", json={"dwell_seconds": 9})
+    await client.post(f"{base(world)}/pages/118/read", json=read_body(world["case"], 118, 9))
     fact = next(f for f in (await client.get(f"{base(world)}/pages/118/facts")).json()["facts"] if f["value"])
     others = [
         w["word_id"]
