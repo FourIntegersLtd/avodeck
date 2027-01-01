@@ -42,6 +42,9 @@ _DASH = re.compile(r"^[-\u2013\u2014]$")
 _YEAR = re.compile(r"^\W*\d{4}\W*$")
 ISO = re.compile(r"^\s*\d{4}-\d{2}-\d{2}\s*$")
 _EDGES = re.compile(r"^\W+|\W+$")
+_DAY_OF_MONTH = re.compile(r"^\W*\d{1,2}[^\W\d_]{0,2}\W*$")  # "12", "12th"
+_SHORT_YEAR = re.compile(r"^\W*\d{2}\W*$")
+_JOINS = re.compile(r"[-\u2013\u2014]")
 
 
 @dataclass(frozen=True)
@@ -185,6 +188,27 @@ def _found(words: tuple[tuple[str, str], ...], pack: MergedPack) -> tuple[Printe
                 continue
         i += 1
     return tuple(found)
+
+
+def _names_a_month(word: str, pack: MergedPack) -> bool:
+    """Read as a month of a made-up date: a word for a stretch of time ("min", "day") gives another day."""
+    clean = word.strip(".,;:()[]")
+    read = read_date(f"13 {clean} 2000", pack) if clean.isalpha() else None
+    return read is not None and (read.day, read.year) == (13, 2000)
+
+
+def month_dates(texts: Sequence[str], pack: MergedPack) -> list[tuple[int, ...]]:
+    """Dates `find` does not read, as the places of their words in `texts`: a month's name before a four-digit
+    year, or between a day and a two-digit year, as separate words or joined by dashes."""
+    parts = [(n, part) for n, text in enumerate(texts) for part in _JOINS.split(text) if part.strip()]
+    found = []
+    for i in range(len(parts) - 1):
+        day = i > 0 and bool(_DAY_OF_MONTH.match(parts[i - 1][1]))
+        after = parts[i + 1][1]
+        year = bool(_YEAR.match(after)) or (day and bool(_SHORT_YEAR.match(after)))
+        if year and _names_a_month(parts[i][1], pack):
+            found.append(tuple(dict.fromkeys(n for n, _ in parts[i - day : i + 2])))
+    return found
 
 
 def is_birth(printed: Printed, births: Collection[dt.date]) -> bool:

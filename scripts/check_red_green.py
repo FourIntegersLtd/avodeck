@@ -36,6 +36,7 @@ DB_ROLES = {
 WEB_TEST_RE = re.compile(r"\.(test|spec)\.tsx?$")
 # Feat commits already on main whose check fails for a reason fixed later; pushed history is not rewritten.
 EXCUSED = {
+    "1271ec21ccc81c50d290d3f471e10825f7b68f12": "slice/a-lane-router (#487): one seeded test set a daily token limit too low for the 50 admissions it asserts, so no code could pass it; f3bccc03 raises the limit only, with every assertion unchanged, history kept (no force push)",
     "d86e863622b8a3a33605e11e87c71590ea63a57b": "slice/0-scan-wake (#484): one test read a log record's args, which the app's own log filter clears (app/core/logs.py), so it fails beside tests that set that filter up; b85cb468 checks the line's text instead and passes on the branch head, history kept (no force push)",
     "146ccc5095ea2f9f8809a3edb9f37e81586fd80d": "slice/a-stage-timings (#481): the test's fake context failed every transaction, including the job's own, so no code could pass it; this commit makes it fail only the timing write, with the assertions unchanged, history kept (no force push)",
     "e72ac9f0dc5e99cea8159a2bf03b2dd5ad6f4a1d": "fix/focus-second-pass: the new table focus_settings joined the purge order in a later foundation commit (ffec9b00, migration 9014), so one purge-order test from 4cee70ad fails at this commit; it passes on the branch head (#343), history kept (no force push)",
