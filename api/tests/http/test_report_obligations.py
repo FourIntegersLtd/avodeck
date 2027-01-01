@@ -17,6 +17,7 @@ import psycopg
 import pytest
 
 from app.core.storage import CaseFileStorage
+from tests.fixtures.report.focus import confirm_focus, draw_sample
 from tests.fixtures.report.world import CLEAN, Reads, World, make_ready, store_signature
 from tests.http.test_report_focus_second_pass import (  # noqa: F401
     SIGN,
@@ -24,6 +25,7 @@ from tests.http.test_report_focus_second_pass import (  # noqa: F401
     app,
     code,
     combo,
+    flag,
     reads,
     services,
     steps,
@@ -348,7 +350,11 @@ async def test_a_reconciliation_after_the_check_makes_it_stale(
     admin: psycopg.Connection,
     ready: World,
     steps: Steps,  # noqa: F811
+    flag: uuid.UUID,  # noqa: F811
 ) -> None:
+    # focused review on: with it off no ledger is asked for, so a reconciliation changes nothing
+    version_id = confirm_focus(admin, ready.case, ready.expert)
+    draw_sample(admin, ready.case, version_id, ready.expert, [])
     _no_row(admin, seed, ready)
     assert (await checked(steps))["current"] is True
     ledger(admin, ready)
