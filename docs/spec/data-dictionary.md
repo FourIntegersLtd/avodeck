@@ -754,6 +754,26 @@ A joint expert is one with two or more current instructing parties; no separate 
 | times_asked | How many sorts of the version asked the AI about the entry. Counted just before the AI is asked, so an answer that was lost or could not be used counts; taken off again only when the question cannot have reached the AI (it was not there, or the cost limit was reached). A busy service or a refusal counts. After two without a usable answer it is not asked again for that version |
 | batch_id / job_id | Which batch and which job the answer came from, or is asking now. Only the run that wrote the batch may end its question |
 
+### focus_job_marks
+| Field | In plain words |
+|---|---|
+| job_id | The AI read job the times belong to |
+| sorted_at | When the sort this job follows finished |
+| first_ai_answer_at | When this job stored its first answer; empty if it stored none |
+| screened_at | When this job ended with every entry it is for answered, out of tries or with no words; empty otherwise |
+| core_graded_at | When grading of the must-read entries finished. Always empty: that grading does not exist yet |
+| created_at | When the row was written |
+
+### focus_batch_usage
+| Field | In plain words |
+|---|---|
+| job_id / batch_id | Which job asked, and which batch |
+| entries / issues / calls | How many entries were in the batch, how many issues they were asked about, and how many answers the model gave |
+| input_tokens / output_tokens / thinking_tokens | What the model counted; empty when there was no answer, and thinking is always empty because no model client reports it |
+| estimated_input_tokens | A rough count (a quarter of the characters) of each request that was answered, to compare with the model's own count; empty when there was no answer |
+| limiter_wait_ms / rate_limited / wall_ms | Time waiting for a request slot, how often a send failed because the service was busy or could not be reached, and the time the whole batch took |
+| at | When the row was written |
+
 ### focus_route_runs
 | Field | In plain words |
 |---|---|
