@@ -61,10 +61,11 @@ from app.core.ai.strict import from_strict
 from app.core.config import ANTHROPIC_ENDPOINT, ConfigError, CostGuard, ai_settings
 from app.core.errors import ProcessingPaused
 from app.core.packs import default_library
-from app.evals import lanes_report, miss_profile
+from app.evals import lanes_report, live_sample, miss_profile
 from app.evals.extraction_live import (
     BUNDLE,
     CODES,
+    EVAL,
     NEEDS_CLOUD,
     Scratch,
     Source,
@@ -97,8 +98,11 @@ _LANE_NUMBERS = {
 _THRESHOLDS = re.compile(r"^(LANE_[A-Z_]+|SWEEP_BATCH_REGIONS|AI_EXTRACTION_BATCH_SIZE|AI_ENTRY_COVERAGE_FLOOR)$")
 
 
-def run_env(caller: Mapping[str, str], *, limit_usd: float = 25.0, pages: int = 900) -> dict[str, str]:
-    """The cell this run pretends to be. Its Bedrock and Azure names are placeholders that are never contacted.
+def run_env(
+    caller: Mapping[str, str], *, limit_usd: float = 25.0, pages: int = 900, pipeline: str = "v4"
+) -> dict[str, str]:
+    """The cell this run pretends to be; `pipeline` "old" turns both of the new pipeline's switches off. Its
+    Bedrock and Azure names are placeholders that are never contacted.
 
     The case's token allowance is set past all the tokens `limit_usd` could buy at the cheapest price, so the
     money limit is the only thing that stops the run."""
@@ -122,7 +126,8 @@ def run_env(caller: Mapping[str, str], *, limit_usd: float = 25.0, pages: int = 
         env[f"BEDROCK_LANE{lane}_MODEL_ID"] = f"anthropic.claude-{name}-lane{lane}-eval-v1:0"
         env.update({f"BEDROCK_LANE{lane}_{k}": str(v) for k, v in _LANE_NUMBERS.items()})
     env.update({k: v for k, v in caller.items() if _THRESHOLDS.match(k)})
-    env.update(PIPELINE_LANES="1", PIPELINE_PROGRESSIVE_READY="1", AI_PRIMARY_PROVIDER="anthropic")
+    switch = "0" if pipeline == "old" else "1"
+    env.update(PIPELINE_LANES=switch, PIPELINE_PROGRESSIVE_READY=switch, AI_PRIMARY_PROVIDER="anthropic")
     env["ANTHROPIC_API_KEY"] = "not-a-key"  # the settings ask for one; a paid client is given the real one directly
     return env
 
@@ -780,9 +785,9 @@ _WORD = re.compile(r"^p\d+w\d+$")
 
 
 class CommittedClient:
-    """The recorded one-call answers, given as a lane gives them: each field pointed at the words that print it, one
-    entry over the whole page, and every mandatory field the page's words hold. No recording answers the sweep's
-    question, so it finds nothing."""
+    """The recorded one-call answers. The old pipeline gets them as they are. A lane gets them as a lane gives them:
+    each field pointed at the words that print it, one entry over the whole page, and every mandatory field the
+    page's words hold. No recording answers the sweep's question, so it finds nothing."""
 
     endpoint = ANTHROPIC_ENDPOINT
 
@@ -812,7 +817,13 @@ class CommittedClient:
             }  # fmt: skip
         else:
             parts = _PAGE.split(request.text)
-            output = {"pages": [self.page(int(parts[i]), parts[i + 1]) for i in range(1, len(parts), 2)]}
+            one_call = "printed_dates" in json.dumps(dict(request.schema), default=str)  # the lanes never ask for it
+            output = {
+                "pages": [
+                    self.as_recorded(int(parts[i])) if one_call else self.page(int(parts[i]), parts[i + 1])
+                    for i in range(1, len(parts), 2)
+                ]
+            }
         tokens = math.ceil(len(json.dumps(output)) / 4)
         # Everything that would be sent, at 4 characters a token and none of it cached, so that a recorded run's
         # cost is the estimate for a paid one.
@@ -827,6 +838,21 @@ class CommittedClient:
             output_tokens=tokens,
             model_id=request.model_id,
         )
+
+    def recorded(self, original: int) -> dict[str, Any]:
+        path = self.recordings / f"t07b-records-p{original:04d}.json"
+        if not path.is_file():
+            return {}
+        found: dict[str, Any] = json.loads(path.read_text())["response"]["responses"][0]["output"]
+        return found
+
+    def as_recorded(self, number: int) -> dict[str, Any]:
+        """The old pipeline's own answer, unchanged: the recordings were made in its shape."""
+        original = self.numbers[number - 1]
+        lists = ("printed_dates", "facts", "references_out", "availability_evidence",
+                 "actions_requested_of_clinician", "entries")  # fmt: skip
+        return {"source_type": self.keys[original], **{k: [] for k in lists}, **self.recorded(original),
+                "page_no": number}  # fmt: skip
 
     def page(self, number: int, block: str) -> dict[str, Any]:
         order: list[str] = []
@@ -844,8 +870,7 @@ class CommittedClient:
                 order.append(word_id)
                 words[word_id] = shown
         original = self.numbers[number - 1]
-        path = self.recordings / f"t07b-records-p{original:04d}.json"
-        recorded = json.loads(path.read_text())["response"]["responses"][0]["output"] if path.is_file() else {}
+        recorded = self.recorded(original)
 
         said_by = {w: atoms(t) for w, t in words.items()}  # once a word: a dense page has thousands
 
@@ -1082,6 +1107,23 @@ def _finished(reports: Sequence[Mapping[str, Any]]) -> set[int]:
     }
 
 
+def _read_to_the_end(state: Mapping[str, Any], asked: set[int], pipeline: str) -> set[int]:
+    """The pages a stopped run finished. The old pipeline leaves no lane reports: a page it asked about and stored."""
+    if pipeline == "old":
+        return {n for n in asked if not state["pages"][str(n)]["failed"]}
+    return _finished(state["reports"])
+
+
+def _check_same(saved: Path, pipeline: str, numbers: Sequence[int]) -> None:
+    """A saved run can answer only for its own pipeline and pages. One saved before either was noted was the new
+    pipeline's."""
+    before = next(read_lines(saved), {})
+    pages = before.get("page_numbers")
+    same_pages = pages == list(numbers) if pages is not None else before.get("pages") == len(numbers)
+    if before.get("pipeline", "v4") != pipeline or not same_pages:
+        raise ValueError("a saved run is used only with the same pipeline and the same pages")
+
+
 def _truth(numbers: Sequence[int]) -> dict[str, Any]:
     wanted = set(numbers)
     pack = default_library().combine(*CODES)
@@ -1107,6 +1149,7 @@ async def execute(
     env: Mapping[str, str],
     limit_pounds: float,
     pages: Sequence[int] | None = None,
+    pipeline: str = "v4",
     replay: Path | None = None,
     resume: Path | None = None,
     check: Callable[[str], None] = check_scratch_dsn,
@@ -1128,19 +1171,20 @@ async def execute(
         check(dsn)
     mode = "replay" if replay else ("paid" if paid else "recorded")
     limit = limit_pounds * USD_PER_GBP
+    source = _bundle_source()
+    numbers = list(pages) if pages is not None else sorted(source.pages)
+    if earlier := replay or resume:
+        _check_same(earlier, pipeline, numbers)
     carried = 0.0
     if resume is not None:
         before = next(read_lines(resume), {})
-        wanted = len(pages) if pages is not None else before.get("pages")
-        if before.get("mode") != mode or before.get("pages") != wanted or not ledger_path(resume).is_file():
-            raise ValueError("--resume takes a saved run of the same kind and pages, with its .spend file beside it")
+        if before.get("mode") != mode or not ledger_path(resume).is_file():
+            raise ValueError("--resume takes a saved run of the same kind, with its .spend file beside it")
         check_carried(resume)
         check_not_resumed(resume)
         carried = spent_usd(resume)
-    cell = run_env(env, limit_usd=limit, pages=len(pages) if pages is not None else 900)
+    cell = run_env(env, limit_usd=limit, pages=len(numbers), pipeline=pipeline)
     settings = ai_settings(cell)
-    source = _bundle_source()
-    numbers = list(pages) if pages is not None else sorted(source.pages)
     originals = [source.pages[n] for n in numbers]
     whole = numbers == sorted(source.pages)
     document = (BUNDLE / "records.pdf").read_bytes() if whole else _merged(originals)
@@ -1155,7 +1199,7 @@ async def execute(
     saver = Saver(out)
     ledger = None if replay is not None else Ledger(out, carried)
     header = {
-        "type": "header", "mode": mode, "pages": len(numbers),
+        "type": "header", "mode": mode, "pipeline": pipeline, "pages": len(numbers), "page_numbers": numbers,
         "limit_pounds": limit_pounds, "usd_per_gbp": USD_PER_GBP, "priced_on": PRICED_ON, "prices_usd": PRICES,
         "thresholds": {k: v for k, v in cell.items() if _THRESHOLDS.match(k)},
         **({"carried_from": resume.name} if resume else {}),
@@ -1234,13 +1278,16 @@ async def execute(
                 client.carry_charge(charge)
             skipped = {numbers[n - 1] for n in inner.never_asked()}
             waiting = {numbers[n - 1] for n in inner.not_finished()}
+        sent = [n for c in client.records for n, _ in c["pages"]] + [n for c in client.failed for n in c["pages"]]
+        asked = {numbers[n - 1] for n in sent}
+        state["asked"] = sorted(asked)
         if stopped or skipped or waiting:  # only what was read to the end is scored
-            finished = _finished(state["reports"])
-            waiting = (waiting | ({r["page"] for r in state["reports"]} - finished)) - skipped
+            finished = _read_to_the_end(state, asked, pipeline)
+            begun = asked if pipeline == "old" else {r["page"] for r in state["reports"]}
+            waiting = (waiting | (begun - finished)) - skipped
             state["read"] = sorted(finished - skipped - waiting)
             state["not_finished"] = sorted(waiting)
-            asked = [n for c in client.records for n, _ in c["pages"]] + [n for c in client.failed for n in c["pages"]]
-            state["paid_for"] = sorted({numbers[n - 1] for n in asked})
+            state["paid_for"] = sorted(asked)
         saver.write({"type": "state", **state})
         unanswered = getattr(inner, "unanswered", 0)
         stopped = stopped or ("unanswered_in_replay" if unanswered else None)
@@ -1302,6 +1349,7 @@ def command(args: argparse.Namespace, env: Mapping[str, str] | None) -> int:
         if args.resume:
             check_carried(args.resume)
             check_not_resumed(args.resume)
+        pages = None if args.sample_pages is None else live_sample.select(EVAL / "expected", args.sample_pages).pages
         scratch = _scratch_from(args.scratch_dir)
     except (ConfigError, ValueError) as problem:
         return refuse(str(problem))
@@ -1313,6 +1361,8 @@ def command(args: argparse.Namespace, env: Mapping[str, str] | None) -> int:
                 paid=args.confirm_paid,
                 env=source_env,
                 limit_pounds=args.max_pounds,
+                pages=pages,
+                pipeline=args.pipeline,
                 replay=args.replay,
                 resume=args.resume,
                 api_key=key if args.confirm_paid else "",
