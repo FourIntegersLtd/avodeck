@@ -28,7 +28,7 @@ Statuses: not started, running, in review, merged, blocked.
 
 | Package | Branch | Owner | Needs | Status |
 |---|---|---|---|---|
-| P0a miss profile | `slice/0-miss-profile` | foundation-owner | none | findings to fix (PR 485) |
+| P0a miss profile | `slice/0-miss-profile` | foundation-owner | none | findings being fixed (PR 485) |
 | P0b stage timings | `slice/a-stage-timings` | pipeline-owner, foundation-owner for the named files | none | merged into build/pipeline-v4 (PR 481) |
 | P0c recall gate | `slice/0-recall-gate` | foundation-owner | none | merged into build/pipeline-v4 (PR 482) |
 | P0d scanner wake and worker sandbox | `slice/0-scan-wake` | foundation-owner | none | merged into build/pipeline-v4 (PR 484) |
@@ -38,14 +38,14 @@ Statuses: not started, running, in review, merged, blocked.
 | P1c merge, never replace | `slice/a-merge-rules` | pipeline-owner | P1e's slot names | merged into build/pipeline-v4 (PR 486) |
 | P1d lane router | `slice/a-lane-router` | pipeline-owner, foundation-owner for config | P1e's slot names | merged into build/pipeline-v4 (PR 487) |
 | P1g lane calls in the AI kit | `slice/0-lane-calls` | foundation-owner | P1d | running |
-| P1f wiring | `slice/a-lane-wiring` | pipeline-owner, foundation-owner for named files | P1a to P1e, P2s | not started |
+| P1f wiring | `slice/a-lane-wiring` | pipeline-owner, foundation-owner for named files | P1a to P1e, P2s | running |
 | P1h the paid run's command | `slice/0-lane-run` | foundation-owner | P1f, P1g | not started |
-| P2s storage and page-state contract | `slice/a-page-state-contract` | pipeline-owner, foundation-owner for named files | none | findings being fixed |
-| P2a one pass from scan to page files | `slice/a-streaming` | pipeline-owner, foundation-owner for named files | P2s | not started |
+| P2s storage and page-state contract | `slice/a-page-state-contract` | pipeline-owner, foundation-owner for named files | none | findings being fixed (adds migration 0175) |
+| P2a one pass from scan to page files | `slice/a-streaming` | pipeline-owner, foundation-owner for named files | P2s | running |
 | P2e pages read and extracted as they arrive | `slice/a-page-events` | pipeline-owner | P1f, P2a | not started |
-| P2b reader states | `slice/b-page-states` | reader-owner | P2s | not started |
+| P2b reader states | `slice/b-page-states` | reader-owner | P2s | running |
 | P2c report manifest | `slice/f-page-manifest` | report-owner | P2s, and step 1 of P2b | not started |
-| P2d capacity simulation | `slice/0-capacity-sim` | foundation-owner | none | findings being fixed (PR 491) |
+| P2d capacity simulation | `slice/0-capacity-sim` | foundation-owner | none | merged (PR 491) |
 
 P1a to P1d are pure modules that touch no shared file, so they run at the same time, coded against the slot names in P1e's brief. P2s owns every database change. P1f then connects them in `service.py` behind `PIPELINE_LANES`. Where the file lists below differ from a brief, the brief is right.
 
@@ -148,4 +148,5 @@ Into `build/pipeline-v4`, in order. Every finding listed was fixed before the me
 | 488 | P1b sweep | 4: half-cited regions counted as closed, a label carried into the next section, fields of another kind dropped silently |
 | 489 | P1a point | 8: another record's date accepted, a field spanning two records, a date of birth leaking through a name placeholder, prose read as tables |
 | 481 | P0b stage timings | 10: rows overwritten instead of added, usage miscounted, migrations could queue case writes. One test compared 18 pages with a 60-page world and was corrected; in `EXCUSED` |
+| 491 | P2d capacity simulation | 15 over three rounds: quota settled at the wrong time, cut-off groups not split, the assumption behind the headline unstated. Synthetic inputs miss the 300 s gate in every case. Open, for the founder: error retries reserve the wide retry cap, which ADR 0049 keeps for truncated pages, because `test_a_retry_reserves_again` pins it; the quota test no longer covers the `settled` variant |
 
