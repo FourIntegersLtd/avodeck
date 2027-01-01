@@ -277,7 +277,7 @@ def tap_usage(kit: AiKit) -> None:
 
 @dataclass
 class CallCost:
-    """What the kit's sends cost one batch: time waiting for a request slot, and sends that failed as
+    """What the kit's sends cost one batch: time waiting for a request slot or the token quota, and sends that failed as
     `ServiceBusy`: a 429, a temporary outage, a timeout or a dropped connection."""
 
     wait_s: float = 0.0
@@ -296,6 +296,12 @@ def call_cost() -> Iterator[CallCost]:
         yield cost
     finally:
         _cost.reset(token)
+
+
+def waited(seconds: float) -> None:
+    """Counts a wait for room in the token quota, which is not the kit's, into `call_cost`."""
+    if (cost := _cost.get()) is not None:
+        cost.wait_s += seconds
 
 
 def tap_limiter(kit: AiKit) -> None:

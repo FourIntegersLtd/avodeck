@@ -10,9 +10,10 @@ from typing import Any
 import psycopg
 import pytest
 
+from app.core.ai.bedrock import ServiceBusy
 from app.core.ai.kit import AiTask
 from app.core.ai.limiter import TokenLimiter
-from app.features.pipeline import focus_read_job
+from app.features.pipeline import focus_read_job, steplog
 from tests.repository.test_pipeline_focus_issue_job import freeze, owed, screened
 from tests.repository.test_pipeline_focus_job import focus_on, run  # noqa: F401  (fixture)
 from tests.repository.test_pipeline_focus_read_job import (  # noqa: F401  (fixtures)
@@ -22,6 +23,7 @@ from tests.repository.test_pipeline_focus_read_job import (  # noqa: F401  (fixt
     h,
     reader,
     reads,
+    recorded,
     storage,
 )
 from tests.support.seed import Seed
@@ -135,6 +137,81 @@ async def test_one_queue_offers_its_head_until_it_is_admitted() -> None:
     gate.set()
     await asyncio.gather(first, large, small)
     assert order == ["first", "large", "small"]
+
+
+async def test_the_wait_for_the_quota_is_counted() -> None:
+    gate = asyncio.Event()
+
+    async def first() -> None:
+        async with focus_read_job._limited(Kit(), task(), 10):  # type: ignore[arg-type]
+            await gate.wait()
+
+    holding = asyncio.create_task(first())
+    await asyncio.sleep(0.01)
+    asyncio.get_running_loop().call_later(0.05, gate.set)
+    with steplog.call_cost() as cost:
+        async with focus_read_job._limited(Kit(), task(), 10):  # type: ignore[arg-type]
+            pass
+    await holding
+    assert cost.wait_s >= 0.03
+
+
+@pytest.fixture
+def quota(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
+    """What the limiter was told, in order: `admit`, then `settle` with the tokens used or `charge`."""
+    seen: list[tuple[str, int]] = []
+    admit, settle, charge = TokenLimiter.admit, TokenLimiter.settle, TokenLimiter.charge
+
+    def admitted(self: TokenLimiter, *args: Any) -> Any:
+        got = admit(self, *args)
+        if got.reservation is not None:
+            seen.append(("admit", got.reservation.id))
+        return got
+
+    def settled(self: TokenLimiter, reservation: Any, **used: Any) -> int:
+        seen.append(("settle", reservation.id))
+        assert (used["input_tokens"], used["output_tokens"]) == (10, 5)
+        return settle(self, reservation, **used)
+
+    def charged(self: TokenLimiter, reservation: Any, now: float) -> int:
+        seen.append(("charge", reservation.id))
+        return charge(self, reservation, now)
+
+    monkeypatch.setattr(TokenLimiter, "admit", admitted)
+    monkeypatch.setattr(TokenLimiter, "settle", settled)
+    monkeypatch.setattr(TokenLimiter, "charge", charged)
+    return seen
+
+
+@job_flags
+@pytest.mark.parametrize(
+    ("script", "ends"),
+    [
+        ([], ["settle"]),
+        ([RuntimeError("zz")], ["charge"]),
+        ([TimeoutError()], ["charge"]),
+        ([recorded("missing_entry")], ["settle", "settle"]),
+        ([recorded("missing_entry"), RuntimeError("zz")], ["settle", "charge"]),
+        ([ServiceBusy()], ["charge", "settle"]),
+    ],
+    ids=["answered", "error", "timeout", "asked again", "second answer lost", "busy, then answered"],
+)
+async def test_each_send_has_a_reservation_of_its_own_and_closes_it(
+    h: Any,
+    admin: psycopg.Connection,
+    seed: Seed,
+    reader: Reader,
+    quota: list[tuple[str, int]],
+    script: list[Any],
+    ends: list[str],
+) -> None:
+    """The kit may send one ask several times, and each send may be billed."""
+    await entries(admin, seed, h, "zz zz zz", "zz zz")
+    reader.script = list(script)
+    await run(h)
+    assert len(reader.requests) == len(ends)
+    assert [what for what, _ in quota] == [step for end in ends for step in ("admit", end)]
+    assert all(quota[at][1] == quota[at + 1][1] for at in range(0, len(quota), 2)), "each closes its own"
 
 
 def test_the_input_estimate_is_high() -> None:

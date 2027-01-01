@@ -18,7 +18,7 @@ from psycopg.rows import dict_row
 
 from app.core.contracts.focus import READ_FOCUS, SCORE_FOCUS, RouteRun, RouteStatus
 from app.core.contracts.set_aside import not_set_aside_sql
-from app.features.pipeline import focus_raises_repo, page_versions, review_obligations
+from app.features.pipeline import focus_raises_repo, focus_repo, page_versions, review_obligations
 from app.features.pipeline.focus import ONE_RAISE, POSSIBLE, Scored
 from app.features.pipeline.focus_read import RAISING, Read, raised
 from app.features.pipeline.focus_repo import EntryRow
@@ -152,12 +152,14 @@ async def store_batch(
 
     `issue_ids`: the issues in the order asked, which the answers follow. For each entry stored, in this transaction: a
     grade the pack says needs a read (`requires_read`) owes its page one for that issue; an entry the model could not
-    assess for an issue, or never answered properly about (`failed`, which is asked about no more), owes its page one
-    too. An obligation already there is not written again, and no later answer takes one away.
+    assess for an issue, never answered properly about (`failed`, which is asked about no more), or gave no answer for
+    in its last try, owes its page one too. An obligation already there is not written again, and no later answer
+    takes one away.
 
     An entry whose page's words changed since it was claimed is stored `stale`: its answer is kept for the history, it
     raises nothing, owes nothing and its try is given back. Returns those entries, which are to be asked about
-    again."""
+    again. The pages are locked first, so new words or a new picture come before all of this or after it."""
+    await page_versions.lock_pages(conn, [row.page_id for row in rows])
     stale = await _stale(conn, case_id, focus_version_id, batch_id)
     for entry_id in sorted(stale):
         read = reads.get(entry_id)
@@ -206,7 +208,7 @@ async def store_batch(
         " issue_results = excluded.issue_results, assessed_word_ids = excluded.assessed_word_ids,"
         " prompt_version = excluded.prompt_version, batch_id = excluded.batch_id, job_id = excluded.job_id,"
         " updated_at = now() where a.status = 'not_read' or (a.status = 'asking' and a.batch_id = excluded.batch_id)"
-        " returning a.entry_id",
+        " returning a.entry_id, a.status = 'not_read' and a.times_asked >= %s",
         (
             case_id,
             focus_version_id,
@@ -217,9 +219,10 @@ async def store_batch(
             list(failed),
             MOST_SORTS,
             list(unused),
+            MOST_SORTS,
         ),
     )
-    stored = {row[0] for row in await cur.fetchall()}
+    stored: dict[uuid.UUID, bool] = {entry_id: no_try_left for entry_id, no_try_left in await cur.fetchall()}
     for row in rows:
         if row.entry_id in stored:
             await _owe_for(
@@ -227,7 +230,7 @@ async def store_batch(
                 case_id,
                 row,
                 reads.get(row.entry_id),
-                failed=row.entry_id in failed,
+                failed=stored[row.entry_id],
                 issue_ids=issue_ids,
                 requires_read=requires_read,
                 run_id=run_id,
@@ -305,6 +308,27 @@ async def _owe_for(
         )
     if why is not None:
         await _owe_exception(conn, case_id, row, why, source, text, run_id=run_id)
+
+
+async def owe_unread(conn: AsyncConnection, case_id: uuid.UUID, focus_version_id: uuid.UUID, job_id: uuid.UUID) -> None:
+    """Each entry nobody will ask about again and that has no answer owes its page a read: one left `asking` in its
+    last try by a job that no longer runs, or by this one (which has stored all it got), is never stored again."""
+    cur = await conn.execute(
+        "select s.entry_id"
+        + _ASKED_ABOUT
+        + " and a.times_asked >= %(most)s and (a.status = 'not_read' or (a.status = 'asking' and (a.job_id = %(job)s"
+        " or not exists (select 1 from app.jobs j where j.id = a.job_id and j.status = 'running'))))",
+        {"case": case_id, "version": focus_version_id, "job": job_id, "most": MOST_SORTS},
+    )
+    unread = {row[0] for row in await cur.fetchall()}
+    if not unread:
+        return
+    rows = [row for row in await focus_repo.entries_to_score(conn, case_id) if row.entry_id in unread]
+    await page_versions.lock_pages(conn, [row.page_id for row in rows])
+    for row in rows:
+        source, text = await _versions(conn, case_id, row.page_id, job_id)
+        if source is not None:
+            await _owe_exception(conn, case_id, row, SCREENING_FAILED, source, text)
 
 
 async def _versions(
@@ -390,13 +414,16 @@ async def store_not_eligible(
     job_id: uuid.UUID,
 ) -> None:
     """An entry the model cannot be asked about (`reason`: why), and with it, on the caller's transaction, the
-    obligation for the expert to read its page."""
+    obligation for the expert to read its page. It takes the place of an earlier row without an answer."""
     source, text = await _versions(conn, case_id, row.page_id, job_id)
     await conn.execute(
-        "insert into app.focus_ai_reads (entry_id, case_id, focus_version_id, status, not_eligible_reason,"
+        "insert into app.focus_ai_reads as a (entry_id, case_id, focus_version_id, status, not_eligible_reason,"
         " prompt_version, batch_id, job_id, page_id, text_version_id)"
         " values (%s, %s, %s, 'not_eligible', %s, %s, %s, %s, %s, %s) on conflict (entry_id, focus_version_id)"
-        " do nothing",
+        " do update set status = excluded.status, not_eligible_reason = excluded.not_eligible_reason,"
+        " prompt_version = excluded.prompt_version, batch_id = excluded.batch_id, job_id = excluded.job_id,"
+        " page_id = excluded.page_id, text_version_id = excluded.text_version_id, grade = null, reason_key = null,"
+        " word_ids = '{}', model_id = null, updated_at = now() where a.status in ('not_read', 'stale')",
         (
             row.entry_id,
             case_id,
