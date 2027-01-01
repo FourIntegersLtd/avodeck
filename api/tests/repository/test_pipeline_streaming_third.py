@@ -17,7 +17,7 @@ from PIL import Image
 
 from app.core import sandbox
 from app.core.scan import RecordedScanner
-from app.features.pipeline import convert, ingest, repo, wiring
+from app.features.pipeline import convert, ingest, repo, shared, wiring
 from tests.repository.test_pipeline_streaming_ingest import (  # noqa: F401 - fixtures
     cut_only,
     files_of,
@@ -65,7 +65,7 @@ async def test_no_window_is_stored_after_another_worker_found_the_file_infected(
 ) -> None:
     one_window_at_a_time(monkeypatch)
     contexts = keep_ctx(monkeypatch)
-    real = ingest.seal_all
+    real = shared.seal_all
     sealed: list[int] = []
 
     async def seal(*args: Any, **kwargs: Any) -> Any:
