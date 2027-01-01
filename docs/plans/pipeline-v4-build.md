@@ -136,6 +136,39 @@ Written after their inputs merged; their briefs are the whole description. P1g g
 
 Then tuning (step 7) from the saved results, without new paid calls.
 
+### What the paid run showed (1 January 2027)
+
+The run was stopped part way, so it does not settle B9's gates. **The lanes stay off.**
+
+- **Fault.** On the direct API a strict answer writes `null` for a field it leaves out. Our check refused those answers, so 448 tasks failed twice. Fixed in b0896c1f (found on the direct API; Bedrock sends no strict schema).
+- **Cost.** The ledger reads £19.87. About £11 was measured; the rest is 34 calls in flight, counted at their worst case.
+- **Coverage.** Scored again without new calls, the saved answers finish 137 of 900 pages. They come from before the later pages were asked about, so they are not a fair sample.
+
+| Figure | First re-score | Gate |
+|---|---|---|
+| Recall | 0.668 | 0.90, missed |
+| Precision | 0.385, understated (see below) | 0.95, missed |
+| Recall: prescriptions, results | 1.0, 0.958 | 0.90, met |
+| Recall: clinical actions | 0.189 | 0.90, missed |
+| Field association | 0.963 | 0.97, missed |
+| Source type | 0.832 | 0.98, missed |
+| Sweep recall | 0.809 | 0.60, met |
+| Router recall | not measured | 0.95 |
+| Identifiers sent to AI | 0 | 0, met |
+
+**Why facts counted as wrong (745).** 336 are on 34 pages with no expected facts; 250 are one row stored twice by two lanes; 57 cite words that hold an expected fact of another kind; 102 are other.
+
+**Why facts were missed (231).** Mostly tasks: 49 were not said and 60 were put inside another record. Another 35 are examinations kept in a consultation's own field. The expected file and the prompt define these kinds differently.
+
+**The answer key has gaps.** 148 of the 900 pages have no expected facts, mostly lab reports: `evals/generator/hospital.py` records only the facts passed to it. The precision gate is unchanged, and the report now also shows precision over the labelled pages.
+
+**Before any second paid run**, which needs a new yes from the founder:
+
+1. Complete the generator's expected facts, and regenerate the expected files and recorded answers.
+2. Settle one definition each for task, consultation, examination and letter, in the packs and the expected file.
+3. Settle the source types that are confused, mainly letter and hospital.
+4. Pass the free rehearsal. On recorded answers it still misses field association (0.953) and sweep recall (0.249).
+
 ## Before and after the merge to main
 
 From the rehearsal (`pipeline-v4-briefs/migration-rehearsal.md`). Merging to `main` runs the migrations on production.

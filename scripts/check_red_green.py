@@ -36,6 +36,7 @@ DB_ROLES = {
 WEB_TEST_RE = re.compile(r"\.(test|spec)\.tsx?$")
 # Feat commits already on main whose check fails for a reason fixed later; pushed history is not rewritten.
 EXCUSED = {
+    "c64a1f99646c0bbf6f17e7333d0496483162af4b": "slice/0-lane-run (#498): its test expected a recall figure for clinical actions, which the 18-page subset holds none of, so no code could give it; 15f76d0e dropped that expectation, history kept (no force push)",
     "5d9d2fd2a9dee57342bd9f6e06080ad6b9a3a844": "slice/0-miss-profile (#485): the command that runs the profile was committed after the test commit it names was already green (c4f949d5 made it pass), so it had no failing test of its own; 1242a7ee then added the recorded run's tests, history kept (no force push)",
     "1271ec21ccc81c50d290d3f471e10825f7b68f12": "slice/a-lane-router (#487): one seeded test set a daily token limit too low for the 50 admissions it asserts, so no code could pass it; f3bccc03 raises the limit only, with every assertion unchanged, history kept (no force push)",
     "d86e863622b8a3a33605e11e87c71590ea63a57b": "slice/0-scan-wake (#484): one test read a log record's args, which the app's own log filter clears (app/core/logs.py), so it fails beside tests that set that filter up; b85cb468 checks the line's text instead and passes on the branch head, history kept (no force push)",
