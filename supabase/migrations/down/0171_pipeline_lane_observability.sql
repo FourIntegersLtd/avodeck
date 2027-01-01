@@ -2,6 +2,8 @@
 
 set role app_migrator;
 
+drop function if exists app.forget_page_results(uuid[]);
+
 delete from app.stage_timings where stage in ('lane1', 'lane2', 'lane3', 'sweep');
 alter table app.stage_timings
   drop constraint stage_timings_stage_check,

@@ -333,7 +333,11 @@ async def settle_facts(
 async def forget_extraction(conn: AsyncConnection, page_ids: Sequence[uuid.UUID]) -> None:
     """The pages wait to be extracted, and what the lanes stored about their old reading no longer stands."""
     await conn.execute("update app.page_analysis set extracted_at = null where page_id = any(%s)", (list(page_ids),))
-    await conn.execute("delete from app.page_stage_results where page_id = any(%s)", (list(page_ids),))
+    await forget_page_results(conn, page_ids)
+
+
+async def forget_page_results(conn: AsyncConnection, page_ids: Sequence[uuid.UUID]) -> None:
+    await conn.execute("select app.forget_page_results(%s::uuid[])", (list(page_ids),))
 
 
 async def document_to_read(conn: AsyncConnection, document_id: uuid.UUID) -> Document:
@@ -2108,7 +2112,7 @@ async def reset_unread(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.U
             " where page_id = any(%s)",
             (job_id, ids),
         )
-        await conn.execute("delete from app.page_stage_results where page_id = any(%s)", (ids,))
+        await forget_page_results(conn, ids)
     return len(ids)
 
 

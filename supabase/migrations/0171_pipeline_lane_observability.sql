@@ -39,8 +39,19 @@ alter table app.stage_timings
     not valid;
 
 -- A new reading of a page's words (or a new extraction the expert asked for) supersedes what was stored for the old
--- one: the worker removes those rows, so the page is read again at the same stage version.
-grant delete on app.page_stage_results to app_worker;
+-- one, so the page is read again at the same stage version. The worker gets no delete on the table: only this, which
+-- removes the rows of pages on the job's own bundle.
+create function app.forget_page_results(p_pages uuid[]) returns void
+  language sql
+  security definer
+  set search_path = ''
+as $$
+  delete from app.page_stage_results r
+   where r.page_id = any(p_pages)
+     and r.bundle_id = (select c.bundle_id from app.cases c where c.id = app.current_job_case_id())
+$$;
+revoke all on function app.forget_page_results(uuid[]) from public, app_api, app_worker;
+grant execute on function app.forget_page_results(uuid[]) to app_worker;
 
 reset lock_timeout;
 reset role;
