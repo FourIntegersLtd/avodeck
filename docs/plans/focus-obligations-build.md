@@ -32,6 +32,7 @@ The single source of truth for building the review-obligation model agreed in `d
 
 10. **P3a keeps the snapshot to one entry per distinct word per issue** (parent decision, 2027-01-01). `focus_terms` rows are per topic; `focus_versions.snapshot.terms` still lists each ticked word once per issue, taking the row first in pack order with its attributes, so the word search and every raise are unchanged. Per-row raises come with P3b and P5b.
 11. **Stacking and splits** (parent decisions, 2027-01-01). P1b and P2b start from P1a's branch before it merges. P4a is split: P4a is the request shape and limiter, P4b the pure batch sizer; P2c wires both. P5a is split: P5a is the pack settings, P5b the appendix rows.
+12. **When the build branch moves** (parent decision, 2027-01-01). It moves every few minutes, and a full rerun each time never ends. A builder runs the full checks once on its finished work and opens its PR at once. After a later merge of the build branch, rerun only lint, types, `make check-spec`, and the tests of files both sides changed. A commit that touches only `docs/plans/` needs no rerun. CI runs the whole suite on every PR, in six parallel jobs, and a PR merges only when CI is green on its last commit, so nothing goes in unchecked. Use CI as the full run on the merged result.
 12. **`ai_screening` defaults** (parent decision, 2027-01-01). A pack without the block gets the defaults; a block that is present and wrong fails to load with a clear error. This replaces "a pack without the settings fails" in P5a below.
 
 ## Stages and packages
@@ -40,7 +41,7 @@ Statuses: not started, running, in review, merged, blocked.
 
 | Package | Branch | Owner | Needs | Status |
 |---|---|---|---|---|
-| P1a page versions and obligation tables | `slice/a-page-versions` | pipeline-owner, foundation-owner for the named files | none | running (cloud session started 2027-01-01) |
+| P1a page versions and obligation tables | `slice/a-page-versions` | pipeline-owner, foundation-owner for the named files | none | in review (PR #510) |
 | P2a screening measurement | `slice/a-focus-marks` | pipeline-owner | none | merged (PR #504, `21875331`) |
 | P1b version-bound reads | `slice/b-version-reads` | reader-owner | P1a (stacked) | running (cloud session started 2027-01-01) |
 | P1c obligations contract and blind-read gate | `slice/0-obligations-contract` | foundation-owner | P1b | running (cloud session started 2027-01-01) |
@@ -49,13 +50,15 @@ Statuses: not started, running, in review, merged, blocked.
 | P2c per-issue contract and `ai_positive` writer | `slice/a-issue-contract` | pipeline-owner | P1c, P2a, P2b, P4a, P4b | running (started early 2027-01-01 on the parts that need no missing code) |
 | P3a term model | `slice/c-term-model` | setup-owner, foundation-owner for packs | none | merged (PR #505, `fd4f15b0`) |
 | P3b status model and pre-read bands | `slice/0-status-bands` | foundation-owner (contract), reader-owner (screen) | P1d, P3a | running (started early 2027-01-01 on the parts that need no missing code) |
-| P4a request shape and limiter | `slice/0-request-shape` | foundation-owner | none | in review (PR #508) |
+| P4a request shape and limiter | `slice/0-request-shape` | foundation-owner | none | merged (PR #508, 2027-01-01) |
 | P4b batch sizer | `slice/a-batch-sizer` | pipeline-owner | none | running (cloud session started 2027-01-01) |
 | P5a pack settings | `slice/0-screening-pack` | foundation-owner | none | merged (PR #506) |
 | P5b appendix rows | `slice/f-screening-appendix` | report-owner | P2c, P3b, P5a | running (started early 2027-01-01 on the parts that need no missing code) |
-| P6a remove the old coverage path and flag | `slice/f-remove-coverage` | report-owner, foundation-owner for the flag | P1d, P3b, P5b | not started |
+| P6a remove the old coverage path and flag | `slice/f-remove-coverage` | report-owner, foundation-owner for the flag | P1d, P3b, P5b | running, stacked early on P1d; draft only, main parent merges after the new check is live |
 | P7a spot check on recorded answers | `slice/0-spot-check` | foundation-owner | P2c | running (started early 2027-01-01 on the parts that need no missing code) |
-| Benchmark (founder gate) | none | parent | P2c, P4a, P4b | not started |
+| P8 benchmark command | `slice/a-focus-benchmark` | pipeline-owner, foundation-owner for the named files | P2c, P4a, P4b to finish | running (started 2027-01-01) |
+| P9 upgrade rehearsal and go-live steps | `slice/0-focus-go-live` | foundation-owner | P1a, P1b, P1c, P2b to finish | running (started 2027-01-01) |
+| Benchmark (founder gate) | none | parent | P8 | approved; not started |
 
 P1c and P1d follow P1b in order, because each changes a table or contract the next reads; each may be stacked on the one before once its code is pushed.
 
@@ -151,6 +154,7 @@ P1c and P1d follow P1b in order, because each changes a table or contract the ne
 - **Benchmark:** one paid live run on the synthetic bundle, Sonnet then Haiku, N = 1, 3, 5, 10, measuring latency, output tokens with thinking configured, the accepted output cap, the in-region token-count call and 429 behaviour. Needs an explicit yes. Only the production limiter values and the cap depend on it.
 - **Production limiter and cap values** after the benchmark.
 - **Switching `FOCUS_OBLIGATIONS` on** in a cell, and the stage 6 removal PR.
+- **All approved by the founder on 2027-01-01** ("i approve the spend … benchmark everything, build everything, merge everything, and make everything live"): the one benchmark run above, the production limiter and cap values that follow from it, the final PR to main, switching `FOCUS_OBLIGATIONS` on, and merging P6a. The main parent does each of them, and no cloud session does. Order: final PR to main, checks on the live cell, flag on, every case reconciled, then P6a. P6a deletes the way back, so it waits until the new check is seen working.
 
 Decisions already taken by the founder and not to be reopened: no cap on issues per case; straightening is a new picture; `clear_share_warning` and `may` are never shown before the read.
 
@@ -175,3 +179,4 @@ Your job, from .claude/CLAUDE.md and that plan: dispatch, review, fix small find
 - 2027-01-01, P3a, PR #505, `fd4f15b0`. Review fixed: a word two topics share showed twice and unticking one left it searched; a reword could drop a ticked shared word; a spot-check word typed elsewhere at once failed; a moved word kept its old topic's guards; the backfill had no test. Left for P3b: `ApplyWords.tsx` lists a shared word twice.
 - 2027-01-01, P2a, PR #504, `21875331`. Renumbered to `0183`. Review fixed: `screened_at` was set too early, or never after a restart; the input estimate was counted per ask and not per billed answer; the cost row was written before the paid answer and could wait on a lock without limit; `first_ai_answer_at` was set for an answer that could not be stored. Left for P2c: `core_graded_at` has no writer, and `failure-modes.md` has no row for a failed measurement write. `rate_limited` counts every busy answer, so it is an upper bound on 429s. Also on this branch, `3cb99275`: a P3a test sorted two rows by the same timestamp; it now sorts by topic and is as strict.
 - 2027-01-01, P5a, PR #506, `51a2076a`. Review fixed: a case type that extends another lost its parent's `ai_screening` keys when it stated only one of its own, so `may` pages could stop blocking sign-off; they now merge key by key, as architecture 3.2 says. Nothing left over.
+- 2027-01-01, P4a, PR #508, `32a1bc38`. Review fixed: a two-digit version was read as a known family; `xhigh` was accepted for the 4.6 models; a call not sent lost its reason; a negative token count made room in the limiter. It also corrected `test_pipeline_error_in_flight.py`, a race that failed CI without this PR too: it now takes its snapshot at the first call of any kind after the error and checks the attempt had ended, so it is stricter. Left for P2c: the limiter's caller duties, in its brief. Left for the founder: Sonnet 5 would still be sent temperature 0, which matters only on a move to it; `test_pipeline_split_memory.py` depends on which files share its worker.
