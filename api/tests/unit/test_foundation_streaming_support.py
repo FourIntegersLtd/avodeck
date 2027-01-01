@@ -49,6 +49,6 @@ async def test_a_read_says_which_version_it_got_and_can_ask_for_it_again(auth_en
         await storage.put("cases/synthetic/one", b"first")
         data, version = await storage.get_pinned("cases/synthetic/one")
         assert data == b"first"
-        assert await storage.get("cases/synthetic/one", version=version) == b"first"
+        assert (await storage.get_pinned("cases/synthetic/one", version=version))[0] == b"first"
     finally:
         await storage.aclose()
