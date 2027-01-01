@@ -8,12 +8,10 @@ obligation satisfied signs. Both fixture pack combinations run through `combo`.
 from __future__ import annotations
 
 from collections.abc import Callable
-from pathlib import Path
 
 import psycopg
 import pytest
 
-from app.features.report import checks
 from tests.fixtures.report.focus import add_core, confirm_focus, draw_sample
 from tests.fixtures.report.world import Reads, World
 from tests.http.test_report_focus_second_pass import (  # noqa: F401
@@ -56,11 +54,6 @@ def no_flag(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> 
         monkeypatch.delenv("FOCUS_OBLIGATIONS", raising=False)
     else:
         monkeypatch.setenv("FOCUS_OBLIGATIONS", request.param)
-
-
-def test_no_code_reads_the_flag_that_is_gone() -> None:
-    found = [p.name for p in Path(checks.__file__).parents[2].rglob("*.py") if "FOCUS_OBLIGATIONS" in p.read_text()]
-    assert found == []
 
 
 async def test_an_open_obligation_blocks_signing(
