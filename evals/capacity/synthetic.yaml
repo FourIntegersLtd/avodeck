@@ -1,0 +1,97 @@
+# Inputs of the capacity simulation (work package P2d). Every leaf is {value, source}:
+#   measured   observed on our own runs
+#   modelled   worked out or assumed in the plan (docs/chatgpt-audit-review.md B7), ADR 0049 or a list price
+#   synthetic  made up so the simulation can run; paid run 3 replaces the service times
+# Run: cd api && poetry run python -m app.evals.capacity_sim_report
+
+runs: {value: 100, source: synthetic}
+# What our limiter counts against the minute quota while a call runs (see capacity_sim.py): settled or max_tokens.
+limiter_hold: {value: settled, source: synthetic}
+deadline_s: {value: 300, source: modelled}
+gates:
+  visible_p95_s: {value: 90, source: modelled}
+  complete_p95_s: {value: 300, source: modelled}
+
+# AWS quotas for lane 1 are unknown: each row is a scenario, not a fact.
+scenarios:
+  - name: {value: "lane 1 at 5M", source: synthetic}
+    lane1_tpm: {value: 5000000, source: synthetic}
+    lane2_tpm: {value: 20000000, source: modelled}
+  - name: {value: "lane 1 at 10M", source: synthetic}
+    lane1_tpm: {value: 10000000, source: synthetic}
+    lane2_tpm: {value: 20000000, source: modelled}
+  - name: {value: "lane 1 at 20M", source: synthetic}
+    lane1_tpm: {value: 20000000, source: synthetic}
+    lane2_tpm: {value: 20000000, source: modelled}
+
+batching:
+  pages_per_call: {value: 5, source: modelled}
+  max_wait_s: {value: 5.0, source: synthetic}
+
+escalation:
+  # Marginal shares. With sweep questions left unresolved and QA they come to about the plan's 30%.
+  check_rate: {value: 0.15, source: synthetic}
+  risk_rate: {value: 0.10, source: synthetic}
+  sweep_rate: {value: 0.25, source: synthetic}
+  sweep_unresolved_share: {value: 0.20, source: synthetic}
+  qa_rate: {value: 0.03, source: synthetic}
+  # Pages are hard in runs (a poor scan): the first three reasons rise together inside a hard run.
+  run_pages: {value: 20, source: synthetic}
+  hard_run_share: {value: 0.20, source: synthetic}
+  hard_multiplier: {value: 3.0, source: synthetic}
+
+lanes:
+  lane1:
+    tpm: {value: 10000000, source: synthetic}
+    rpm: {value: 10000, source: synthetic}
+    concurrency: {value: 1000, source: synthetic}
+    weight: {value: 10, source: modelled}
+    input_tokens_per_page: {value: 1500, source: modelled}
+    cache_write_share: {value: 0.0, source: synthetic}
+    sweep_input_tokens: {value: 900, source: synthetic}
+    max_tokens:
+      batch: {value: 12000, source: modelled}
+      sweep: {value: 1000, source: synthetic}
+      retry: {value: 16000, source: synthetic}
+    error_rate: {value: 0.01, source: synthetic}
+    truncation_rate: {value: 0.005, source: synthetic}
+    max_retries: {value: 3, source: synthetic}
+    output_tokens_per_page_samples: {value: [700, 900, 1000, 1100, 1100, 1200, 1300, 1500], source: synthetic}
+    sweep_output_tokens_samples: {value: [150, 250, 300, 500], source: synthetic}
+    # [seconds to first token, output tokens per second]
+    service_samples: {value: [[0.8, 110], [1.0, 100], [1.0, 87], [1.2, 87], [1.5, 80], [2.0, 70], [3.0, 55]], source: synthetic}
+    price_input_usd_per_million: {value: 0.11, source: modelled, note: "list price in ADR 0049, 31 Dec 2026"}
+    price_output_usd_per_million: {value: 0.55, source: modelled, note: "list price in ADR 0049, 31 Dec 2026"}
+  lane2:
+    tpm: {value: 20000000, source: modelled}
+    rpm: {value: 40000, source: modelled}
+    concurrency: {value: 400, source: synthetic}
+    weight: {value: 5, source: modelled}
+    input_tokens_per_page: {value: 1500, source: modelled}
+    cache_write_share: {value: 0.0, source: synthetic}
+    sweep_input_tokens: {value: 900, source: synthetic}
+    max_tokens:
+      batch: {value: 12000, source: modelled}
+      sweep: {value: 1000, source: synthetic}
+      retry: {value: 16000, source: synthetic}
+    error_rate: {value: 0.01, source: synthetic}
+    truncation_rate: {value: 0.005, source: synthetic}
+    max_retries: {value: 3, source: synthetic}
+    output_tokens_per_page_samples: {value: [700, 900, 1000, 1100, 1100, 1200, 1300, 1500], source: synthetic}
+    sweep_output_tokens_samples: {value: [150, 250, 300, 500], source: synthetic}
+    service_samples: {value: [[1.0, 100], [1.2, 90], [1.5, 87], [1.5, 87], [2.0, 75], [2.5, 65], [4.0, 50]], source: synthetic}
+    price_input_usd_per_million: {value: 3.30, source: modelled, note: "list price in ADR 0049, 31 Dec 2026"}
+    price_output_usd_per_million: {value: 16.50, source: modelled, note: "list price in ADR 0049, 31 Dec 2026"}
+
+clock:
+  scan_s: {value: 5.0, source: synthetic, note: "fixed part of the virus scan"}
+  scan_s_per_1000_pages: {value: 5.0, source: synthetic}
+  split_s: {value: 3.0, source: synthetic}
+  render_pages_per_s: {value: 80.0, source: synthetic}
+  ocr_pages_per_request: {value: 16, source: modelled}
+  ocr_submit_per_s: {value: 15.0, source: modelled}
+  ocr_latency_samples_s: {value: [10, 14, 18, 20, 25, 30, 45, 70], source: synthetic}
+  persist_s: {value: 2.0, source: synthetic}
+  copies_s_per_1000_pages: {value: 4.0, source: synthetic}
+  gaps_s: {value: 2.0, source: synthetic}
+  missing_documents_s: {value: 5.0, source: synthetic}
