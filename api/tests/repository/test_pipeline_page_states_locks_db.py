@@ -63,6 +63,12 @@ def jobs(admin: psycopg.Connection, seed: Seed, world: dict[str, uuid.UUID]) -> 
     doc = admin.execute("select document_id from app.pages where id = %s", (world["page"],)).fetchone()
     assert doc is not None
     second = seed.page(world["case"], doc[0], 2)
+    admin.execute(
+        "insert into app.ocr_words (page_id, bundle_id, n, word_id, text, polygon, confidence, source)"
+        " select id, bundle_id, 1, 'w1', 'x'::bytea, array[0,0,1,0,1,1,0,1]::real[], 0.9, 'ocr'"
+        " from app.pages where id = %s",
+        (second,),
+    )
     return {"low": low, "high": high, "one": world["page"], "two": second}
 
 
@@ -97,9 +103,7 @@ async def test_storing_facts_while_a_sibling_moves_the_page_does_not_deadlock(
     admin_dsn: str, worker_dsn: str, jobs: dict[str, uuid.UUID]
 ) -> None:
     case, page = jobs["low"], jobs["one"]
-    await both_commit(
-        worker_dsn, admin_dsn, (case, insert(case, page), touch(page)), (jobs["high"], [move(page)])
-    )
+    await both_commit(worker_dsn, admin_dsn, (case, insert(case, page), touch(page)), (jobs["high"], [move(page)]))
 
 
 @pytest.mark.anyio
@@ -120,9 +124,7 @@ async def test_a_job_that_records_a_revision_then_moves_a_page_takes_the_same_or
     admin_dsn: str, worker_dsn: str, jobs: dict[str, uuid.UUID]
 ) -> None:
     low, high = jobs["low"], jobs["high"]
-    await both_commit(
-        worker_dsn, admin_dsn, (high, record(high), move(jobs["one"])), (low, [move(jobs["two"])])
-    )
+    await both_commit(worker_dsn, admin_dsn, (high, record(high), move(jobs["one"])), (low, [move(jobs["two"])]))
 
 
 def test_a_job_cannot_move_a_page_out_of_turn_through_a_definer_function(
