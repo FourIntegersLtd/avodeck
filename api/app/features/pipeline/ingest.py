@@ -696,6 +696,8 @@ async def _number(
 
 async def _unopened(ctx: JobContext, document_id: uuid.UUID, reason: str) -> None:
     async with ctx.transaction() as conn:
+        await lock_bundle_revisions(conn)
+        await repo.lock_document(conn, document_id)
         await repo.mark_unopened(conn, ctx.case_id, document_id, reason)
 
 
@@ -739,6 +741,8 @@ async def _number_one(
                 elif opened.pdf is not None:
                     count = (await _count(*opened.pdf, limits))[0]
     async with ctx.transaction() as conn:
+        await lock_bundle_revisions(conn)  # the order a verdict takes them in, or one of the two could be lost
+        await repo.lock_document(conn, doc.id)
         await repo.lock_bundle_numbering(conn, ctx.case_id)
         if await repo.is_numbered(conn, doc.id):  # another worker got here first: its numbers stand
             return
@@ -999,6 +1003,8 @@ async def _draw(
         files.drop(doc.id)
         if new and doc.id not in job.refused:
             async with ctx.transaction() as conn:
+                await lock_bundle_revisions(conn)
+                await repo.lock_document(conn, doc.id)
                 await repo.mark_split(conn, doc.id)
                 replaced = await repo.link_replacements(conn, ctx.case_id)
                 await repo.link_splits(conn, ctx.case_id)
