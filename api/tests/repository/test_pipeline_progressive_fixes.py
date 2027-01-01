@@ -1,0 +1,281 @@
+"""P2e, first round of review findings on page events."""
+
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import logging
+import uuid
+from typing import Any
+
+import pytest
+
+from app.core.ai.bedrock import ModelRequest, ServiceBusy
+from app.core.contracts import page_states
+from app.core.errors import ProcessingPaused
+from app.features.pipeline import lane_extract, lanes, progressive, repo, service
+from tests.repository.test_pipeline_progressive import (
+    Opener,
+    World,
+    born_digital,
+    long_page,
+    scanned_pdf,
+    storage,  # noqa: F401 - a fixture the `world` fixture needs
+    support_scope,
+    texts,
+    until,
+    world,  # noqa: F401 - the fixture
+)
+
+pytestmark = pytest.mark.anyio
+
+
+async def _queue_read_again(w: World, page_numbers: list[int]) -> None:
+    ids = [p["id"] for p in w.h.pages() if p["bundle_page_no"] in page_numbers]
+    async with w.h.api_db.request(support_scope(w.h)) as conn:
+        await service.queue_pages(conn, w.h.case_id, ids)
+
+
+# --- 1: a failed read or split opens no gate ----------------------------------------------------------
+
+
+async def test_a_pause_while_reading_sends_no_page_past_the_unread_one(world: Opener) -> None:
+    pages = texts(3)
+    pages[3] = pages[1]  # a copy of the page that cannot be read yet
+    async with world(texts=pages) as w:
+
+        async def busy(n: int) -> None:
+            if n == 1:
+                await until(lambda: _has_words(w, 3))
+                raise ServiceBusy("synthetic")
+
+        w.ocr.before = busy
+        await w.run(scanned_pdf(3))
+        assert "done" not in w.statuses.values(), w.statuses
+        assert w.model.asked(3) == 0
+
+
+def _has_words(w: World, page_no: int) -> bool:
+    return any(p["text_source"] is not None for p in w.h.pages() if p["bundle_page_no"] == page_no)
+
+
+# --- 2: reading pages again ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("failed_first", [False, True])
+async def test_the_case_leaves_ready_while_pages_are_read_again(world: Opener, failed_first: bool) -> None:
+    async with world(texts=texts(2)) as w:
+        if failed_first:
+            w.ocr.fail = {2}
+        await w.run(scanned_pdf(2))
+        assert w.case_state() == "ready"
+        w.ocr.fail = set()
+        seen: list[str | None] = []
+
+        async def note(n: int) -> None:
+            seen.append(w.case_state())
+
+        w.ocr.before = note
+        await _queue_read_again(w, [2])
+        await w.drain()
+        assert set(w.statuses.values()) == {"done"}, w.statuses
+        assert seen and "ready" not in seen
+        assert w.case_state() == "ready" and w.state(2) == "checked"
+
+
+# --- 3: a copy follows its original again ---------------------------------------------------------------
+
+
+async def test_a_failed_copy_is_checked_when_its_original_is_retried(world: Opener) -> None:
+    async with world() as w:
+        w.model.unreadable = {"alpha"}
+        await w.run(born_digital("alpha", "bravo", "alpha"))
+        assert w.state(1) == "failed" and w.state(3) == "failed"
+        w.model.unreadable = set()
+        await w.h.enqueue(service.RETRY_UNREAD_PAGES)
+        await w.drain()
+        assert set(w.statuses.values()) == {"done"}, w.statuses
+        assert {s for s, _ in w.states().values()} == {"checked"}
+        assert w.case_state() == "ready"
+        assert w.model.asked(3) == 0  # it follows its original: no call of its own
+
+
+# --- 4: flag on stores what flag off stores, and the timing is reported ---------------------------------
+
+
+def _stored(w: World) -> list[tuple[Any, ...]]:
+    return w.h.admin.execute(
+        "select p.bundle_page_no, f.kind, f.status, f.event_date, f.date_basis, f.word_ids, f.needs_resolution::text[]"
+        " from app.facts f join app.pages p on p.id = f.page_id where f.case_id = %s order by 1, 2, 6",
+        (w.h.case_id,),
+    ).fetchall()
+
+
+@pytest.mark.parametrize("lanes_on", [False, True])
+async def test_the_flag_changes_no_stored_fact(world: Opener, lanes_on: bool) -> None:
+    results = []
+    for flag in (False, True):
+        async with world(flag=flag, lanes=lanes_on) as w:
+            await w.run(born_digital("alpha", "bravo", "charlie"))
+            assert set(w.statuses.values()) == {"done"}, w.statuses
+            results.append((w.facts(), _stored(w)))
+    assert results[0] == results[1]
+    assert results[0][0]
+
+
+async def test_ready_reports_the_time_to_the_first_cut_and_the_last_checked(
+    world: Opener, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger=progressive.__name__)
+    async with world() as w:
+        await w.run(born_digital("alpha", "bravo"))
+    lines = [r.getMessage() for r in caplog.records if r.name == progressive.__name__]
+    assert any("first_cut_ms=" in line and "last_checked_ms=" in line for line in lines), lines
+
+
+# --- 5: the latest printed date, in the tail ------------------------------------------------------------
+
+
+async def test_the_tail_keeps_the_latest_printed_date_of_the_whole_bundle(world: Opener) -> None:
+    async with world() as w:
+        await w.run(born_digital("alpha", "bravo"))
+        row = w.h.admin.execute(
+            "select date_anchor from app.case_processing where case_id = %s", (w.h.case_id,)
+        ).fetchone()
+        assert row == (dt.date(2021, 3, 12),)
+
+
+# --- 6: a pause in extraction stops the reader ------------------------------------------------------------
+
+
+async def test_after_extraction_pauses_only_the_pages_in_flight_are_read(world: Opener) -> None:
+    pages = {n: long_page(f"tag{n}") for n in range(1, 13)}
+    async with world(texts=pages, lanes=True) as w:
+        paused: list[bool] = []
+        started: list[int] = []
+
+        async def refuse(request: ModelRequest) -> None:
+            paused.append(True)
+            raise ProcessingPaused("cost_guard")
+
+        async def slow(n: int) -> None:
+            started.append(n)
+            if n > 1:
+                await until(lambda: bool(paused))
+                await asyncio.sleep(1)
+
+        w.model.before = refuse
+        w.ocr.before = slow
+        await w.run(scanned_pdf(12))
+        assert paused and len(started) < 12, started
+
+
+# --- 7: claims on the retry path, renewed while a round runs ------------------------------------------------
+
+
+async def test_a_retry_leaves_a_page_another_job_holds(world: Opener) -> None:
+    async with world() as w:
+        w.model.unreadable = {"bravo"}
+        await w.run(born_digital("alpha", "bravo"))
+        w.model.unreadable = set()
+        w.h.admin.execute(
+            "update app.pages set extract_job = %s, extract_claimed_at = now() where id = %s",
+            (uuid.uuid4(), w.h.pages()[1]["id"]),
+        )
+        before = w.model.asked(2)
+        await w.h.enqueue(service.RETRY_UNREAD_PAGES)
+        await w.drain()
+        assert w.model.asked(2) == before
+        assert w.case_state() != "ready"
+
+
+async def test_a_long_round_renews_its_claim(world: Opener, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(progressive, "RENEW_S", 0.1, raising=False)
+    async with world() as w:
+        renewed: list[bool] = []
+
+        async def age(request: ModelRequest) -> None:
+            if request.task_id != "T-07b" or renewed:
+                return
+            await asyncio.to_thread(
+                w.h.admin.execute,
+                "update app.pages set extract_claimed_at = now() - interval '1 hour' where extract_job is not null",
+            )
+            await until(
+                lambda: (
+                    w.h.admin.execute(
+                        "select count(*) from app.pages where extract_claimed_at > now() - interval '5 minutes'"
+                        " and id = any(%s)",
+                        ([p["id"] for p in w.h.pages()],),
+                    ).fetchone()[0]  # type: ignore[index]
+                    > 0
+                ),
+                seconds=5,
+            )
+            renewed.append(True)
+
+        w.model.before = age
+        await w.run(born_digital("alpha"))
+        assert renewed
+
+
+# --- 8: one full revision a round -----------------------------------------------------------------------
+
+
+async def test_the_one_call_path_records_one_revision_a_round(world: Opener, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[uuid.UUID] = []
+    real = page_states.record_revision
+
+    async def counted(conn: Any, case_id: uuid.UUID) -> Any:
+        calls.append(case_id)
+        return await real(conn, case_id)
+
+    monkeypatch.setattr(page_states, "record_revision", counted)
+    async with world() as w:
+        await w.run(born_digital("alpha", "bravo", "charlie"))
+        assert {s for s, _ in w.states().values()} == {"checked"}
+        assert calls == [w.h.case_id]
+
+
+# --- 9: finishing is part of the page's own write ---------------------------------------------------------
+
+
+async def test_a_page_that_cannot_be_finished_keeps_none_of_its_rows(
+    world: Opener, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = lane_extract._Run.finish
+
+    async def breaks(self: Any, conn: Any, page: Any) -> None:
+        if page.page_no == 2:
+            raise RuntimeError("synthetic")
+        await real(self, conn, page)
+
+    monkeypatch.setattr(lane_extract._Run, "finish", breaks)
+    async with world(lanes=True) as w:
+        await w.run(born_digital("alpha", "bravo"))
+        assert [f[0] for f in w.facts()] == [1]
+        assert w.state(2) != "checked"
+
+
+# --- 10: words but no answer and no lane report -------------------------------------------------------------
+
+
+async def test_a_page_no_reader_was_asked_about_is_never_checked(
+    world: Opener, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lanes, "PICTURE_LANE", 1)  # the first reader is skipped without a call or a report
+    async with world(lanes=True) as w:
+        await w.run(born_digital("alpha"))
+        assert w.model.asked(1) == 0
+        assert w.states()[1] == ("failed", "extraction_failed")
+
+
+async def test_the_api_reads_and_the_worker_writes_the_claim_columns(world: Opener) -> None:
+    async with world() as w:
+        await w.run(born_digital("alpha"))
+        ids = [p["id"] for p in w.h.pages()]
+        async with w.h.api_db.request(support_scope(w.h)) as conn:
+            cur = await conn.execute("select extract_job, extract_claimed_at from app.pages where id = any(%s)", (ids,))
+            assert await cur.fetchall() == [(None, None)]
+        async with w.h.worker_db.job(w.h.case_id) as conn:
+            assert await repo.claim_pages(conn, ids, uuid.uuid4()) == ids
