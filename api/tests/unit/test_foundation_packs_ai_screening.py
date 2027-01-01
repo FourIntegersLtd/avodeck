@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from app.core import packs
-from tests.support.packs import FIXTURE, FIXTURE_CODED, FIXTURE_ROOT, LAUNCH, LAUNCH_ROOT, Combo, copy_packs
+from tests.support.packs import FIXTURE, FIXTURE_CODED, FIXTURE_ROOT, LAUNCH, LAUNCH_ROOT, Combo, copy_packs, write
 
 CASE_PACK = "case-type/zz-case/pack.yaml"
 OVERLAY_PACK = "overlay/zz-test/zz-coded/pack.yaml"
@@ -96,6 +96,38 @@ def test_an_overlay_changes_only_the_keys_it_states(
     assert (screening.requires_read, screening.clear_share_warning) == (requires_read, share)
     # The same case type without the overlay keeps its own values.
     assert load(root, fixtures, FIXTURE).ai_screening().requires_read == ("clear", "may")
+
+
+@pytest.mark.parametrize(
+    ("child", "requires_read", "share"),
+    [
+        ("", ("clear", "may"), 0.5),
+        ("ai_screening: {}\n", ("clear", "may"), 0.5),
+        ("ai_screening:\n  requires_read: [cannot_assess]\n", ("cannot_assess",), 0.5),
+        ("ai_screening:\n  clear_share_warning: 0.1\n", ("clear", "may"), 0.1),
+    ],
+)
+def test_a_case_type_that_extends_another_changes_only_the_keys_it_states(
+    tmp_path: Path, child: str, requires_read: tuple[str, ...], share: float
+) -> None:
+    root, fixtures = copy_packs(tmp_path)
+    add(fixtures / CASE_PACK, "ai_screening:\n  requires_read: [clear, may]\n  clear_share_warning: 0.5\n")
+    head = "code: zz-child\nname: Test child\nversion: 0.0.1\nextends: zz-case\n"
+    write(fixtures / "case-type/zz-child/pack.yaml", head + child)
+    library = packs.load_library(root, fixtures)
+    screening = library.combine(FIXTURE.jurisdiction, "zz-child", FIXTURE.specialty).ai_screening()
+    assert (screening.requires_read, screening.clear_share_warning) == (requires_read, share)
+    # The case type it extends keeps its own values.
+    assert library.combine(*FIXTURE.codes).ai_screening().requires_read == ("clear", "may")
+
+
+def test_a_wrong_block_in_a_case_type_that_extends_another_names_that_file(tmp_path: Path) -> None:
+    root, fixtures = copy_packs(tmp_path)
+    add(fixtures / CASE_PACK, "ai_screening:\n  requires_read: [clear, may]\n")
+    head = "code: zz-child\nname: Test child\nversion: 0.0.1\nextends: zz-case\n"
+    write(fixtures / "case-type/zz-child/pack.yaml", head + "ai_screening:\n")
+    with pytest.raises(packs.PackError, match=r"case-type/zz-child/pack\.yaml: .*\(at ai_screening\)"):
+        packs.load_library(root, fixtures)
 
 
 @pytest.mark.parametrize("file", [CASE_PACK, OVERLAY_PACK], ids=["case-type", "overlay"])
