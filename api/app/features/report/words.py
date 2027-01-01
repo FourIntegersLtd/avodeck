@@ -209,6 +209,28 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
 }
 
 
+# The statement made from the page manifest (ADR 0050, behind `PIPELINE_PROGRESSIVE_READY`): counts and page numbers
+# only. Kept out of `_WORDS`, which marks the drafts built before today's wording (`builder_version`): these are printed
+# only with the flag on, where the draft's own statement is compared word for word (`statement_moved_on`).
+_MANIFEST_WORDS: Final[dict[str, dict[str, str]]] = {
+    "en": {
+        "scope_processed": "Avodeck processed {processed}. I have read {read}.",
+        "scope_eye_expert": "Page images I checked by eye and found {outcome}: {pages}",
+        "scope_eye_other": "Page images checked by someone assisting me and found {outcome}: {pages}",
+        "outcome_legible": "legible",
+        "outcome_partly_legible": "partly legible",
+        "outcome_illegible": "illegible",
+        "outcome_no_relevant_information": "to hold no relevant information",
+        "scope_failed": "Pages that could not be processed automatically: {pages}",
+        "scope_regions": "Parts of pages recorded as unresolved: {n}, on pages {pages}",
+    },
+}
+
+
+def manifest_word(language: str, key: str, **values: object) -> str:
+    return _MANIFEST_WORDS.get(language.split("-")[0].lower(), _MANIFEST_WORDS["en"])[key].format(**values)
+
+
 # Month names (full and short) a written date may use, by language, for the "every date is cited" check.
 _MONTHS: Final[dict[str, tuple[str, ...]]] = {
     "en": (

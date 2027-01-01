@@ -64,6 +64,10 @@ class ScanUnavailable(RuntimeError):
     """
 
 
+class ScanOverLimits(ScanUnavailable):
+    """clamd refused the stream as too large: the file was not inspected, and reading it again will not help."""
+
+
 class ClamdScanner:
     """clamd over TCP, `zINSTREAM`: 4-byte big-endian length-prefixed chunks, then a zero-length chunk."""
 
@@ -131,6 +135,8 @@ class ClamdScanner:
             return ScanResult(clean=True)
         if reply.startswith("stream: ") and reply.endswith(" FOUND"):
             return ScanResult(clean=False, signature=reply[len("stream: ") : -len(" FOUND")])
+        if "size limit exceeded" in reply:
+            raise ScanOverLimits("clamd's size limit was exceeded")
         raise ScanUnavailable("clamd gave no clear verdict")
 
     async def ping(self) -> None:

@@ -395,6 +395,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | bundle_version | Which delivery of records it came in (v1, v2…) |
 | unreadable_reason | Why we couldn't open it: password-protected (`locked`), `damaged`, `altered` (the stored file no longer matches the fingerprint or the number of parts that were uploaded, so it was not read), or too long (`too_many_pages`: more pages than one document or the whole bundle may hold). Empty for every file that opened. A file with a reason has no pages; the instructing party is asked for a readable copy |
 | split_of_page_id | If these pages were made by cutting a two-page scan in two, the page that was cut |
+| one_pass | The one pass (ADR 0050) was left to scan and cut this records file, so it finishes that way even if `PIPELINE_PROGRESSIVE_READY` is turned off |
 
 ### document_scans
 | Field | In plain words |
@@ -402,6 +403,8 @@ A joint expert is one with two or more current instructing parties; no separate 
 | clean / signature | Whether the safety scan passed, and what it found if not |
 | media_type | What kind of file it really is (PDF, email, image, Word, zip, audio…), read from its contents |
 | scanned_at / split_at | When it was scanned and when its pages were numbered |
+| sha256 / size_bytes | With `PIPELINE_PROGRESSIVE_READY` on: a fingerprint and the length of what the scanner was sent, so a later read that differs is refused. Empty otherwise |
+| first_page_no | With the flag on: the bundle number of the file's first page, set before any page is drawn. `split_at` is then set when its last page is stored |
 
 ### document_parts
 | Field | In plain words |
@@ -761,6 +764,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | model_calls / input_tokens / output_tokens | How many calls the AI made for the stage and how many tokens they used. Numbers only |
 | outcome | ok, paused, cancelled or failed |
 | started_at / finished_at | When the stage began and ended |
+| first_page_ms / last_page_ms | The one pass only (`split` stage, flag on): milliseconds from the start of the stage to the first and the last page stored. Empty otherwise |
 
 Time from upload complete to the end of each stage, for one run (`:job_id` is the bundle job, queued at upload complete; its page-batch children are found through `pipeline_batches`):
 
@@ -1108,6 +1112,14 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 |---|---|
 | results / passed / at | Each check's result, whether all passed, and when. A result may carry how much it looked at (a number, an optional total and a unit word such as fact, quote, page, question or guideline) and, for a pack check, the pack's one-line explanation |
 | rules_sha | A marker (no words) of the required contents and page limits the check used. A check with an older marker, or none, is out of date until it is run again. A signed report is never compared |
+| processing_revision / manifest_hash | With `PIPELINE_PROGRESSIVE_READY` on: the case's processing revision and the fingerprint of the page manifest the check ran on. Empty otherwise |
+
+### report_page_manifests
+| Field | In plain words |
+|---|---|
+| report_version_id / case_id | The signed version and its case |
+| revision_number / manifest_hash | The processing revision at signing and the fingerprint of the rows |
+| manifest_rows | One entry for each page: its number and state, who has read it, how many facts and open items, region decisions, checks by eye, and whether the report relies on it, leaves it out or carries it as a limitation. No page text |
 
 ### spot_checks
 | Field | In plain words |
