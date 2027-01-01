@@ -5,10 +5,14 @@ where B9 sets one, its gate. A figure with nothing to divide by is "not measured
 
 Definitions the run fixes, because B9 leaves them open:
 - a fact's lane is the model that first stored it;
+- a stored fact is an expected one when its value, or failing that one of its text fields, is the expected value or
+  printed words: a lane's value joins every field it cited. `recall.blended.whole_value` counts by the value alone;
 - the gold misses for the sweep are the expected facts not stored, plus those stored only because its question
   pointed at them;
-- router recall from the blind sample is A / (A + p x N): A pages that were escalated and then gained a fact, p the
-  share of sampled pages (passed every check) on which the second lane found more, N the pages never escalated;
+- router recall from the blind sample is A / (A + p x N): A pages a check or the sweep escalated that then gained a
+  fact (the risk list and the blind sample are not the router catching anything), p the share of sampled pages
+  (passed every check) on which the second lane found more, N the pages no check or sweep escalated. Under
+  `MIN_SAMPLE` sampled pages it is not measured;
 - detector precision needs a person to judge each candidate, so it is not measured.
 """
 
@@ -24,6 +28,7 @@ from app.evals import live_score, miss_profile, recorded_score, sweep_metrics
 from app.features.pipeline import lane_report
 
 LANES = ("lane1", "lane2")
+MIN_SAMPLE = 30
 TOKEN_COUNTS = (("in", "input"), ("out", "output"), ("cache_read", "cache_read"), ("cache_write", "cache_write"))
 GATED_KINDS = ("prescription", "result")  # B9 names them beside clinical actions
 Figure = dict[str, Any]
@@ -53,8 +58,8 @@ def _number(value: float) -> str:
     return f"{value:.0f}" if float(value).is_integer() else f"{value:.3f}"
 
 
-def render(figures: Sequence[Figure]) -> str:
-    lines = []
+def render(figures: Sequence[Figure], *, partial: str | None = None) -> str:
+    lines = [f"PARTIAL: {partial}"] if partial else []
     for f in figures:
         gate = "gate 0" if f["kind"] == "zero" else (f"gate {f['gate']:.2f}" if f["gate"] is not None else "")
         name = LABELS.get(f["name"], f["name"])
@@ -85,7 +90,7 @@ def _fields(
     """Over matched facts' text fields: (right, filled by the pipeline where the gold has one, in the gold).
     A gold date is matched by the printed words that read as it."""
     right = filled = expected = 0
-    for got, want in live_score.match_facts(found, wanted)[0]:
+    for got, want in live_score.match_facts(found, wanted, by_field=True)[0]:
         have = got.get("fields") or {}
         for name, value in (want.get("fields") or {}).items():
             name = live_score._ALIASES.get(name, name)
@@ -111,10 +116,12 @@ def _grounded(fact: Mapping[str, Any], words: Sequence[Mapping[str, Any]]) -> bo
 def _accuracy(state: Mapping[str, Any], truth: Mapping[str, Any]) -> list[Figure]:
     found, wanted = list(state.get("facts") or []), list(truth.get("facts") or [])
     whole = len(wanted) if state.get("pages") else 0
-    score = recorded_score.score(found, wanted) if whole else recorded_score.Score()
+    score = recorded_score.score(found, wanted, by_field=True) if whole else recorded_score.Score()
+    strict = recorded_score.score(found, wanted).matched if whole else 0
     out = [
         figure("recall.blended", score.matched, whole, gate=0.90),
         figure("precision.blended", score.matched, score.matched + score.extra, gate=0.95),
+        figure("recall.blended.whole_value", strict, whole),
     ]
     for lane in LANES:
         counts = score.by_lane.get(lane, recorded_score.Counts())
@@ -149,16 +156,20 @@ def _router(state: Mapping[str, Any], truth: Mapping[str, Any]) -> list[Figure]:
     reports = list(state.get("reports") or [])
     summary = lane_report.summarise(reports)
     done = [r["lanes"] for r in reports if not r.get("failed") and r["lanes"]]
-    escalated_and_gained = sum(1 for lanes in done if len(lanes) > 1 and any(x["added"] > 0 for x in lanes[1:]))
-    not_escalated = sum(1 for lanes in done if len(lanes) == 1)
+    caught = [bool({"check_failure", "sweep"} & set(chain[0]["groups"])) for chain in done]
+    caught_and_gained = sum(
+        1 for chain, hit in zip(done, caught, strict=True) if hit and any(x["added"] > 0 for x in chain[1:])
+    )
+    passed_checks = caught.count(False)
     sampled, more = summary["router"]["sampled"], summary["router"]["sampled_with_more"]
-    missed = more / sampled * not_escalated if sampled else 0.0
+    enough = sampled >= MIN_SAMPLE
+    missed = more / sampled * passed_checks if enough else 0.0
     out = [
         figure("router.blind_sample_with_more", more, sampled, of="sampled pages"),
         figure(
             "router.recall_from_blind_sample",
-            escalated_and_gained,
-            escalated_and_gained + missed if sampled else 0,
+            caught_and_gained,
+            caught_and_gained + missed if enough else 0,
             gate=0.95,
             of="pages needing escalation (estimated)",
         ),
@@ -198,6 +209,8 @@ def _router(state: Mapping[str, Any], truth: Mapping[str, Any]) -> list[Figure]:
 
 
 def _sweep(state: Mapping[str, Any], truth: Mapping[str, Any]) -> list[Figure]:
+    # Not `sweep_metrics.measure`: it returns shares without their counts, which every figure here shows, and most of
+    # its measures need candidates and regions a person has judged, which a run has none of.
     pages, reports = state.get("pages") or {}, list(state.get("reports") or [])
     found, wanted = list(state.get("facts") or []), list(truth.get("facts") or [])
     flagged: dict[int, set[str]] = collections.defaultdict(set)
@@ -211,7 +224,7 @@ def _sweep(state: Mapping[str, Any], truth: Mapping[str, Any]) -> list[Figure]:
             recovered += lane["sweep_recovered"]
     misses: list[sweep_metrics.Miss] = []
     if pages and wanted:
-        pairs, missed, _ = live_score.match_facts(found, wanted)
+        pairs, missed, _ = live_score.match_facts(found, wanted, by_field=True)
         gold = [(t, False) for t in missed]
         gold += [(t, True) for f, t in pairs if swept.intersection(str(i) for i in f.get("answer_ids") or [])]
         for fact, got in gold:
@@ -251,6 +264,12 @@ def _lanes(state: Mapping[str, Any], calls: Sequence[Mapping[str, Any]]) -> list
         for q in (50, 95):
             seconds = _percentile([c["seconds"] for c in own], q)
             out.append(figure(f"latency_p{q}_seconds.{name}", seconds, n, kind="total", of="calls"))
+    chains = [r["lanes"] for r in state.get("reports") or [] if not r.get("failed")]
+    second = [chain for chain in chains if len(chain) > 1]
+    sampled_only = sum(1 for chain in second if set(chain[0]["groups"]) == {"qa"})
+    lane2 = sum(c["pounds"] for c in calls if c["lane"] == "lane2")
+    sample_cost = lane2 * sampled_only / len(second) if second else 0.0
+    out.append(figure("cost_pounds.blind_sample", sample_cost, sampled_only, kind="total", of="sample-only pages"))
     source_pages = len(state.get("pages") or {}) if calls else 0
     sonnet = sum(c["pounds"] for c in calls if c["lane"] == "lane2")
     everything = sum(c["pounds"] for c in calls)
@@ -277,8 +296,27 @@ def _pages(state: Mapping[str, Any]) -> list[Figure]:
     return out
 
 
+def _only(state: Mapping[str, Any], truth: Mapping[str, Any]) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+    """A run that stopped is scored on the pages it read (`state["read"]`)."""
+    if state.get("read") is None:
+        return state, truth
+    read = {int(n) for n in state["read"]}
+    return (
+        {
+            **state,
+            "pages": {n: p for n, p in (state.get("pages") or {}).items() if int(n) in read},
+            "facts": [f for f in state.get("facts") or [] if int(f["page"]) in read],
+            "reports": [r for r in state.get("reports") or [] if int(r["page"]) in read],
+        },
+        {**truth, "facts": [f for f in truth.get("facts") or [] if int(f["page"]) in read]},
+    )
+
+
 def figures(state: Mapping[str, Any], calls: Sequence[Mapping[str, Any]], truth: Mapping[str, Any]) -> list[Figure]:
+    every = len(state.get("pages") or {})
+    state, truth = _only(state, truth)
     return [
+        figure("pages_read", len(state.get("pages") or {}), every, of="pages"),
         *_accuracy(state, truth),
         *_router(state, truth),
         *_sweep(state, truth),

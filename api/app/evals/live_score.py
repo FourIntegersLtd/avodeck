@@ -31,10 +31,13 @@ def value_or_quote(wanted: Mapping[str, Any]) -> list[tuple[str, ...]]:
 
 
 def match_facts(
-    found: Sequence[Mapping[str, Any]], truth: Sequence[Mapping[str, Any]]
+    found: Sequence[Mapping[str, Any]], truth: Sequence[Mapping[str, Any]], *, by_field: bool = False
 ) -> tuple[list[tuple[Mapping[str, Any], Mapping[str, Any]]], list[Mapping[str, Any]], list[Mapping[str, Any]]]:
     """(matched pairs, missed truth, extra found): same page and kind, the found value equal to the
-    expected value or to the words as printed, each expected fact once."""
+    expected value or to the words as printed, each expected fact once.
+
+    `by_field` (a lane's facts): a fact's value there is every field's words joined, date and all, so one left
+    unmatched by its value may then be matched by any one of its text fields."""
     index: dict[tuple[int, str, tuple[str, ...]], list[int]] = collections.defaultdict(list)
     for i, wanted in enumerate(truth):
         for text in value_or_quote(wanted):
@@ -42,14 +45,20 @@ def match_facts(
     used: set[int] = set()
     pairs: list[tuple[Mapping[str, Any], Mapping[str, Any]]] = []
     extra: list[Mapping[str, Any]] = []
-    for fact in found:
-        key = (int(fact["page"]), str(fact["kind"]), _text(fact.get("value")))
+
+    def take(fact: Mapping[str, Any], value: Any) -> bool:
+        key = (int(fact["page"]), str(fact["kind"]), _text(value))
         hit = next((i for i in index.get(key, []) if i not in used), None)
-        if hit is None:
-            extra.append(fact)
-        else:
+        if hit is not None:
             used.add(hit)
             pairs.append((fact, truth[hit]))
+        return hit is not None
+
+    left = [fact for fact in found if not take(fact, fact.get("value"))]
+    for fact in left:  # after every whole value, so a field never takes what a value names
+        fields = (fact.get("fields") or {}).values() if by_field else ()
+        if not any(take(fact, v) for v in fields if isinstance(v, str) and v.strip()):
+            extra.append(fact)
     return pairs, [t for i, t in enumerate(truth) if i not in used], extra
 
 

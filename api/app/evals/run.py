@@ -154,6 +154,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     lane.add_argument("--recorded", action="store_true", help="answer from recordings; never reaches the network")
     lane.add_argument("--max-pounds", type=float, help="no request is sent that could take the spend past this")
     lane.add_argument("--replay", type=Path, help="with --recorded: answer from this saved run, e.g. to tune")
+    lane.add_argument("--resume", type=Path, help="a stopped run to carry on: only what it never got is paid for")
     rec = parser.add_argument_group("extraction-recorded (free, offline)")
     rec.add_argument("--facts", type=Path, help='recorded facts: {"pages": int, "facts": [{page, kind, value, lane}]}')
     rec.add_argument("--expected", type=Path, help="expected facts (default: the general practice bundle's facts.json)")
