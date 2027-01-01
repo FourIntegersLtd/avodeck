@@ -1177,8 +1177,12 @@ async def execute(
         check(dsn)
     mode = "replay" if replay else ("paid" if paid else "recorded")
     limit = limit_pounds * USD_PER_GBP
-    source = _bundle_source() if pages is None else None
-    numbers = list(pages) if source is None else sorted(source.pages)
+    source: Source | None = None
+    if pages is None:
+        source = _bundle_source()
+        numbers = sorted(source.pages)
+    else:
+        numbers = list(pages)
     if earlier := replay or resume:
         _check_same(earlier, pipeline, numbers)
     carried = 0.0
