@@ -139,11 +139,18 @@ const PAGE_REASONS = {
 } as const;
 type PageRefusal = { code: keyof typeof PAGE_REASONS; pages: number[] };
 
+// These can need the citation taken out, which neither screen can do to a saved change or answer.
+const MAY_NEED_HELP = new Set<string>(["failed_page_cited", "open_conflict"]);
+
 /** The lines to show when signing is refused: for `not_signable`, which pages and what to do about each. */
 export function signRefusal(error: unknown, errors: Record<string, string>, locale: string): string[] {
-  if (!(error instanceof ApiError) || error.code !== "not_signable") return [errorMessage(error, errors)];
+  if (!(error instanceof ApiError) || error.code !== "not_signable") {
+    const said = errorMessage(error, errors);
+    return error instanceof ApiError && error.code === "citation_problems" ? [said, w("sign.refused.help")] : [said];
+  }
   const found = (Array.isArray(error.extra.open) ? (error.extra.open as PageRefusal[]) : [])
     .filter((i) => i.code in PAGE_REASONS && i.pages.length > 0);
   const why = found.map((i) => w(PAGE_REASONS[i.code], { count: i.pages.length, pages: formatList(i.pages, locale) }));
-  return [w("sign.refused"), ...(why.length ? why : [w("sign.refused.pages")])];
+  const help = found.some((i) => MAY_NEED_HELP.has(i.code)) ? [w("sign.refused.help")] : [];
+  return [w("sign.refused"), ...(why.length ? why : [w("sign.refused.pages")]), ...help];
 }

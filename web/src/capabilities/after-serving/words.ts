@@ -17,6 +17,7 @@ const WORDS = {
   "error.not_found": "We couldn't find that.",
   "error.citation_problems": "A fact you cite has changed, been rejected or is on a page you have set aside, so this has not been signed. Check your citations, then sign again.",
   "sign.refused": "This has not been signed.",
+  "sign.refused.help": "If you can't put this right yourself, please contact support. Nothing you have written is lost.",
   "sign.refused.pages": "Some pages you cite are not ready yet. Please check them, then sign again.",
   "sign.refused.processing_incomplete_one": "Page {{pages}} is still being processed. Please wait, then sign again.",
   "sign.refused.processing_incomplete_other": "Pages {{pages}} are still being processed. Please wait, then sign again.",
