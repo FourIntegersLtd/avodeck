@@ -45,7 +45,7 @@ Statuses: not started, running, in review, merged, blocked.
 | P2e pages read and extracted as they arrive | `slice/a-page-events` | pipeline-owner | P1f, P2a | not started |
 | P2b reader states | `slice/b-page-states` | reader-owner | P2s | running |
 | P2c report manifest | `slice/f-page-manifest` | report-owner | P2s, and step 1 of P2b | not started |
-| P2d capacity simulation | `slice/0-capacity-sim` | foundation-owner | none | findings being fixed (PR 491) |
+| P2d capacity simulation | `slice/0-capacity-sim` | foundation-owner | none | merged (PR 491) |
 
 P1a to P1d are pure modules that touch no shared file, so they run at the same time, coded against the slot names in P1e's brief. P2s owns every database change. P1f then connects them in `service.py` behind `PIPELINE_LANES`. Where the file lists below differ from a brief, the brief is right.
 
@@ -148,4 +148,5 @@ Into `build/pipeline-v4`, in order. Every finding listed was fixed before the me
 | 488 | P1b sweep | 4: half-cited regions counted as closed, a label carried into the next section, fields of another kind dropped silently |
 | 489 | P1a point | 8: another record's date accepted, a field spanning two records, a date of birth leaking through a name placeholder, prose read as tables |
 | 481 | P0b stage timings | 10: rows overwritten instead of added, usage miscounted, migrations could queue case writes. One test compared 18 pages with a 60-page world and was corrected; in `EXCUSED` |
+| 491 | P2d capacity simulation | 15 over three rounds: quota settled at the wrong time, cut-off groups not split, the assumption behind the headline unstated. Synthetic inputs miss the 300 s gate in every case. Open, for the founder: error retries reserve the wide retry cap, which ADR 0049 keeps for truncated pages, because `test_a_retry_reserves_again` pins it; the quota test no longer covers the `settled` variant |
 
