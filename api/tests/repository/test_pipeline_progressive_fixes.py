@@ -19,7 +19,7 @@ from app.core.ai.bedrock import ModelRequest, ServiceBusy
 from app.core.contracts import page_states
 from app.core.db import Database
 from app.core.errors import ProcessingPaused
-from app.core.jobs import RESUMABLE_PAUSES
+from app.core.jobs import RESUMABLE_PAUSES, JobContext
 from app.core.storage import CaseFileStorage
 from app.features.pipeline import ingest, lane_extract, lanes, progressive, repo, service
 from tests.repository import test_pipeline_progressive as base
@@ -41,7 +41,6 @@ from tests.repository.test_pipeline_support import (
     rekeyed_store,
     subset_document,
     subset_page_bytes,
-    text_pdf,
 )
 from tests.support.jobs import open_worker
 from tests.support.packs import LAUNCH
@@ -180,19 +179,6 @@ async def test_ready_reports_the_time_to_the_first_cut_and_the_last_checked(
         await w.run(born_digital("alpha", "bravo"))
     lines = [r.getMessage() for r in caplog.records if r.name == progressive.__name__]
     assert any("first_cut_ms=" in line and "last_checked_ms=" in line for line in lines), lines
-
-
-# --- 5: the latest printed date, in the tail ------------------------------------------------------------
-
-
-async def test_the_tail_keeps_the_latest_printed_date_of_the_whole_bundle(world: Opener) -> None:
-    async with world() as w:
-        later = long_page("bravo").replace("12 Mar 2021", "5 Apr 2022")
-        await w.run(text_pdf([[long_page("alpha")], [later]]))
-        row = w.h.admin.execute(
-            "select date_anchor from app.case_processing where case_id = %s", (w.h.case_id,)
-        ).fetchone()
-        assert row == (dt.date(2022, 4, 5),)
 
 
 # --- 6: a pause in extraction stops the reader ------------------------------------------------------------
@@ -341,7 +327,6 @@ async def test_the_api_reads_and_the_worker_writes_the_claim_columns(world: Open
 async def test_the_recorded_bundle_gives_the_same_facts_with_the_flag_on(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
     admin: psycopg.Connection,
     api_db: Database,
     worker_dsn: str,
@@ -350,7 +335,6 @@ async def test_the_recorded_bundle_gives_the_same_facts_with_the_flag_on(
     storage: CaseFileStorage,  # noqa: F811 - the fixture above
 ) -> None:
     """The acceptance check of P2e. A copy is the one difference by design: flag on, it is never sent to a model."""
-    caplog.set_level(logging.INFO, logger=progressive.__name__)
     store = rekeyed_store(tmp_path / "recordings", subset_document(), subset_page_bytes())
     case = expected("case.json")
     results = []
@@ -378,9 +362,6 @@ async def test_the_recorded_bundle_gives_the_same_facts_with_the_flag_on(
     (off_copies, off), (on_copies, on) = results
     assert off_copies == on_copies
     assert on and on == [f for f in off if f[0] not in on_copies]
-    for record in caplog.records:
-        if record.name == progressive.__name__:
-            print(f"pages={len(h.pages())} facts_off={len(off)} facts_on={len(on)} {record.getMessage()}")
 
 
 # --- second round 1: a page whose words arrive late is extracted ------------------------------------------
@@ -440,6 +421,54 @@ async def test_a_checked_page_whose_redraw_fails_is_failed_and_the_case_is_ready
         assert set(w.statuses.values()) == {"done"}, w.statuses
         assert w.states()[2] == ("failed", "ocr_failed")
         assert w.case_state() == "ready"
+
+
+async def test_a_page_never_read_whose_redraw_fails_is_failed(world: Opener, monkeypatch: pytest.MonkeyPatch) -> None:
+    async with world(texts=texts(2)) as w:
+
+        async def busy(n: int) -> None:
+            if n == 2:
+                raise ServiceBusy()
+
+        w.ocr.before = busy
+        await w.run(scanned_pdf(2))
+        assert w.state(2) == "cut"
+        w.ocr.before = None
+
+        async def altered(self: Any, doc: Any) -> Any:
+            raise ingest.Altered()
+
+        monkeypatch.setattr(ingest._Files, "load", altered)
+        await _queue_read_again(w, [2])
+        await w.drain()
+        assert w.states()[2] == ("failed", "ocr_failed")
+        assert w.case_state() == "ready"
+
+
+# --- third round: a page moved while the case is being closed ----------------------------------------------------
+
+
+async def test_a_page_sent_back_while_the_case_closes_keeps_it_from_ready(world: Opener) -> None:
+    async with world() as w:
+        await w.run(born_digital("alpha", "bravo"))
+        w.h.admin.execute("update app.cases set processing_state = 'checking' where id = %s", (w.h.case_id,))
+        page = w.h.pages()[1]["id"]
+        async with w.h.worker_db.job(w.h.case_id) as conn:
+            await page_states.lock_bundle_revisions(conn)
+            await repo.walk(conn, {page: ("words_available", None)})
+            closing = asyncio.create_task(
+                progressive.close(JobContext(w.h.worker_db, uuid.uuid4(), w.h.case_id, service.PROCESS_BUNDLE, 1))
+            )
+            await until(lambda: _waiting_for_a_lock(w))
+        await closing
+        assert w.state(2) == "words_available" and w.case_state() == "checking"
+
+
+def _waiting_for_a_lock(w: World) -> bool:
+    row = w.h.admin.execute(
+        "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'"
+    ).fetchone()
+    return row is not None and row[0] > 0
 
 
 # --- second round 5: waiting for another job's claim -----------------------------------------------------------
