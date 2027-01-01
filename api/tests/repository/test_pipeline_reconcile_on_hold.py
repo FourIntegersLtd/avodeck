@@ -133,7 +133,7 @@ async def test_it_writes_only_review_rows_and_calls_nothing(h: Harness, monkeypa
     hold(h)
     await sweep(h)
     before = snapshot(h)
-    asked = (len(h.bedrock.requests), None if h.ocr is None else h.ocr.calls)
+    asked = (len(h.bedrock.requests), None if h.ocr is None else len(h.ocr.sent))
     await work(h)
     after = snapshot(h)
     assert {name for name in after if after[name] != before[name]} <= MAY_WRITE
@@ -143,7 +143,7 @@ async def test_it_writes_only_review_rows_and_calls_nothing(h: Harness, monkeypa
     for name in ("page_source_versions", "page_text_versions", "case_review_ledgers", "jobs"):
         assert len(after[name]) >= len(before[name]), f"{name}: nothing is deleted"
     assert len(after["jobs"]) == len(before["jobs"]), "it starts no other job"
-    assert (len(h.bedrock.requests), None if h.ocr is None else h.ocr.calls) == asked
+    assert (len(h.bedrock.requests), None if h.ocr is None else len(h.ocr.sent)) == asked
 
 
 async def test_a_comparison_already_waiting_for_the_hold_does_not_stand_in_its_way(
