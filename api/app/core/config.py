@@ -607,6 +607,17 @@ class LaneSettings:
     sweep_batch_regions: int = 8
 
 
+def _check_lane_fits(lane: LaneConfig, prefix: str) -> None:
+    """An output allowance above what one call may reserve would refuse every call for good."""
+    limits = {"MAX_RESERVATION": lane.max_reservation, "MAX_IN_FLIGHT": lane.max_in_flight}
+    if lane.output_tpm is None:  # input and output share the one quota
+        limits["INPUT_TPM"] = lane.input_tpm
+    for purpose in ("max_tokens_batch", "max_tokens_sweep", "max_tokens_retry"):
+        for name, limit in limits.items():
+            if limit is not None and getattr(lane, purpose) > limit:
+                raise ConfigError(f"{prefix}{purpose.upper()} is above {prefix}{name}: no call could be admitted")
+
+
 def lane_settings(env: Mapping[str, str] | None = None) -> LaneSettings:
     """`PIPELINE_LANES`, `BEDROCK_LANE<n>_…` and the router's thresholds."""
     source = os.environ if env is None else env
@@ -646,7 +657,11 @@ def lane_settings(env: Mapping[str, str] | None = None) -> LaneSettings:
         if enabled and config.missing:
             names = ", ".join(prefix + name.upper() for name in config.missing)
             raise ConfigError(f"lane {lane} is switched on without its quota: set {names}")
+        if enabled:
+            _check_lane_fits(config, prefix)
         found[lane] = config
+    if enabled and not found:
+        raise ConfigError("PIPELINE_LANES is on but no lane has a model ID")
 
     return LaneSettings(
         enabled=enabled,
