@@ -2,7 +2,8 @@
 
 Goal, paths and session rules: `P2e.md`. Fix these; do not weaken any test. Every behaviour item starts with a failing
 test in a `test(pipeline):` commit. Files are in `api/app/features/pipeline/` unless said otherwise.
-Start by merging the newest `origin/slice/a-lane-wiring` and `origin/slice/a-streaming`, and again before you finish.
+P2a is merged into `origin/build/pipeline-v4`, and its branch is deleted. Start by merging the newest
+`origin/build/pipeline-v4` and `origin/slice/a-lane-wiring`, and again before you finish.
 When merging: P1f and P2e both lock the revisions at the same place in `service._read_words` and both edit
 `lane_extract.store`. Use one condition (`before or lanes enabled or progressive`), and keep P1f's region write and
 P2e's `finish` in the same savepoint.
