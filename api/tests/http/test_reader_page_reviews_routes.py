@@ -23,7 +23,7 @@ from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.db import Database
 from app.core.http import etag
 from app.features.pipeline.paths import word_purpose
-from tests.support.contracts import add_fact
+from tests.support.contracts import add_fact, add_report_version
 from tests.support.packs import LAUNCH
 from tests.support.seed import Seed
 
@@ -403,3 +403,41 @@ async def test_nothing_changes_with_the_flag_off(
     assert admin.execute(
         "select count(*) from app.processing_revisions where case_id = %s", (world["case"],)
     ).fetchone() == (0,)
+
+
+async def test_the_other_reading_never_changes_a_fact_a_served_report_cites(
+    world: dict[str, Any], admin: psycopg.Connection
+) -> None:
+    await read(world)
+    case, page = world["case"], world["pages"][1]
+    fid = add_fact(admin, case, page, status="verified", word_ids=["w1", "w2"])
+    version = add_report_version(admin, case, version_no=7)
+    paragraph = admin.execute(
+        "insert into app.report_paragraphs (case_id, report_version_id, para_no, section, content_control_id, text)"
+        " values (%s, %s, 1, 'opinion', 'cc1', %s) returning id",
+        (case, version, b"sealed"),
+    ).fetchone()
+    assert paragraph is not None
+    admin.execute(
+        "insert into app.citations (case_id, report_version_id, paragraph_id, cite_no, fact_id, fact_version,"
+        " value_snapshot, quote_verbatim, page_id) select %s, %s, %s, 1, id, version, %s, %s, page_id"
+        " from app.facts where id = %s",
+        (case, version, paragraph[0], b"sealed", b"sealed", fid),
+    )
+    admin.execute("update app.report_versions set status = 'locked', sha256 = %s where id = %s", ("a" * 64, version))
+    admin.execute("update app.report_versions set status = 'served' where id = %s", (version,))
+    admin.execute(
+        'update app.facts set needs_resolution = \'{conflict}\', conflict_word_ids = \'{"value": [["w3", "w4"]]}\''
+        " where id = %s",
+        (fid,),
+    )
+    body = {
+        "result_hash": (await review(world))["result_hash"],
+        "item": "conflict",
+        "field": "value",
+        "choice": "keep_other",
+        "word_ids": ["w3", "w4"],
+    }
+    response = await world["client"].post(f"{world['url']}/facts/{fid}/resolve", json=body)
+    assert response.status_code == 409 and response.json()["error"]["code"] == "served_use_supplementary"
+    assert admin.execute("select value from app.facts where id = %s", (fid,)).fetchone() == ("9 ug/L",)
