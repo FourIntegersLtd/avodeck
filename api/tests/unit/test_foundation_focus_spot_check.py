@@ -138,6 +138,7 @@ def test_a_bundle_without_an_answers_file_is_not_run(tmp_path: Path) -> None:
             "the answers name a row the bundle does not hold",
         ),
         ({"hand_made": True}, "the answers file cannot be read"),
+        ({"hand_made": True, "batches": []}, "the answers file holds no answers"),
     ],
 )
 def test_answers_that_cannot_be_used_are_not_run(tmp_path: Path, data: dict[str, Any], reason: str) -> None:
@@ -250,7 +251,21 @@ def test_a_retry_may_mend_a_failure_and_changes_no_stored_grade(tmp_path: Path) 
     assert (ids["clear"], ids["may"], ids["failed"]) == (("zzs-p01",), ("zzs-p02",), ())
 
 
+def test_an_answer_that_is_no_object_fails_its_rows_and_stops_nothing(tmp_path: Path) -> None:
+    bundle = made_up(tmp_path)
+    version = focus_spot_check.prompt_version()
+    batches = [
+        {"rows": ["zzs-p01"], "answer": None},
+        {"rows": ["zzs-p02"], "answer": []},
+        {"rows": ["zzs-n001"], "answer": {"results": [_none("e1")]}},
+    ]
+    answers_file(bundle, hand_made=True, prompt_version=version, batches=batches)
+    ids = focus_spot_check.spot(bundle).ids
+    assert (ids["failed"], ids["none"]) == (("zzs-p01", "zzs-p02"), ("zzs-n001",))
+
+
 def test_answers_from_a_model_are_named_as_its_own(tmp_path: Path) -> None:
     bundle = made_up(tmp_path)
-    answers_file(bundle, model_id="zz-model", prompt_version=focus_spot_check.prompt_version(), batches=[])
+    batches = [{"rows": ["zzs-n001"], "answer": {"results": [_none("e1")]}}]
+    answers_file(bundle, model_id="zz-model", prompt_version=focus_spot_check.prompt_version(), batches=batches)
     assert focus_spot_check.spot(bundle).source == "recorded answers of the model zz-model"
