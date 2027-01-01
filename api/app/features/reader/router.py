@@ -539,6 +539,7 @@ async def check_set(
     if len({item.id for item in body.facts}) != len(body.facts):
         raise _invalid()
     await repo.hold_page(conn, case_id, page_no)  # before anything is read of the facts
+    await review_routes.hold_revision(conn, case_id)
     await repo.hold_facts(conn, [item.id for item in body.facts])
     found = []
     for item in body.facts:
@@ -547,6 +548,7 @@ async def check_set(
             raise _fact_not_found()
         if before["version"] != item.version:
             raise stale()
+        await review_routes.before_check(conn, case_id, item.id)
         found.append(before)
     kinds = await _results_kinds(request, conn, case_id)
     one_set = {(f["kind"], f["event_date"]) for f in found}
@@ -593,6 +595,7 @@ async def check_set(
         out.append(
             FactOut(**{**after, "needs_recheck": False, "verified_by": scope.person_id, "verified_at": logged_at})
         )
+    await review_routes.checked(conn, case_id)
     await _queue_link_suggestions(conn, case_id)
     return CheckSetOut(facts=out)
 
@@ -610,8 +613,11 @@ async def verify_fact(
     scope: CurrentScope,
 ) -> FactOut:
     await repo.hold_page_of(conn, case_id, fact_id)  # before anything is read of the fact or its words
+    await review_routes.hold_revision(conn, case_id)
     await repo.hold_facts(conn, [fact_id])  # nor may the sealing of its value run between
     before = await _checkable(request, conn, case_id, fact_id, version, scope)
+    if body.action != "not_right":
+        await review_routes.before_check(conn, case_id, fact_id)
     status = _CHECKS.get((before["status"], body.action))
     rechecking = before["needs_recheck"] and before["status"] in _CHECKED
     if status is None and rechecking and body.action in ("correct", "edit"):
@@ -705,6 +711,7 @@ async def verify_fact(
     if before["needs_recheck"]:  # after the change: facts_guard reads the flag for verified -> edited
         await repo.set_flag(conn, case_id, fact_id, RECHECK, scope.person_id, on=False)
         out = out.model_copy(update={"needs_recheck": False})
+    await review_routes.checked(conn, case_id)
     logged_at = await repo.log_check(
         conn,
         case_id,
@@ -736,6 +743,7 @@ async def move_fact(
 ) -> FactOut:
     """Move a fact to the clearer copy of its page, citing that page's words. History is kept."""
     await repo.hold_page_of(conn, case_id, fact_id)
+    await review_routes.hold_revision(conn, case_id)
     await repo.hold_facts(conn, [fact_id])  # nor may the sealing of its value run between
     before = await _checkable(request, conn, case_id, fact_id, version, scope)
     if await served.cited_in_served(conn, case_id, fact_id):
@@ -765,6 +773,7 @@ async def move_fact(
     )
     out = _changed(response, after)
     assert after is not None
+    await review_routes.checked(conn, case_id)
     logged_at = await repo.log_check(conn, case_id, scope.person_id, "move", before, after, new_page_id=target)
     return out.model_copy(update={"verified_by": scope.person_id, "verified_at": logged_at})
 
@@ -783,6 +792,7 @@ async def undo_check(
     """Take the last decision back. A check (decision 0042): verified to suggested, while nothing written rests on
     the fact. "Not right": rejected to the status the check log says the fact had before."""
     await repo.hold_page_of(conn, case_id, fact_id)  # before anything is read of the fact or its words
+    await review_routes.hold_revision(conn, case_id)
     await repo.hold_facts(conn, [fact_id])  # nor may the sealing of its value run between
     before = await _checkable(request, conn, case_id, fact_id, version, scope)
     rejection = before["status"] == "rejected"
@@ -821,6 +831,7 @@ async def undo_check(
     if status == "suggested":  # an undone check or "not right" brings the reading job's mark back (F149)
         recheck = await repo.doubted_when_read(conn, fact_id)
     await repo.set_flag(conn, case_id, fact_id, RECHECK, scope.person_id, on=recheck)
+    await review_routes.checked(conn, case_id)
     await repo.log_check(conn, case_id, scope.person_id, "undo", before, after)
     action = "fact.rejection_undone" if rejection else "fact.check_undone"
     await audit.record(conn, action=action, target=f"fact:{fact_id}", case_id=case_id)
@@ -947,6 +958,7 @@ def _summary(r: dict) -> dict:  # type: ignore[type-arg]
 from app.features.reader import (  # noqa: E402
     clips_routes,  # noqa: E402,F401  (adds the clip routes)
     focus_routes,  # noqa: E402,F401  (adds the piles and spot-check routes)
+    review_routes,  # noqa: E402,F401  (adds the page-review routes, ADR 0050)
     second_reading_routes,  # noqa: E402,F401  (adds the second-reading routes)
     transcript_routes,  # noqa: E402,F401  (adds the transcript routes to `router`)
 )

@@ -1,0 +1,193 @@
+"""SQL for the page-review tables (0244) and the lookups their routes need. Ids and codes only (rule 6)."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from psycopg import AsyncConnection
+
+
+async def _one(conn: AsyncConnection, sql: str, args: tuple[Any, ...]) -> tuple[Any, ...] | None:
+    cur = await conn.execute(sql, args)
+    return await cur.fetchone()
+
+
+async def page(conn: AsyncConnection, case_id: uuid.UUID, page_no: int) -> tuple[uuid.UUID, str | None] | None:
+    """The page's id and stored picture."""
+    row = await _one(
+        conn,
+        "select id, image_path from app.pages where bundle_id = (select bundle_id from app.cases where id = %s)"
+        " and bundle_page_no = %s",
+        (case_id, page_no),
+    )
+    return None if row is None else (row[0], row[1])
+
+
+async def open_facts(conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID) -> list[tuple[Any, ...]]:
+    cur = await conn.execute(
+        "select id, needs_resolution, field_word_ids, conflict_word_ids from app.facts"
+        " where case_id = %s and page_id = %s and withdrawn_reason is null and status <> 'rejected'"
+        " and needs_resolution && '{incomplete,conflict,possible_duplicate}' order by created_at, id",
+        (case_id, page_id),
+    )
+    return await cur.fetchall()
+
+
+async def open_pairs(conn: AsyncConnection, case_id: uuid.UUID, fact_id: uuid.UUID) -> list[tuple[uuid.UUID, int]]:
+    """The other fact of each unresolved possible-duplicate pair, with its page number."""
+    cur = await conn.execute(
+        "select distinct f.id, p.bundle_page_no from app.fact_possible_duplicates d"
+        " join app.facts f on f.id = case when d.fact_id = %(fact)s then d.other_fact_id else d.fact_id end"
+        " join app.pages p on p.id = f.page_id"
+        " where d.case_id = %(case)s and d.resolved_at is null and %(fact)s in (d.fact_id, d.other_fact_id)"
+        " order by p.bundle_page_no, f.id",
+        {"case": case_id, "fact": fact_id},
+    )
+    return [(i, int(n)) for i, n in await cur.fetchall()]
+
+
+async def close_pair(conn: AsyncConnection, case_id: uuid.UUID, one: uuid.UUID, other: uuid.UUID) -> None:
+    await conn.execute(
+        "update app.fact_possible_duplicates set resolved_at = now() where case_id = %s and resolved_at is null"
+        " and ((fact_id = %s and other_fact_id = %s) or (fact_id = %s and other_fact_id = %s))",
+        (case_id, one, other, other, one),
+    )
+
+
+async def add_acknowledgement(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    page_id: uuid.UUID,
+    person_id: uuid.UUID,
+    revision: int,
+    facts: list[tuple[uuid.UUID, int]],
+    result_hash: str,
+) -> None:
+    await conn.execute(
+        "insert into app.late_fact_acknowledgements (case_id, page_id, person_id, revision, fact_ids, fact_versions,"
+        " result_hash) values (%s, %s, %s, %s, %s, %s, %s)",
+        (case_id, page_id, person_id, revision, [i for i, _ in facts], [v for _, v in facts], result_hash),
+    )
+
+
+async def add_resolution(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    person_id: uuid.UUID,
+    revision: int,
+    fact_id: uuid.UUID,
+    item: str,
+    field: str | None,
+    choice: str,
+    word_ids: list[str],
+) -> None:
+    await conn.execute(
+        "insert into app.fact_resolutions (case_id, page_id, person_id, revision, fact_id, result_version, item,"
+        " field, choice, word_ids) select %s, page_id, %s, %s, id, result_version, %s, %s, %s, %s"
+        " from app.facts where id = %s",
+        (case_id, person_id, revision, item, field, choice, word_ids, fact_id),
+    )
+
+
+async def region(conn: AsyncConnection, page_id: uuid.UUID, region_id: uuid.UUID) -> bool | None:
+    """Whether the page's region is still live; None when the page has no such region."""
+    row = await _one(
+        conn,
+        "select superseded_at is null from app.page_regions where id = %s and page_id = %s",
+        (region_id, page_id),
+    )
+    return None if row is None else bool(row[0])
+
+
+async def last_disposition(conn: AsyncConnection, case_id: uuid.UUID, region_id: uuid.UUID) -> str | None:
+    row = await _one(
+        conn,
+        "select disposition from app.region_dispositions where case_id = %s and region_id = %s"
+        " order by at desc, id limit 1",
+        (case_id, region_id),
+    )
+    return None if row is None else str(row[0])
+
+
+async def add_disposition(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    page_id: uuid.UUID,
+    person_id: uuid.UUID,
+    revision: int,
+    region_id: uuid.UUID,
+    disposition: str,
+) -> None:
+    await conn.execute(
+        "insert into app.region_dispositions (case_id, page_id, person_id, revision, region_id, disposition)"
+        " values (%s, %s, %s, %s, %s, %s)",
+        (case_id, page_id, person_id, revision, region_id, disposition),
+    )
+
+
+async def add_own_eyes(
+    conn: AsyncConnection,
+    check_id: uuid.UUID,
+    case_id: uuid.UUID,
+    page_id: uuid.UUID,
+    person_id: uuid.UUID,
+    revision: int,
+    image_sha256: str,
+    region_id: uuid.UUID | None,
+    outcome: str,
+    fact_ids: list[uuid.UUID],
+    region_ids: list[uuid.UUID],
+    limitation_sealed: bytes | None,
+) -> None:
+    await conn.execute(
+        "insert into app.own_eyes_checks (id, case_id, page_id, person_id, revision, image_sha256, region_id, outcome,"
+        " fact_ids, region_ids, limitation_sealed) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (
+            check_id,
+            case_id,
+            page_id,
+            person_id,
+            revision,
+            image_sha256,
+            region_id,
+            outcome,
+            fact_ids,
+            region_ids,
+            limitation_sealed,
+        ),
+    )
+
+
+async def counts(conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID) -> tuple[int, str | None, set[int]]:
+    """Pages with facts, the case's processing state, and the pages this person checked by their own eyes."""
+    facts = await _one(
+        conn,
+        "select count(distinct page_id) from app.facts where case_id = %s and withdrawn_reason is null"
+        " and status <> 'rejected'",
+        (case_id,),
+    )
+    state = await _one(conn, "select processing_state from app.cases where id = %s", (case_id,))
+    cur = await conn.execute(
+        "select distinct p.bundle_page_no from app.own_eyes_checks o join app.pages p on p.id = o.page_id"
+        " where o.case_id = %s and o.person_id = %s",
+        (case_id, person_id),
+    )
+    return (
+        int(facts[0]) if facts else 0,
+        None if state is None else state[0],
+        {int(r[0]) for r in await cur.fetchall()},
+    )
+
+
+async def in_page(
+    conn: AsyncConnection, page_id: uuid.UUID, case_id: uuid.UUID, facts: list[uuid.UUID], regions: list[uuid.UUID]
+) -> bool:
+    """Whether every fact and region named belongs to the page."""
+    row = await _one(
+        conn,
+        "select (select count(*) from app.facts where id = any(%s) and page_id = %s and case_id = %s),"
+        " (select count(*) from app.page_regions where id = any(%s) and page_id = %s)",
+        (facts, page_id, case_id, regions, page_id),
+    )
+    return row is not None and (int(row[0]), int(row[1])) == (len(set(facts)), len(set(regions)))

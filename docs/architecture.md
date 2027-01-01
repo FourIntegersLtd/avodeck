@@ -325,8 +325,12 @@ A bundle's pages and documents belong to the bundle, not to any one case (ADR 00
 | `page_stage_results` | ADR 0049: that a stage (a lane, the sweep) has run on a page, at which version, and the answers behind it. | bundle_id, page_id, stage, stage_version, answer_ids |
 | `page_regions` | ADR 0049 rule 3: parts of a page that look like facts and that no fact cites. Word ids and a reason code, never text. | bundle_id, page_id, word_ids[], reason, created_at, superseded_at |
 | `fact_possible_duplicates` | ADR 0049 rule 4: two facts that may be the same record, until the expert says. | case_id, fact_id, other_fact_id, resolved_at |
+| `late_fact_acknowledgements` | ADR 0050: the expert's acknowledgement of facts that arrived after they read a page. Append-only; current only while the page's result hash matches. | case_id, page_id, person_id, revision, at, fact_ids[], fact_versions[], result_hash |
+| `fact_resolutions` | ADR 0049 rule 4: how the expert settled an incomplete fact, a conflict or a possible duplicate. Word ids, never values. Append-only. | case_id, page_id, person_id, revision, at, fact_id, result_version, item, field, choice, word_ids[] |
+| `region_dispositions` | ADR 0050: what the expert found in a part of a page no fact covers. Append-only; the latest for a region counts. | case_id, page_id, person_id, revision, at, region_id, disposition |
+| `own_eyes_checks` | ADR 0050: a page image checked by a person's own eyes. It makes no citable fact. Append-only; the limitation is sealed with the case key. | case_id, page_id, person_id, revision, at, image_sha256, region_id, outcome, fact_ids[], region_ids[], limitation_sealed |
 
-**Progressive readiness (ADR 0050, migrations 0169, 0170 and 0173).** `pages` also has `state`, `state_reason` and `state_changed_at` (state-machines.md "Page"); `cases` has `processing_state`, internal progress that never replaces `status`; `facts` has `occurrence_id`, `entry_anchor`, `field_word_ids`, `alternate_word_ids`, `conflict_word_ids`, `answer_ids` (field names and word ids, never values) and `needs_resolution` (`incomplete`, `conflict`, `possible_duplicate`, `late`): a fact whose set is not empty cannot be verified or cited.
+**Progressive readiness (ADR 0050, migrations 0169, 0170 and 0173).** `pages` also has `state`, `state_reason` and `state_changed_at` (state-machines.md "Page"); `cases` has `processing_state`, internal progress that never replaces `status`; `facts` has `occurrence_id`, `entry_anchor`, `field_word_ids`, `alternate_word_ids`, `conflict_word_ids`, `answer_ids` (field names and word ids, never values) and `needs_resolution` (`incomplete`, `conflict`, `possible_duplicate`, `late`): a fact whose set is not empty cannot be verified or cited. Migration 0244 adds `facts.result_version`, which rises each time the system (never the expert's own check) changes what a fact says or what is open on it; the reader's events are made against it.
 
 ### 4.5 Understand
 
@@ -598,6 +602,12 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 | GET | `/cases/{case_id}/bundle/summary` | Page counts by source, duplicates, unreadable count, missing items, gaps, provenance |
 | GET | `/cases/{case_id}/page-states` | ADR 0050: the processing revision number, a count for each page state and each page's number and state (never why a page failed) |
 | GET | `/cases/{case_id}/pages/{n}/regions` | ADR 0049: the parts of a page that no fact cites (word ids and a reason code). 423 until the person has read the page, as the facts route |
+| GET | `/cases/{case_id}/reading-state` | ADR 0050: counts (pages processed, pages with facts) and each page's state, with whether you checked its picture yourself; `enabled: false` while `PIPELINE_PROGRESSIVE_READY` is off |
+| GET | `/cases/{case_id}/pages/{n}/review` | ADR 0050: what is open on a page (new facts, conflicts, possible duplicates, incomplete facts, parts to check) and the `result_hash` an action sends back. 423 until read |
+| POST | `/cases/{case_id}/pages/{n}/late-facts/acknowledge` | Acknowledge the facts that arrived after you read the page. 423 until read; 409 `changed` |
+| POST | `/cases/{case_id}/facts/{fact_id}/resolve` | Settle an incomplete fact, one conflicting part, or a possible duplicate (both facts at once). 423 until read; 409 `changed` |
+| POST | `/cases/{case_id}/pages/{n}/regions/{region_id}/disposition` | Record what you found in a part of a page no fact covers. 423 until read; 409 `changed` |
+| POST | `/cases/{case_id}/pages/{n}/own-eyes` | Record that you checked the page picture yourself (the server hashes the picture). 423 until read; 409 `changed` |
 | GET | `/cases/{case_id}/bundle/sorted` | Pages grouped by the pack's sources, then by the date printed on each page (never from facts); every page keeps its own number; quarantined pages left out |
 | GET | `/cases/{case_id}/duplicates` | Pairs to review; thumbnails via `/pages/{page_no}/thumbnail` |
 | PATCH | `/cases/{case_id}/pages/{page_id}/duplicate` | Confirm or undo "copy of page X" |

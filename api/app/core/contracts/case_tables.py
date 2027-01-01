@@ -128,6 +128,10 @@ CASE_TABLES: frozenset[str] = frozenset(
         "page_stage_results",
         "page_regions",
         "fact_possible_duplicates",
+        "late_fact_acknowledgements",
+        "fact_resolutions",
+        "region_dispositions",
+        "own_eyes_checks",
     }
 )
 
@@ -244,6 +248,10 @@ PURGE_ORDER: tuple[str, ...] = (
     "page_reads",
     "transcript_views",
     "second_readings",
+    "late_fact_acknowledgements",  # the reader's events, before the facts, regions and pages they name; 0244, 9026
+    "fact_resolutions",
+    "region_dispositions",
+    "own_eyes_checks",
     "fact_possible_duplicates",
     "facts",
     "page_stage_results",  # P2s: page children, before their page; 0170, ordered by 9025

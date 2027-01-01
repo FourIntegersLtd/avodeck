@@ -28,6 +28,9 @@ export function stubPagePictures() {
 }
 
 export interface ReaderApi {
+  /** Page-state actions sent (ADR 0050): the path after the case, and the body. */
+  reviewPosts: Array<{ path: string; body: Record<string, unknown> }>;
+  reviewRequests: number;
   sets: { page: number; facts: { id: string; version: number }[] }[];
   undos: { id: string; ifMatch: string | null }[];
   factRequests: number;
@@ -73,6 +76,12 @@ export interface ReaderApi {
 }
 
 export interface ReaderOpts {
+  /** What `GET /reading-state` answers (default: switched off). */
+  readingState?: Schemas["ReadingState"];
+  /** What `GET /pages/{n}/review` answers once the page is read. */
+  review?: Partial<Schemas["PageReviewOut"]>;
+  /** Every page-state action is refused with this status and code (default: they work). */
+  reviewRefused?: { status: number; code: string };
   page?: number;
   alreadyRead?: boolean;
   reassigned?: boolean;
@@ -150,6 +159,8 @@ export const focusNow = (over: Partial<Schemas["FocusOut"]> = {}): Schemas["Focu
 export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): ReaderApi {
   const pageNo = opts.page ?? 118;
   const api: ReaderApi = {
+    reviewPosts: [],
+    reviewRequests: 0,
     factRequests: 0,
     wordRequests: 0,
     reads: [],
@@ -190,6 +201,19 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
   const c = `/v1/cases/${CASE_ID}`;
   signedIn({ pack });
   server.use(
+    http.get(`${c}/reading-state`, () => json(opts.readingState ?? { enabled: false, total: 0, processed: 0, pages_with_facts: 0, complete: true, pages: [] })),
+    http.get(`${c}/pages/:n/review`, () => {
+      api.reviewRequests += 1;
+      if (!api.read) return apiError(423, "blind_read");
+      return json({ result_hash: "a".repeat(64), new_information: false, late_facts: [], items: [], regions: [], own_eyes: [], ...opts.review });
+    }),
+    ...["pages/:n/late-facts/acknowledge", "facts/:f/resolve", "pages/:n/regions/:r/disposition", "pages/:n/own-eyes"].map((path) =>
+      http.post(`${c}/${path}`, async ({ request }) => {
+        api.reviewPosts.push({ path: new URL(request.url).pathname.split(`${CASE_ID}/`)[1]!, body: (await request.json()) as Record<string, unknown> });
+        if (opts.reviewRefused) return apiError(opts.reviewRefused.status, opts.reviewRefused.code);
+        return json({ new_information: false });
+      }),
+    ),
     http.get("/v1/feature-flags", () => (opts.flags === "error" ? apiError(500, "internal") : json({ flags: opts.flags ?? {} }))),
     http.get(`${c}/focus-choice`, () => {
       const flagOn = typeof opts.flags === "object" && opts.flags.focus_filter === true;
