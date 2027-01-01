@@ -362,7 +362,8 @@ def test_a_date_below_the_record_is_not_taken() -> None:
 def test_a_record_with_its_own_date_takes_no_other() -> None:
     for first in ("12/03/2020 Ramipril 5mg", "March 2020 Ramipril"):
         words = page("15/06/2019 Atenolol 50mg", first)
-        result = read(fact(cite("drug", "w5"), cite("date", "w1"), **at("w4")), words=words)
+        drug = "w5" if first[0] == "1" else "w6"
+        result = read(fact(cite("drug", drug), cite("date", "w1"), **at("w4")), words=words)
         assert set(only(result).fields) == {"drug"} and result.codes == ("other_record",), first
 
 
@@ -381,12 +382,12 @@ def test_a_field_spanning_two_records_is_judged_by_the_words_outside() -> None:
 
 
 def test_a_field_taken_from_a_line_above_is_kept_and_coded() -> None:
-    for lines, drug, anchor in (
-        (("Metformin as directed", "Ramipril 5mg"), "w1", "w4"),
-        (("HbA1c", "12/03/2021 48 mmol/mol"), "w1", "w2"),
+    for lines, dose, anchor in (
+        (("Metformin as directed", "Ramipril 5mg"), "w5", "w4"),
+        (("HbA1c", "12/03/2021 48 mmol/mol"), "w3", "w2"),
     ):
-        result = read(fact(cite("drug", drug), **at(anchor)), words=page(*lines))
-        assert set(only(result).fields) == {"drug"}, lines
+        result = read(fact(cite("drug", "w1"), cite("dose", dose), **at(anchor)), words=page(*lines))
+        assert set(only(result).fields) == {"drug", "dose"}, lines
         assert result.refused == 0 and result.codes == ("field_elsewhere",), lines
 
 
