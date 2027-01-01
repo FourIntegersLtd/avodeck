@@ -155,6 +155,22 @@ async def test_a_batch_of_one_that_is_cut_off_owes_its_page(
     assert (await run_numbers(h))["ai_read"] == ("failed", 0, 0, 1)
 
 
+async def test_an_entry_whose_answers_were_lost_is_owed_a_read_once_its_tries_are_used(
+    h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
+) -> None:
+    """A call that gave nothing is no failure of the entry, so the next sort asks again. After that nobody asks."""
+    only, _ = await Dated(admin, seed, h).entry("zz zz")
+    freeze(admin, h)
+    reader.script = [RuntimeError("zz")] * 2
+    await run(h)
+    assert owed(admin, h) == [], "a try is left"
+    await run(h)
+    assert reads(admin, h) == {only: ("not_read", None)}
+    assert owed(admin, h) == [("processing_exception", "screening_failed", None, only)]
+    await run(h)
+    assert len(owed(admin, h)) == 1
+
+
 async def test_what_cannot_be_assessed_owes_the_page_and_is_not_no_link(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
 ) -> None:
