@@ -10,22 +10,14 @@ import "./index";
 
 const C = `/v1/cases/${CASE_ID}`;
 const PATH = `/cases/${CASE_ID}/read/reading-order`;
-const LEAD = "Nothing is hidden. The entries to read in full are in the first group, and at the top of each other group.";
+const LEAD = "Nothing is hidden. Read the pages in \"To read\" first. Every other page is in \"Other pages\".";
 const after = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 const nav = () => screen.findByRole("navigation", { name: "Groups of entries" });
 const row = (page: number) => screen.findByLabelText(`Entry on page ${page}`);
 
-type Moved = Partial<Record<"earlier" | "later" | "core_joined" | "core_left" | "added", number>>;
 function searches(...statuses: string[]) {
-  movedSearches(undefined, ...statuses);
-}
-function movedSearches(moved: Moved | undefined, ...statuses: string[]) {
   const routes = ["words", "codes", "meaning", "rules", "ai_read"];
-  server.use(
-    http.get(`${C}/focus/searches`, () =>
-      json({ focus_version: 1, ...(moved ? { moved: { earlier: 0, later: 0, ...moved } } : {}), searches: statuses.map((status, i) => ({ route: routes[i], status, considered: 1, raised: 0, not_covered: 0 })) }),
-    ),
-  );
+  server.use(http.get(`${C}/focus/searches`, () => json({ focus_version: 1, searches: statuses.map((status, i) => ({ route: routes[i], status, considered: 1, raised: 0, not_covered: 0 })) })));
 }
 const ALL_RAN = ["ran", "ran", "ran", "ran", "ran"];
 const disclosure = async () => (await screen.findByRole("heading", { name: "How the searches went" })).closest("details")!;
@@ -48,15 +40,15 @@ describe("The top of the reading order", () => {
   });
 });
 
-describe("The groups", () => {
+describe("The lists", () => {
   test("are a list of links with the open one marked", async () => {
-    mockOrder([orderEntry(11), orderEntry(12, { band: "possible" })]);
-    renderAt(`${PATH}?group=possible`);
+    mockOrder([orderEntry(11, { list: "to_read", sort_order: 1 }), orderEntry(12)]);
+    renderAt(`${PATH}?group=other`);
     await row(12);
     const groups = within(await nav());
     expect(groups.getAllByRole("listitem")).toHaveLength(groups.getAllByRole("link").length);
-    expect(groups.getByRole("link", { name: /Read next/ })).toHaveAttribute("aria-current", "page");
-    expect(groups.getByRole("link", { name: /Read first/ })).not.toHaveAttribute("aria-current");
+    expect(groups.getByRole("link", { name: /Other pages/ })).toHaveAttribute("aria-current", "page");
+    expect(groups.getByRole("link", { name: /To read/ })).not.toHaveAttribute("aria-current");
   });
 });
 
@@ -82,28 +74,6 @@ describe("How the searches went", () => {
     searches(...ALL_RAN);
     renderAt(PATH);
     expect(await disclosure()).toHaveAttribute("open");
-  });
-});
-
-describe("Changes since the last sort", () => {
-  test.each<[string, Moved]>([
-    ["moved to another group", { earlier: 1 }],
-    ["added to the ones to read in full", { core_joined: 1 }],
-    ["taken off the ones to read in full", { core_left: 2 }],
-    ["new to the sort", { added: 1 }],
-  ])("are not folded away: entries %s", async (_, moved) => {
-    mockOrder([orderEntry(11)]);
-    movedSearches(moved, ...ALL_RAN);
-    renderAt(PATH);
-    expect(await disclosure()).toHaveAttribute("open");
-  });
-
-  test("with nothing changed, how the searches went stays folded away", async () => {
-    mockOrder([orderEntry(11)]);
-    movedSearches({}, ...ALL_RAN);
-    renderAt(PATH);
-    const details = await disclosure();
-    expect(details).not.toHaveAttribute("open");
   });
 });
 
@@ -136,28 +106,20 @@ describe("On a narrow window and a wide one", () => {
   });
 });
 
-describe("The open group", () => {
+describe("The open list", () => {
   test("is named, with how many of its entries are read", async () => {
-    mockOrder([orderEntry(11, { read: true, locked: false }), orderEntry(12), orderEntry(13)]);
+    mockOrder([orderEntry(11, { read: true }), orderEntry(12), orderEntry(13)]);
     renderAt(PATH);
     await row(11);
-    expect(screen.getByRole("heading", { level: 2, name: "Read first" })).toBeVisible();
+    expect(screen.getByRole("heading", { level: 2, name: "Other pages" })).toBeVisible();
     expect(screen.getByText("1 of 3 read")).toBeVisible();
   });
 
-  test("writes a large total the way the group's own count is written", async () => {
+  test("writes a large total the way the list's own count is written", async () => {
     mockOrder(Array.from({ length: 1234 }, (_, i) => orderEntry(i + 1)));
     renderAt(PATH);
     await row(1);
     expect(screen.getByText("1,234 entries in this group")).toBeVisible();
-  });
-
-  test("says how much of what must be read in full is read once, not on its tab as well", async () => {
-    mockOrder([orderEntry(11, { core: true, core_reason: "kind", read: true, locked: false }), orderEntry(12, { core: true, core_reason: "kind" })]);
-    renderAt(PATH);
-    await row(11);
-    expect(screen.getAllByText("1 of 2 read")).toHaveLength(1);
-    expect(screen.getByRole("heading", { level: 2, name: "Must read in full" }).parentElement).toHaveTextContent("1 of 2 read");
   });
 
   test("says only the total while more entries are waiting", async () => {
@@ -165,28 +127,25 @@ describe("The open group", () => {
     renderAt(PATH);
     await row(1);
     expect(screen.getByText("501 entries in this group")).toBeVisible();
-    expect(screen.getByRole("heading", { level: 2, name: "Read first" }).parentElement).not.toHaveTextContent(/of \d+ read/);
+    expect(screen.getByRole("heading", { level: 2, name: "Other pages" }).parentElement).not.toHaveTextContent(/of \d+ read/);
   });
 });
 
 describe("An entry", () => {
-  test("says which pages it is on", async () => {
-    mockOrder([orderEntry(11), orderEntry(20, { last_page: 21 })]);
+  test("says which page it is on", async () => {
+    mockOrder([orderEntry(11)]);
     renderAt(PATH);
     expect(within(await row(11)).getByText("page 11")).toBeVisible();
-    expect(within(await row(20)).getByText("pages 20 to 21")).toBeVisible();
   });
 
-  test("shows whether it was read, and only the first unread one has the main button", async () => {
-    mockOrder([orderEntry(11, { read: true, locked: false }), orderEntry(12), orderEntry(13)]);
+  test("shows whether it was read, and the one main button stays the way to the next entry", async () => {
+    mockOrder([orderEntry(11, { read: true }), orderEntry(12)]);
     renderAt(PATH);
     const read = await row(11);
     expect(read).toHaveClass("rd-pile-entry--read");
     expect(within(read).getByText("You've read this")).toBeVisible();
     expect(await row(12)).not.toHaveClass("rd-pile-entry--read");
-    const button = (page: number) => screen.getByRole("link", { name: `Read page ${page}` });
-    expect(button(11)).toHaveClass("av-button--outline");
-    expect(button(12)).not.toHaveClass("av-button--outline");
-    expect(button(13)).toHaveClass("av-button--outline");
+    for (const page of [11, 12]) expect(screen.getByRole("link", { name: `Read page ${page}` })).toHaveClass("av-button--outline");
+    expect(screen.getByRole("button", { name: "Open the first unread entry" })).not.toHaveClass("av-button--outline");
   });
 });

@@ -96,13 +96,13 @@ describe("The keys on an entry opened from the reading order", () => {
 describe("An entry opened from the check of those with no link found", () => {
   const spot = { drawn: true, answered: false, focus_version: 1, sample_size: 100, intended_size: 40, drawn_size: 40, answered_count: 0, waiting_words: [], next_cursor: null };
   async function openFromCheck() {
-    const now = mockOrder([opened({ band: "none" }), orderEntry(42, { band: "none" })]);
+    const now = mockOrder([opened(), orderEntry(42)]);
     server.use(
       http.get(`/v1/cases/${CASE_ID}/focus/spot-check`, () =>
         json({ ...spot, entries: [{ id: entryId(118), kind: "note", event_date: null, first_page: 118, last_page: 118, answer: null, read: now.entries[0]!.read }] }),
       ),
     );
-    const { user, router } = renderAt(`/cases/${CASE_ID}/read/reading-order?group=none&from=20`);
+    const { user, router } = renderAt(`/cases/${CASE_ID}/read/reading-order?group=check&from=20`);
     await user.click(within(await screen.findByRole("region", { name: "Check the entries with no link found" })).getByRole("link", { name: "Read page 118" }));
     const button = await screen.findByRole("button", { name: /^I've read this/ });
     await waitFor(() => expect(button).toBeEnabled());
@@ -112,7 +112,7 @@ describe("An entry opened from the check of those with no link found", () => {
     return { user, router, back };
   }
   const backThere = (router: { state: { location: { pathname: string; search: string } } }) =>
-    waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe(`/cases/${CASE_ID}/read/reading-order?group=none&from=20`));
+    waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe(`/cases/${CASE_ID}/read/reading-order?group=check&from=20`));
 
   test("goes back to the part of the check it came from, to be answered", async () => {
     const { user, router, back } = await openFromCheck();
