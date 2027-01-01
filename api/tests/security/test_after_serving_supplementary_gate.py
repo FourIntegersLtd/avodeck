@@ -124,7 +124,7 @@ async def sign(client_for: ClientFor, w: World, path: Path) -> Any:
 
 
 def assert_refused(resp: Any, admin: psycopg.Connection, w: World) -> None:
-    assert resp.status_code == 409 and error_code(resp) == "citation_problems", resp.text
+    assert resp.status_code == 409 and error_code(resp) == "not_signable", resp.text
     assert admin.execute(
         "select count(*) from app.report_versions where case_id = %s and type in ('supplementary', 'answers')"
         " and status = 'locked'",
