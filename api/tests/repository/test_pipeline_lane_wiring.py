@@ -375,17 +375,17 @@ async def test_one_refusal_in_ten_is_accepted_recorded_and_left_to_the_sweep(wor
     model = model_of(script)
     async with world(model, lines) as h:
         (report,) = reports(h)
-        assert set(report["lanes"][0]["reasons"]) <= {"risk"}  # the pack samples results at random
+        assert report["lanes"][0]["reasons"] == [] and report["lane_reached"] == 1
         assert len(facts_of(h)) >= len(TESTS)
-        assert any("Urea" in r.text for r in model.calls(1, "T-07s"))
+        (sent,) = pages_in(model.calls(1)[0].text)
+        assert set(sent.find("Urea")) <= set(report["lanes"][0]["flagged"])
         (row,) = rows(
             h,
             "select a.refusal_codes from app.page_analysis a where a.bundle_id ="
             " (select bundle_id from app.cases where id = %s)",
             h.case_id,
         )
-        if report["lane_reached"] == 1:
-            assert row["refusal_codes"] == ["anchor_not_offered"]
+        assert row["refusal_codes"] == ["anchor_not_offered"]
 
 
 async def test_lane_2_finding_fewer_facts_loses_nothing(world: Opener) -> None:
