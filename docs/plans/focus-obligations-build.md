@@ -41,13 +41,13 @@ Statuses: not started, running, in review, merged, blocked.
 | Package | Branch | Owner | Needs | Status |
 |---|---|---|---|---|
 | P1a page versions and obligation tables | `slice/a-page-versions` | pipeline-owner, foundation-owner for the named files | none | running (cloud session started 2027-01-01) |
-| P2a screening measurement | `slice/a-focus-marks` | pipeline-owner | none | running (cloud session started 2027-01-01) |
+| P2a screening measurement | `slice/a-focus-marks` | pipeline-owner | none | in review (PR #504) |
 | P1b version-bound reads | `slice/b-version-reads` | reader-owner | P1a (stacked) | running (cloud session started 2027-01-01) |
 | P1c obligations contract and blind-read gate | `slice/0-obligations-contract` | foundation-owner | P1b | not started |
 | P1d report check behind the flag | `slice/f-obligations-check` | report-owner | P1c | not started |
 | P2b run identity | `slice/a-focus-runs` | pipeline-owner | P1a (stacked) | running (cloud session started 2027-01-01) |
 | P2c per-issue contract and `ai_positive` writer | `slice/a-issue-contract` | pipeline-owner | P1c, P2a, P2b, P4a, P4b | not started |
-| P3a term model | `slice/c-term-model` | setup-owner, foundation-owner for packs | none | running (cloud session started 2027-01-01) |
+| P3a term model | `slice/c-term-model` | setup-owner, foundation-owner for packs | none | in review (review parent on the branch, no PR yet) |
 | P3b status model and pre-read bands | `slice/0-status-bands` | foundation-owner (contract), reader-owner (screen) | P1d, P3a | not started |
 | P4a request shape and limiter | `slice/0-request-shape` | foundation-owner | none | running (cloud session started 2027-01-01) |
 | P4b batch sizer | `slice/a-batch-sizer` | pipeline-owner | none | running (cloud session started 2027-01-01) |
