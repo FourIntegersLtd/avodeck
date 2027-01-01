@@ -1,4 +1,4 @@
--- 9032 foundation: the one statement of which pages a person's reads open (rule 3, ninth review 3.3).
+-- 9033 foundation: the one statement of which pages a person's reads open (rule 3, ninth review 3.3).
 --
 -- A page is open when the person has read, for this case, the source version its current words were read from. A read
 -- that names no version counts only while the page's current picture is the backfilled one. A page with no current words
