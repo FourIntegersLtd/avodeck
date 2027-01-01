@@ -78,6 +78,14 @@ describe.each([
     expect(screen.queryByRole("button", { name: "I've read this page" })).not.toBeInTheDocument();
   });
 
+  test("a page the server says is not read shows the button, and reading it takes the button away", async () => {
+    const api = mockReader(pack); // a page read before the upgrade and owed again answers `read: false`
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "I've read this page" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "I've read this page" })).not.toBeInTheDocument());
+    expect(api.reads).toHaveLength(1);
+  });
+
   test("a 423 from the server shows no suggestions", async () => {
     const api = mockReader(pack, { pageSaysRead: true }); // the page says read, the server's blind-read record disagrees
     renderAt(PATH);
