@@ -101,9 +101,15 @@ def _faulted(
     given = {n: v for n, v in (fact.get("fields") or {}).items() if v is not None and str(v).strip()}
     wanted = dates.pointer(str(given.get(dates.date_field(pack, kind) or "", "")), pack)
 
+    def months(crossed: set[str]) -> set[Any]:
+        """The first day of each month printed with its year and no day, as the recordings write it."""
+        texts = [t for i, t in ordered if i not in crossed]
+        places = dates.month_dates(texts, pack)
+        return {dates.read_date(" ".join(["1", *(texts[n] for n in at)]), pack) for at in places} - {None}
+
     def printed(crossed: set[str]) -> dict[str, Any]:
         found = dates.find([(i, t) for i, t in ordered if i not in crossed], pack)
-        date = wanted if any(wanted in (d.value, d.other) for d in found) else None
+        date = wanted if any(wanted in (d.value, d.other) for d in found) or wanted in months(crossed) else None
         return extract.checked_fields(kind, given, fact.get("word_ids") or [], ordered, crossed, date, pack)
 
     live = printed(struck)

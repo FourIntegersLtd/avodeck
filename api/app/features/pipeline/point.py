@@ -49,7 +49,8 @@ class Offered:
 
     kind: str
     words: frozenset[str]  # the words of the page it cited
-    key: frozenset[str]  # those its mandatory fields cited (`key_words`): what tells it from its neighbours
+    key: Mapping[str, frozenset[str]]  # what each mandatory field cited (`key_words`): tells it from its neighbours
+    stands: frozenset[str]  # the fields not refused by themselves
     record: str  # its record anchor
     sound: bool
     fact: PointedFact | None = None  # None when refused whole
@@ -57,10 +58,15 @@ class Offered:
 
 def key_words(
     kind: str, fields: Iterable[tuple[str, Iterable[str]]], known: Collection[str], pack: MergedPack, rules: Any
-) -> frozenset[str]:
-    """The known words cited by the kind's mandatory fields, except its date: many facts share one date."""
+) -> dict[str, frozenset[str]]:
+    """The known words each of the kind's mandatory fields cites, except its date: many facts share one date."""
     names = set(rules.mandatory_fields.get(kind, ())) - {dates.date_field(pack, kind)}
-    return frozenset(str(w) for name, cited in fields if name in names for w in cited if str(w) in known)
+    key: dict[str, frozenset[str]] = {}
+    for name, cited in fields:
+        words = frozenset(str(w) for w in cited if str(w) in known)
+        if name in names and words:
+            key.setdefault(name, words)
+    return key
 
 
 @dataclass(frozen=True)
@@ -403,7 +409,10 @@ def read_page(
     def cited_by(item: Mapping[str, Any]) -> list[str]:
         return [str(i) for f in item.get("fields") or [] for i in f.get("word_ids") or []]
 
-    def count(item: Mapping[str, Any], sound: bool, fact: PointedFact | None = None) -> None:
+    def count(
+        item: Mapping[str, Any], sound: bool, fact: PointedFact | None = None, stands: Collection[str] | None = None
+    ) -> None:
+        """`stands` names the fields not refused; None when no field was judged."""
         nonlocal crossed_whole
         cited = cited_by(item)
         if cited and page.struck.issuperset(cited):
@@ -412,12 +421,13 @@ def read_page(
             kind, record = str(item.get("kind")), str(item.get("record_anchor"))
             known = page.known(cited)
             by_field = [(str(f.get("name")), f.get("word_ids") or []) for f in item.get("fields") or []]
-            counted.append(Offered(kind, known, key_words(kind, by_field, known, pack, rules), record, sound, fact))
+            key = key_words(kind, by_field, known, pack, rules)
+            counted.append(Offered(kind, known, key, frozenset(key if stands is None else stands), record, sound, fact))
 
-    def lose(item: Mapping[str, Any]) -> None:
+    def lose(item: Mapping[str, Any], stands: Collection[str] | None = None) -> None:
         nonlocal refused_whole
         before = len(counted)
-        count(item, False)
+        count(item, False, stands=stands)
         refused_whole += len(counted) - before
 
     for item in answer.get("facts") or []:
@@ -458,14 +468,14 @@ def read_page(
             if not ids:
                 page.drop_struck()
                 if page.refused > before:  # a field was refused too: not only crossed out
-                    lose(item)
+                    lose(item, fields)
                 else:
                     crossed_whole += 1
                 continue
             value = page.value(ids)
         except _Refused as exc:
             page.refuse(exc.code)
-            lose(item)
+            lose(item, fields)
             continue
         fact = PointedFact(
             kind=kind,
@@ -480,7 +490,7 @@ def read_page(
             field_refused=page.refused > before,
         )
         facts.append(fact)
-        count(item, not (fact.field_refused or fact.incomplete), fact)
+        count(item, not (fact.field_refused or fact.incomplete), fact, fields)
     codes = tuple(page.codes)
     return PointResult(
         tuple(facts), page.refused, page.crossed_out, codes, refused_whole, crossed_whole, tuple(counted)
