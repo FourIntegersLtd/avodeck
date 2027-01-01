@@ -757,9 +757,9 @@ def _moved_words(
     unchanged = [t for _, t in old] == [t for _, t in new]  # the same text: every word is where it was
     if len(runs) < 2:
         if unchanged:
-            here = [new[n][0] for n in runs[0]] if runs else []
-            if here and (value is None or provenance.supported(value, here, dict(new))):
-                return here
+            same = [new[n][0] for n in runs[0]] if runs else []
+            if same and (value is None or provenance.supported(value, same, dict(new))):
+                return same
         return _same_words([old[order[w]][1] for w in word_ids], value, new)
     if unchanged:
         placed = [(run[0], run[-1]) for run in runs]
@@ -1266,7 +1266,9 @@ def _new_facts(
                 kind=str(f["kind"]),
                 fields=extract.checked_fields(str(f["kind"]), fields, f["word_ids"], ordered, struck, when, pack),
                 value=str(f["value"]),
-                word_ids=date_repair.cited_with(f["word_ids"], extra, ordered, apart=apart) if extra else list(f["word_ids"]),
+                word_ids=date_repair.cited_with(f["word_ids"], extra, ordered, apart=apart)
+                if extra
+                else list(f["word_ids"]),
                 bbox=extract.box(f["word_ids"], polygons, width, height),
                 event_date=when,
                 date_basis=basis,
@@ -2295,7 +2297,9 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                 if got is None:
                     continue
                 cited = (
-                    date_repair.cited_with(fact.word_ids, got.cite, ordered, apart=fact.from_lanes) if got.cite else None
+                    date_repair.cited_with(fact.word_ids, got.cite, ordered, apart=fact.from_lanes)
+                    if got.cite
+                    else None
                 )
                 if await repo.set_fact_event_date(
                     conn,
