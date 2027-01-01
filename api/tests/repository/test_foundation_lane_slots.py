@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import random
 import uuid
@@ -17,6 +18,7 @@ from PIL import Image
 
 from app.core.ai import lane_slots, mask
 from app.core.ai.bedrock import ServiceBusy
+from app.core.ai.bedrock_live import _params as bedrock_params
 from app.core.ai.kit import AiKit, AiTask
 from app.core.ai.lane_quota import LaneQuota, LaneRequestTooLarge
 from app.core.ai.ocr import OcrWord
@@ -235,6 +237,26 @@ async def test_sql_and_lane_quota_agree_on_a_seeded_sequence(
     assert {"tpm", "rpm", "burst", "concurrency", "tokens_per_day"} <= reasons
 
 
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({"input_tpm": 99}, "tpm"),
+        ({"input_tpm": 49, "output_tpm": 100}, "tpm"),
+        ({"input_tpm": 100, "output_tpm": 49}, "tpm"),
+        ({"tokens_per_day": 99}, "tokens_per_day"),
+        ({"max_reservation": 99}, "reservation"),
+        ({"max_in_flight": 99}, "in_flight"),
+    ],
+)
+async def test_sql_and_lane_quota_agree_on_a_call_that_can_never_fit(
+    worker_db: Database, seed: Seed, case: uuid.UUID, changes: dict[str, Any], reason: str
+) -> None:
+    config = lane(**changes)
+    mine = LaneQuota(config).admit(50, 50, 0.0)
+    assert (mine.reservation, mine.reason, mine.wait_seconds) == (None, reason, None)
+    assert await ask(worker_db, case, seed.job(case), config, 50, 50) == (None, reason, None)
+
+
 # --- through the kit ----------------------------------------------------------------------------------------------
 
 SCHEMA = {"type": "object", "properties": {}, "additionalProperties": False}
@@ -375,3 +397,56 @@ async def test_a_cancelled_wait_leaves_no_waiting_row(
     with pytest.raises(asyncio.CancelledError):
         await kit.run_detached(worker_db, case, task("lane1"), pack=pack, text="x", job_id=job)
     assert len(rows(admin)) == 1
+
+
+class StopsAfter:
+    """A database whose `n`th transaction commits and is then cancelled, as a worker stopping at that moment is."""
+
+    def __init__(self, database: Database, n: int) -> None:
+        self._database, self._left = database, n
+
+    @contextlib.asynccontextmanager
+    async def job(self, case_id: uuid.UUID) -> AsyncIterator[Any]:
+        async with self._database.job(case_id) as conn:
+            yield conn
+        self._left -= 1
+        if self._left == 0:
+            raise asyncio.CancelledError()
+
+
+async def test_a_call_cancelled_as_it_is_granted_gives_its_reservation_back(
+    worker_db: Database, admin: psycopg.Connection, seed: Seed, case: uuid.UUID, pack: MergedPack
+) -> None:
+    model = ScriptedBedrock([response({})])
+    stopping: Any = StopsAfter(worker_db, 3)  # the cost check, the waiting row, then the grant
+    with pytest.raises(asyncio.CancelledError):
+        await AiKit(cell(**env(1)), model, sleep=no_sleep).run_detached(
+            stopping, case, task("lane1"), pack=pack, text="x", job_id=seed.job(case)
+        )
+    assert model.requests == []
+    [row] = rows(admin)
+    assert row[2:] == (0, 0, False)
+
+
+@pytest.mark.parametrize("thinking", ["off", "low"])
+async def test_a_lane_call_sends_bedrock_no_temperature(
+    worker_db: Database, seed: Seed, case: uuid.UUID, pack: MergedPack, thinking: str
+) -> None:
+    """Haiku 5.5 refuses any temperature but 1 with a 400, thinking or not."""
+    model = ScriptedBedrock([response({})])
+    kit = AiKit(cell(**env(1, BEDROCK_LANE1_THINKING=thinking)), model, sleep=no_sleep)
+    await kit.run_detached(worker_db, case, task("lane1"), pack=pack, text="x", job_id=seed.job(case))
+    assert bedrock_params(model.requests[0])["inferenceConfig"] == {"maxTokens": 1000}
+
+
+async def test_every_resend_of_an_ordinary_call_takes_its_own_slot(
+    worker_db: Database, admin: psycopg.Connection, seed: Seed, case: uuid.UUID, pack: MergedPack
+) -> None:
+    job = seed.job(case)
+    kit = AiKit(cell(), ScriptedBedrock([ServiceBusy(), ServiceBusy()]), sleep=no_sleep, retries=1)
+    with pytest.raises(ProcessingPaused):
+        await kit.run_detached(worker_db, case, task("sonnet"), pack=pack, text="x", job_id=job)
+    assert (
+        admin.execute("select provider, in_flight from app.ai_request_slots where job_id = %s", (job,)).fetchall()
+        == [("bedrock", False)] * 2
+    )

@@ -9,12 +9,20 @@ import uuid
 from typing import Any
 
 import pytest
+from botocore.exceptions import (
+    ConnectTimeoutError,
+    EndpointConnectionError,
+    IncompleteReadError,
+    ReadTimeoutError,
+    ResponseStreamingError,
+)
 from PIL import Image
 
 from app.core import config as core_config
 from app.core.ai import mask
 from app.core.ai.anthropic_live import _params as anthropic_params
-from app.core.ai.bedrock import ModelRequest, _request_record
+from app.core.ai.bedrock import ModelRequest, ServiceBusy, _request_record
+from app.core.ai.bedrock_live import AwsCredentials, LiveBedrock
 from app.core.ai.bedrock_live import _params as bedrock_params
 from app.core.ai.cell import ModelNotAllowed, check_model, model_for
 from app.core.ai.kit import AiKit, AiTask
@@ -228,6 +236,31 @@ def test_a_timed_out_call_stays_charged_at_its_reservation() -> None:
     assert quota.charge(held, 1.0) == 300
     assert quota.used_tokens(1.0) == 300
     assert quota.admit(1, 1, 2.0).reservation is not None  # the concurrency is free again
+
+
+@pytest.mark.parametrize(
+    ("failure", "may_have_run"),
+    [
+        (ReadTimeoutError(endpoint_url="x"), True),
+        (IncompleteReadError(actual_bytes=1, expected_bytes=2), True),
+        (ResponseStreamingError(error="x"), True),
+        (ConnectTimeoutError(endpoint_url="x"), False),
+        (EndpointConnectionError(endpoint_url="x"), False),
+    ],
+)
+async def test_only_a_call_that_never_reached_bedrock_gives_its_reservation_back(
+    monkeypatch: pytest.MonkeyPatch, failure: Exception, may_have_run: bool
+) -> None:
+    live = LiveBedrock(cell(**lanes(1)), AwsCredentials("id", "secret"))
+
+    def broken(**_params: Any) -> None:
+        raise failure
+
+    monkeypatch.setattr(live, "client", type("Client", (), {"converse": staticmethod(broken)})())
+    asked = ModelRequest(model_id=cell_env()["BEDROCK_SONNET_MODEL_ID"], system="s", context={}, text="t", schema={})
+    with pytest.raises(ServiceBusy) as caught:
+        await live.invoke(asked)
+    assert caught.value.timed_out is may_have_run
 
 
 # --- the overflow setting is retired ------------------------------------------------------------------------------
