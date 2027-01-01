@@ -14,7 +14,7 @@ import pytest
 
 from app.core.config import LaneConfig, LaneSettings
 from app.core.packs import default_library
-from app.features.pipeline import lane_extract, lane_rules, lanes, occurrences, sweep_ask
+from app.features.pipeline import lane_extract, lane_rules, lanes, occurrences, steplog, sweep_ask
 from app.features.pipeline.lane_types import PageWord
 from tests.support.packs import LAUNCH
 
@@ -73,7 +73,7 @@ async def received(
         return decide(outcome, *args)
 
     monkeypatch.setattr(run, "ask_regions", asked)
-    monkeypatch.setattr(lane_extract.steplog, "timed_step", step)
+    monkeypatch.setattr(steplog, "timed_step", step)
     monkeypatch.setattr(lanes, "decide", watched)
     monkeypatch.setattr(lanes.HashSampler, "__call__", lambda self, purpose, rate: False)
     ordered = [(w.word_id, w.text) for w in words]

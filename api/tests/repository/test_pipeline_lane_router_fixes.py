@@ -22,4 +22,4 @@ async def test_a_role_the_page_does_not_print_is_not_stored_as_a_refusal(world: 
             " (select bundle_id from app.cases where id = %s)",
             h.case_id,
         )
-        assert row["refusal_codes"] == []
+        assert not row["refusal_codes"]  # no codes are stored as null
