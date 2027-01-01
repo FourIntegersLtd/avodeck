@@ -274,6 +274,25 @@ def _enabled(items: list[Any]) -> list[dict[str, Any]]:
     return [copy.deepcopy(i) for i in items if isinstance(i, dict) and i.get("enabled", True) is not False]
 
 
+# --- AI screening settings ----------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class AiScreening:
+    """`requires_read`: the screening grades whose pages must be read before sign-off. `clear_share_warning`: the share
+    of entries graded `clear` above which the expert is warned; None means never."""
+
+    requires_read: tuple[str, ...]
+    clear_share_warning: float | None
+
+
+def _ai_screening(case_type: Mapping[str, Any], overlay: Mapping[str, Any]) -> AiScreening:
+    """The case type's `ai_screening` block with the overlay's keys over it, and the defaults for any key left out."""
+    block = {**case_type.get("ai_screening", {}), **overlay.get("ai_screening", {})}
+    share = block.get("clear_share_warning")
+    return AiScreening(tuple(block.get("requires_read", ["clear"])), None if share is None else float(share))
+
+
 # --- one pack -----------------------------------------------------------------------------------------------------
 
 
@@ -414,6 +433,7 @@ class MergedPack:
         jurisdiction, case_type, specialty, *rest = layers
         self._j, self._ct, self._sp = jurisdiction.meta, case_type.meta, specialty.meta
         self.codes = (jurisdiction.code, case_type.code, specialty.code)
+        self._ai_screening = _ai_screening(self._ct, rest[0].meta if rest else {})
         label = "+".join(self.codes)
         self.versions = {
             "jurisdiction": f"{jurisdiction.code}@{self._j['version']}",
@@ -651,6 +671,10 @@ class MergedPack:
     def verification_duties(self) -> list[str]:
         """Case roles who may verify a fact."""
         return list(self._ct.get("verification_duties", ["named_expert"]))
+
+    def ai_screening(self) -> AiScreening:
+        """How the screening's grades bear on sign-off. Nothing reads this yet."""
+        return self._ai_screening
 
     def written_question_classifications(self) -> list[str]:
         """How the jurisdiction sorts written questions from the other side (first: within the rules)."""
