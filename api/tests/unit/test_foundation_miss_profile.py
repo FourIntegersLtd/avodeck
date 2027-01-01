@@ -466,3 +466,9 @@ def test_the_report_does_not_read_as_a_pass_of_the_gate() -> None:
 def test_each_stored_fact_in_the_run_file_carries_its_lane() -> None:
     stored = [{"bundle_page_no": 3, "kind": "result", "value": VALUE}]
     assert recorded_run.facts_out(stored) == [{"page": 3, "kind": "result", "value": VALUE, "lane": None}]
+
+
+def test_a_signal_with_no_pack_data_is_not_called_invisible_to_a_router() -> None:
+    text = mp.render(mp.build(one(), wanted(), RULES), code_lines=lambda c: c, commands=[])
+    label = mp.SIGNAL_LABELS["narrative_candidate"]
+    assert f"| {label} | not computable (no pack data) | n/a |" in text
