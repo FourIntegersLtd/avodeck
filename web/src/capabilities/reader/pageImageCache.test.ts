@@ -98,7 +98,7 @@ test.each([
 test("another change does not let the kept pages go", async () => {
   server.use(http.post("/v1/cases/:caseId/pages/:pageNo/read", () => HttpResponse.json({})));
   await pageImage(CASE_A, 7);
-  await unwrap(api.POST("/v1/cases/{case_id}/pages/{page_no}/read", { params: { path: { case_id: CASE_A, page_no: 7 } }, body: { dwell_seconds: 1 } }));
+  await unwrap(api.POST("/v1/cases/{case_id}/pages/{page_no}/read", { params: { path: { case_id: CASE_A, page_no: 7 } }, body: { dwell_seconds: 1, source_version_id: "00000000-0000-4000-8000-0000000000e1" } }));
   await pageImage(CASE_A, 7);
   expect(fetched).toEqual([7]);
 });

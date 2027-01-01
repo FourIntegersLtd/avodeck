@@ -19,6 +19,7 @@ import psycopg
 import pytest
 
 from tests.http.test_reader_focus_piles_routes import aconn, app, base, serve, storage, world  # noqa: F401
+from tests.support.page_versions import read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -108,7 +109,7 @@ async def test_reasons_and_words_wait_for_the_read_then_come_with_the_next_reque
     assert before["locked"] and before["raises"] == [] and before["routes"] == ["rules"]
     assert "w7" not in str(before) and "symptom" not in str(before)
     await serve(cored, cored["expert"], 4)
-    assert (await client.post(f"{base(cored)}/pages/4/read", json={"dwell_seconds": 9})).status_code == 200
+    assert (await client.post(f"{base(cored)}/pages/4/read", json=read_body(cored["case"], 4, 9))).status_code == 200
     after = (await _get(client, cored, core=True, cursor=1, limit=1))["entries"][0]
     assert after["id"] == before["id"] and not after["locked"]
     assert [(r["route"], r["reason_key"], r["word_ids"]) for r in after["raises"]] == [("rules", "symptom", ["w7"])]

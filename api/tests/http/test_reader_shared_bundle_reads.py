@@ -20,6 +20,7 @@ from app.features.reader import repo
 from tests.http.test_reader_focus_piles_routes import aconn, app, base, serve, storage, world  # noqa: F401
 from tests.support.db import scope_for
 from tests.support.focus import add_focus_version
+from tests.support.page_versions import read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -59,7 +60,7 @@ def other(admin: psycopg.Connection, seed: Seed, world: dict[str, Any]) -> dict[
 
 
 async def read_page(client: Any, w: dict[str, Any], n: int) -> None:
-    got = await client.post(f"{base(w)}/pages/{n}/read", json={"dwell_seconds": 9})
+    got = await client.post(f"{base(w)}/pages/{n}/read", json=read_body(w["case"], n, 9))
     assert got.status_code == 200 and got.json()["read"] is True
 
 

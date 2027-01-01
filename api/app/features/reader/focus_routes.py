@@ -286,11 +286,19 @@ async def read_entry(
     page_id, page_no, unreadable, image_path = row
     if unreadable and image_path is None:  # lost to the parser: no picture, so it cannot have been seen
         raise ApiError("conflict", "This page has no picture to read yet.", 409)
-    if await repo.has_read(conn, case_id, page_no, scope.person_id):
+    version = await repo.picture_version(conn, case_id, page_id)
+    if (
+        await repo.has_read(conn, case_id, page_no, scope.person_id)
+        if version is None
+        else await repo.has_read_version(conn, case_id, page_id, scope.person_id, version)
+    ):
         return EntryReadOut(entry_id=entry_id, pages_read=[], read=True)
-    if not await repo.was_served(conn, page_id, scope.person_id):  # nobody reads a page they never opened (rule 3)
+    # Nobody reads a page whose present picture they were never sent (rule 3).
+    if version is None or not await repo.was_served(conn, page_id, scope.person_id, version.id):
         raise ApiError("not_seen", "Please open the page before saying you have read it.", 409)
-    added = await repo.record_read_once(conn, case_id, page_id, scope.person_id, body.dwell_seconds, via="entry")
+    added = await repo.record_read_once(
+        conn, case_id, page_id, scope.person_id, body.dwell_seconds, via="entry", version=version.id
+    )
     return EntryReadOut(entry_id=entry_id, pages_read=[page_no] if added else [], read=True)
 
 

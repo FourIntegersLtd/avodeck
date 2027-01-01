@@ -14,6 +14,7 @@ import psycopg
 
 from tests.support.contracts import add_fact, add_question, add_report_version
 from tests.support.focus import add_focus_issue, add_focus_term, add_focus_version
+from tests.support.page_versions import served
 from tests.support.seed import Seed
 
 
@@ -370,10 +371,6 @@ def _reader_logs(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[st
     admin.execute(
         "insert into app.page_changes (page_id, person_id, field, new_value)"
         " values (%s, %s, 'needs_clearer_copy', 'x')",
-        (page, w.expert),
-    )
-    admin.execute(
-        "insert into app.page_pictures_served (page_id, person_id) values (%s, %s)",
         (page, w.expert),
     )
     admin.execute(
@@ -777,6 +774,7 @@ def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> di
         w.case,
         page,
     )
+    served(admin, [page], w.expert)  # a receipt on that version (0250): it goes with it
     text = one(
         "insert into app.page_text_versions (case_id, page_id, source_version_id, words_fingerprint, word_count,"
         " source_event) values (%s, %s, %s, %s, 0, 'zz:1') returning id",

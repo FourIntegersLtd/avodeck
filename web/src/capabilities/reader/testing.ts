@@ -27,6 +27,9 @@ export function stubPagePictures() {
   Element.prototype.scrollIntoView = vi.fn();
 }
 
+/** The picture version the mock server names on every full-size page picture. */
+export const PAGE_VERSION = "00000000-0000-4000-8000-0000000000e1";
+
 export interface ReaderApi {
   sets: { page: number; facts: { id: string; version: number }[] }[];
   undos: { id: string; ifMatch: string | null }[];
@@ -248,7 +251,7 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
     http.get(`${c}/pages/:n/image`, async ({ request }) => {
       if (new URL(request.url).searchParams.get("size") === "small") api.smallImages += 1;
       else await opts.holdImage;
-      return new HttpResponse(JPEG, { headers: { "Content-Type": "image/jpeg" } });
+      return new HttpResponse(JPEG, { headers: { "Content-Type": "image/jpeg", ETag: `"${PAGE_VERSION}"` } });
     }),
     http.put(`${c}/pages/:n/turn`, async ({ params, request }) => {
       const body = (await request.json()) as Record<string, unknown>;
