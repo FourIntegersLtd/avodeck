@@ -16,6 +16,7 @@ from psycopg import AsyncConnection
 from app.core.contracts.review_obligations import OPEN
 
 PROCESSING = "processing_exception"
+AI_POSITIVE = "ai_positive"
 NO_WORDS, OCR_FAILED, EXTRACTION_FAILED, TOO_LONG = "no_words", "ocr_failed", "extraction_failed", "too_long"
 
 

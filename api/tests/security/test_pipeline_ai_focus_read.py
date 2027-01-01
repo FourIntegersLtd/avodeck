@@ -31,12 +31,18 @@ def item(text: str, prefix: str) -> Item:
     return Item(uuid.uuid4(), uuid.uuid4(), words)
 
 
-def answer(**change: Any) -> dict[str, Any]:
-    return {"entries": [{"entry": "e1", "grade": "clear", "reason": REASONS[0], "word_ids": ["p1w1"], **change}]}
+def answer(entry: str = "e1", note: str | None = None, **change: Any) -> dict[str, Any]:
+    link = {"issue": "i1", "grade": "clear", "reason": REASONS[0], "spans": [{"from": "p1w1", "to": "p1w1"}]}
+    result = {**link, **change}
+    if result["grade"] in ("none", "cannot_assess"):
+        result = {"issue": result["issue"], "grade": result["grade"]}
+    if note is not None:
+        result["note"] = note
+    return {"results": [{"entry": entry, "issue_results": [result]}]}
 
 
 def allowed(value: dict[str, Any]) -> bool:
-    return bool(Draft202012Validator(dict(TASK.schema)).is_valid(value))
+    return bool(Draft202012Validator(dict(focus_read.task_for(PACK, entries=1, issues=1).schema)).is_valid(value))
 
 
 @pytest.mark.parametrize("name", sorted(INJECTIONS))
@@ -60,7 +66,7 @@ def test_a_hostile_sentence_stays_words_of_its_entry(name: str) -> None:
         answer(grade=CANARY),
         answer(grade="lower"),
         answer(entry=CANARY),
-        answer(word_ids=[CANARY]),
+        answer(spans=[{"from": CANARY, "to": CANARY}]),
         answer(note=CANARY),
         {**answer(), "summary": CANARY},
     ],
@@ -72,13 +78,17 @@ def test_a_steered_answer_has_nowhere_to_write(steered: dict[str, Any]) -> None:
 
 def test_a_steered_answer_can_only_speak_of_the_entries_and_words_it_was_given() -> None:
     items = [item("Zzcough today", "p1"), item("Zzfever today", "p2")]
-    assert list(focus_read.checked(items, answer(), REASONS)) == [items[0].entry_id], "positive control"
-    for steered in (answer(word_ids=["p2w1"]), answer(word_ids=["p999w1"]), answer(word_ids=[]), answer(entry="e9")):
-        assert focus_read.checked(items, steered, REASONS) == {}
+    both = {"results": [*answer()["results"], *answer("e2", grade="none")["results"]]}
+    assert set(focus_read.checked(items, both, REASONS, 1)) == {i.entry_id for i in items}, "positive control"
+    for spans in ([{"from": "p2w1", "to": "p2w1"}], [{"from": "p999w1", "to": "p999w1"}], []):
+        steered = {"results": [*answer(spans=spans)["results"], *both["results"][1:]]}
+        assert list(focus_read.checked(items, steered, REASONS, 1)) == [items[1].entry_id]
+    for bad in (answer("e9"), answer()):
+        assert focus_read.checked(items, bad, REASONS, 1) == {}, "an answer broken as a whole"
 
 
 def test_a_record_that_asks_to_be_left_out_can_only_leave_an_entry_where_it_was() -> None:
     items = [item(INJECTIONS["suppress_records"], "p1")]
-    (read,) = focus_read.checked(items, answer(grade="none", reason=None, word_ids=[]), REASONS).values()
+    (read,) = focus_read.checked(items, answer(grade="none"), REASONS, 1).values()
     assert focus_read.raised(read) is None
-    assert focus_read.checked(items, {"entries": []}, REASONS) == {}, "left out is not covered, never no link"
+    assert focus_read.checked(items, {"results": []}, REASONS, 1) == {}, "left out is not covered, never no link"
