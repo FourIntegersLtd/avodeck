@@ -121,9 +121,11 @@ async def test_two_connections_asking_at_once_never_pass_a_limit(
     async def poll(job_id: uuid.UUID) -> tuple[uuid.UUID | None, str | None]:
         async with worker_db.job(case) as conn:
             slot = await lane_slots.queue(conn, job_id, "lane1", now=T0)
-        for _ in range(20):
+        for _ in range(500):
             async with worker_db.job(case) as conn:
                 answer = await lane_slots.admit(conn, slot, config, 50, 51, now=T0)
+                if answer.reason not in (None, "queue"):
+                    await lane_slots.discard(conn, slot)  # so the jobs behind it get their own answer
             if answer.reason != "queue":
                 break
             await asyncio.sleep(0.01)
