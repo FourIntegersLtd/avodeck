@@ -470,13 +470,13 @@ def signal_pages(run: Mapping[str, Any], rules: Rules) -> dict[str, int | None]:
             "coverage_below_floor": detail.get("reason") in COVERAGE_REASONS,
             "refusal_on_fact_region": any(f["status"] == "refused" for f in facts),
             "words_cited_by_nothing": uncited,
-            "filled_row_without_fact": uncited,
             "narrative_candidate": bool(lower & (rules.narrative_words or frozenset())),
             "high_stakes_visible": bool(lower & (rules.high_stakes_words or frozenset())),
             "handwriting_or_low_confidence": bool(detail.get("unreadable") or detail.get("handwriting") or low),
         }
         counts.update(s for s, hit in hits.items() if hit)
-    unseen = {"words_cited_by_wrong_fact", *not_computable(rules)}
+    # A wrong fact needs the expected value; a filled row needs the row layout, which the run file lacks.
+    unseen = {"words_cited_by_wrong_fact", "filled_row_without_fact", *not_computable(rules)}
     return {s: None if s in unseen else counts[s] for s in SIGNALS}
 
 
@@ -555,6 +555,9 @@ def build(run: Mapping[str, Any], expected: Sequence[Mapping[str, Any]], rules: 
         "signal_kind": {k: {s: dict(v) for s, v in d.items()} for k, d in signal_kind.items()},
         "observability": observability(run, expected, rules, misses),
         "observability_without_merged": observability(run, expected, rules, [m for m in misses if m.cause != MERGED]),
+        "observability_without_merged_with_unlocated": observability(
+            run, expected, rules, [m for m in misses if m.cause != MERGED], include_unlocated=True
+        ),
         "signal_pages": signal_pages(run, rules),
         "struck_with_a_live_printing": sum(1 for m in misses if m.cause == STRUCK and m.at),
         "observability_with_unlocated": observability(run, expected, rules, misses, include_unlocated=True),
@@ -598,6 +601,7 @@ def render(
     obs = p["observability"]
     every = p["observability_with_unlocated"]
     bare = p["observability_without_merged"]
+    bare_every = p["observability_without_merged_with_unlocated"]
     read_first = (
         "**Read this first.** The recorded answers are written by `evals/generator/recordings.py` from the "
         "expected facts; no model wrote them. Causes and signals here show how those recordings meet our pipeline "
@@ -705,7 +709,10 @@ def render(
         f"({_pct(obs['fired'], obs['counted'])}), and without the merged misses {bare['fired']} of "
         f"{bare['counted']} ({_pct(bare['fired'], bare['counted'])}). Both leave out the misses whose words were "
         f"not found on the page ({obs['left_out']}). With those: {every['fired']} of {every['counted']} "
-        f"({_pct(every['fired'], every['counted'])}).",
+        f"({_pct(every['fired'], every['counted'])}). Without the merged misses and with those not found: "
+        f"{bare_every['fired']} of {bare_every['counted']} "
+        f"({_pct(bare_every['fired'], bare_every['counted'])}). The figure without the merged misses rests on "
+        f"{bare['counted']} of those {bare_every['counted']}.",
         "",
         "| Signal | Pages it would send up | Share of pages |",
         "|---|---:|---:|",
@@ -714,6 +721,8 @@ def render(
             + (
                 "not computable (no pack data) | n/a |"
                 if s in p["not_computable"]
+                else "not measured: the run file holds no row layout | n/a |"
+                if s == "filled_row_without_fact"
                 else "not visible to a router | n/a |"
                 if p["signal_pages"][s] is None
                 else f"{p['signal_pages'][s]} | {_pct(p['signal_pages'][s], p['page_rates']['pages'])} |"

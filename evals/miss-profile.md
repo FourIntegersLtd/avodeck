@@ -86,7 +86,7 @@ Not computable, because the packs hold no data for them yet (package P1e adds it
 
 **This is not a pass of the gate.** Several signals ask about the words that hold the expected fact, and only the evaluator knows which words those are: a router sees a whole page. Read each count beside the share of pages the signal would send up (the table after this). A signal about uncited words fires on a merged miss only because the recording cites one printing for every repeat.
 
-Router observability: 712 of 712 misses fire at least one signal (100.0%), and without the merged misses 20 of 20 (100.0%). Both leave out the misses whose words were not found on the page (61). With those: 755 of 773 (97.7%).
+Router observability: 712 of 712 misses fire at least one signal (100.0%), and without the merged misses 20 of 20 (100.0%). Both leave out the misses whose words were not found on the page (61). With those: 755 of 773 (97.7%). Without the merged misses and with those not found: 63 of 81 (77.8%). The figure without the merged misses rests on 20 of those 81.
 
 | Signal | Pages it would send up | Share of pages |
 |---|---:|---:|
@@ -94,7 +94,7 @@ Router observability: 712 of 712 misses fire at least one signal (100.0%), and w
 | a refusal on a region that holds the fact | 4 | 0.4% |
 | the expected words cited by nothing | 900 | 100.0% |
 | the words cited by the wrong fact or field | not visible to a router | n/a |
-| a filled result or medication row with no fact | 900 | 100.0% |
+| a filled result or medication row with no fact | not measured: the run file holds no row layout | n/a |
 | a narrative-class candidate | not computable (no pack data) | n/a |
 | a high-stakes kind visible in the page words | not computable (no pack data) | n/a |
 | handwriting or low OCR confidence | 81 | 9.0% |
