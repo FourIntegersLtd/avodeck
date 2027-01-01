@@ -141,7 +141,7 @@ async def test_a_delegates_own_eyes_check_does_not_clear_a_page_relied_on(
     own_eyes(admin, world.case, world.pages[1], world.assistant)
     assert (await opened(api_dsn, world, reads))["failed_page_unchecked"].pages == [2]
     own_eyes(admin, world.case, world.pages[1], world.expert)
-    assert await opened(api_dsn, world, reads) == {}
+    assert set(await opened(api_dsn, world, reads)) == {"failed_page_cited"}  # checked, and still not to be cited
 
 
 @pytest.mark.parametrize(

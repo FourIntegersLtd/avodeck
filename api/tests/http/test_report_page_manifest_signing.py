@@ -152,7 +152,8 @@ async def test_anything_open_refuses_the_signature_and_is_listed(
     flag: None,
 ) -> None:
     for page in ready.pages:
-        check_page(admin, page)  # the case is not `ready`
+        check_page(admin, page)
+    admin.execute("update app.cases set processing_state = 'checking' where id = %s", (ready.case,))  # not `ready`
     await steps["build"]()
     run = await steps["check"]()
     assert run["ready"] is False
@@ -167,7 +168,7 @@ async def test_an_open_item_that_appears_without_a_revision_still_refuses(
 ) -> None:
     needs(admin, checked.plan, "conflict")
     resp = await (await client_for(checked.expert)).post(checked.url("report/sign"), json=SIGN)
-    assert resp.status_code == 409 and code(resp) == "processing_changed"
+    assert resp.status_code == 409 and code(resp) == "citation_problems"
     assert manifest_rows(admin, checked.case) == []
 
 
