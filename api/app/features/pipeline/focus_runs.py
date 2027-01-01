@@ -216,9 +216,9 @@ async def record(
     in the transaction that stored the answer."""
     cur = await conn.execute(
         "insert into app.focus_run_results (case_id, run_id, entry_id, page_id, text_version_id, batch_id, status,"
-        " grade, reason_key, word_ids, model_id, supersedes_id)"
+        " grade, reason_key, word_ids, model_id, issue_results, assessed_word_ids, supersedes_id)"
         " select a.case_id, %(run)s, a.entry_id, a.page_id, a.text_version_id, a.batch_id, a.status, a.grade,"
-        " a.reason_key, a.word_ids, a.model_id, (select p.id from app.focus_run_results p where p.case_id = a.case_id"
+        " a.reason_key, a.word_ids, a.model_id, a.issue_results, a.assessed_word_ids, (select p.id from app.focus_run_results p where p.case_id = a.case_id"
         " and p.entry_id = a.entry_id order by p.seq desc limit 1)"
         " from app.focus_ai_reads a where a.case_id = %(case)s and a.entry_id = any(%(entries)s)"
         " and a.job_id = %(job)s and (%(batch)s::uuid is null or a.batch_id = %(batch)s)"

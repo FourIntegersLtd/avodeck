@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from psycopg import AsyncConnection
 
 PROCESSING = "processing_exception"
+AI_POSITIVE = "ai_positive"
 NO_WORDS, OCR_FAILED, EXTRACTION_FAILED, TOO_LONG = "no_words", "ocr_failed", "extraction_failed", "too_long"
 
 # Ninth review 2.5. P1c moves it to `core/contracts/review_obligations.py`. The read's version is looked up through
