@@ -606,6 +606,30 @@ async def test_a_final_check_that_reaches_the_words_after_the_seal_leaves_the_si
     assert admin.execute(sealed, (signed.version.id,)).fetchone() == at_the_seal
 
 
+async def test_signing_waits_for_a_change_of_the_focused_review_choice(
+    ready: Case, aconn: psycopg.AsyncConnection
+) -> None:
+    """Switching focused review on or off takes this lock to the end of its request (`put_focus_choice`): none can
+    commit between signing's last look at what was read and the seal."""
+    waiting = "select count(*) from pg_locks where locktype = 'advisory' and not granted"
+    signed: list[bool] = []
+
+    async def sign() -> None:
+        signed.append(bool((await ready.sign()).version))
+
+    with anyio.fail_after(60):
+        async with anyio.create_task_group() as tasks:
+            async with ready.api_db.request(scope_for(ready.world.expert)) as choosing:
+                await choosing.execute(
+                    "select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"focus_choice:{ready.world.case}",)
+                )
+                tasks.start_soon(sign)
+                while not signed and (await (await aconn.execute(waiting)).fetchone() or (0,))[0] == 0:
+                    await anyio.sleep(0.05)
+                assert signed == [], "signed while the choice was being changed"
+    assert signed == [True]
+
+
 def reworded(pack: MergedPack) -> MergedPack:
     """The case's pack after a release that names one of its checks in other words."""
     other = copy.deepcopy(pack)

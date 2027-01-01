@@ -127,6 +127,24 @@ async def test_a_case_that_is_not_reconciled_with_nothing_running_says_it_has_st
 
 
 @pytest.mark.usefixtures("focused")
+async def test_focused_review_going_off_half_way_through_a_check_does_not_skip_the_ledger(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,  # noqa: F811
+    steps: Steps,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The check began as a focused one, so it never asks for every page: it may not drop the ledger as well."""
+
+    async def off(*_: object) -> str:
+        return "off"
+
+    monkeypatch.setattr("app.core.contracts.focus.core_basis", off)
+    ledger(admin, ready, reconciled=False)
+    await blocked_as(client_for, admin, ready, steps, "checking_stopped")
+
+
+@pytest.mark.usefixtures("focused")
 @pytest.mark.parametrize("status", ["queued", "running"])
 @pytest.mark.parametrize("kind", FINISHES_IT)
 async def test_while_a_job_that_will_finish_it_is_queued_or_running_it_is_still_checking(
