@@ -30,7 +30,7 @@ Statuses: not started, running, in review, merged, blocked.
 |---|---|---|---|---|
 | P0a miss profile | `slice/0-miss-profile` | foundation-owner | none | running |
 | P0b stage timings | `slice/a-stage-timings` | pipeline-owner, foundation-owner for the named files | none | findings to fix (PR 481; the founder's delegation covers the corrected test) |
-| P0c recall gate | `slice/0-recall-gate` | foundation-owner | none | in review (PR 482) |
+| P0c recall gate | `slice/0-recall-gate` | foundation-owner | none | merged into build/pipeline-v4 (PR 482) |
 | P0d scanner wake and worker sandbox | `slice/0-scan-wake` | foundation-owner | none | in review (PR 484) |
 | P1e pack additions | `slice/0-lane-packs` | foundation-owner | none | running |
 | P1a point, don't write | `slice/a-point-schema` | pipeline-owner | P1e's slot names | running |
