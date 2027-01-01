@@ -8,9 +8,9 @@ runs: {value: 100, source: synthetic}
 # Seeds for a case with more pages in all than the smallest report size: fewer, to keep the run short.
 runs_large: {value: 25, source: synthetic}
 # A relief that takes less than this off a P95 is not called a constraint.
-# Measured: over five seed sets, each lane 1 quota and both cut-off extremes, the P95 spread was at most 101 s at
+# From simulated runs, not real ones: over five seed sets, each lane 1 quota and both cut-off extremes, the P95 spread was at most 101 s at
 # 1,000 pages, 163 s at 4,000 and 89 s for 5 bundles, at the run counts above. Measure again if an input changes.
-noise_s: {value: 165, source: measured}
+noise_s: {value: 165, source: modelled}
 # What an open call counts against the minute quota (see capacity_sim.py): reservation, settled or max_tokens.
 # `reservation` is what app/core/ai/lane_quota.py does; the report also shows the other two beside it.
 limiter_hold: {value: reservation, source: modelled}

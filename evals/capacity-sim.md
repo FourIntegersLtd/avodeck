@@ -26,9 +26,9 @@ pass the quota (see the lane tables).
 
 ### What binds all pages checked (P95 in seconds with one limit lifted)
 
-These rows assume a cut-off answer is endless: it fills the cap however small the group (only a lone page under the wider cap can fit). The last column runs the other end, where every long page fits once it is alone. Nothing measured says which is nearer.
+These rows assume 0% of lane 1's long pages fit once their group is split; the rest fill the cap however small the group (only a lone page under the wider cap can fit). The last column runs a milder case, where every long page fits once it is alone. Nothing measured says which is nearer.
 
-| Case | As it is | no minute quota or request limit | no concurrency cap | no answer cut off | generation twice as fast | OCR twice as fast | Binding if endless | Binding if long pages fit alone |
+| Case | As it is | no minute quota or request limit | no concurrency cap | no answer cut off | generation twice as fast | OCR twice as fast | Binding as assumed | Binding if long pages fit alone |
 |---|---|---|---|---|---|---|---|---|
 | 1,000 pages | 1061 | 1076 | 1061 | 399 | 634 | 1088 | cut-off answers (662 s) | cut-off answers (487 s), from 886 s |
 | 4,000 pages | 1516 | 1212 | 1516 | 769 | 903 | 1509 | cut-off answers (747 s) | cut-off answers (520 s), from 1289 s |
@@ -36,7 +36,7 @@ These rows assume a cut-off answer is endless: it fills the cap however small th
 
 ### The bundle's clock (seconds)
 
-| Case | Complete P50 | P90 | P95 | P99 | First page P95 | First page checked P95 | Pages visible P95, scanner cold | Pages unfinished at 300 s (mean) | Model cost per 1,000 pages | Complete P95, limiter never passing the quota | Complete P95, limiter holding `max_tokens` |
+| Case | Complete P50 | P90 | P95 | P99 (slowest run where there are under 100) | First page P95 | First page checked P95 | Pages visible P95, scanner cold | Pages unfinished at 300 s (mean) | Model cost per 1,000 pages | Complete P95, limiter never passing the quota | Complete P95, limiter holding `max_tokens` |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 1,000 pages | 801 | 1040 | 1061 | 1119 | 21 | 83 | 155 | 14.6 | US$8.62 | 1298 | 1428 |
 | 4,000 pages | 1296 | 1486 | 1516 | 1533 | 48 | 110 | 228 | 2429.0 | US$8.72 | 2414 | 3088 |
@@ -98,9 +98,9 @@ Every one of these misses the 300 s gate.
 
 ### What binds all pages checked (P95 in seconds with one limit lifted)
 
-These rows assume a cut-off answer is endless: it fills the cap however small the group (only a lone page under the wider cap can fit). The last column runs the other end, where every long page fits once it is alone. Nothing measured says which is nearer.
+These rows assume 0% of lane 1's long pages fit once their group is split; the rest fill the cap however small the group (only a lone page under the wider cap can fit). The last column runs a milder case, where every long page fits once it is alone. Nothing measured says which is nearer.
 
-| Case | As it is | no minute quota or request limit | no concurrency cap | no answer cut off | generation twice as fast | OCR twice as fast | Binding if endless | Binding if long pages fit alone |
+| Case | As it is | no minute quota or request limit | no concurrency cap | no answer cut off | generation twice as fast | OCR twice as fast | Binding as assumed | Binding if long pages fit alone |
 |---|---|---|---|---|---|---|---|---|
 | 1,000 pages | 1119 | 1076 | 1119 | 330 | 611 | 1061 | cut-off answers (788 s) | cut-off answers (565 s), from 895 s |
 | 4,000 pages | 1273 | 1212 | 1273 | 524 | 741 | 1310 | cut-off answers (750 s) | cut-off answers (510 s), from 1034 s |
@@ -108,7 +108,7 @@ These rows assume a cut-off answer is endless: it fills the cap however small th
 
 ### The bundle's clock (seconds)
 
-| Case | Complete P50 | P90 | P95 | P99 | First page P95 | First page checked P95 | Pages visible P95, scanner cold | Pages unfinished at 300 s (mean) | Model cost per 1,000 pages | Complete P95, limiter never passing the quota | Complete P95, limiter holding `max_tokens` |
+| Case | Complete P50 | P90 | P95 | P99 (slowest run where there are under 100) | First page P95 | First page checked P95 | Pages visible P95, scanner cold | Pages unfinished at 300 s (mean) | Model cost per 1,000 pages | Complete P95, limiter never passing the quota | Complete P95, limiter holding `max_tokens` |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 1,000 pages | 780 | 1041 | 1119 | 1173 | 21 | 83 | 155 | 5.6 | US$8.62 | 1115 | 1191 |
 | 4,000 pages | 1098 | 1235 | 1273 | 1322 | 48 | 110 | 228 | 935.0 | US$8.71 | 1669 | 2033 |
@@ -170,9 +170,9 @@ Every one of these misses the 300 s gate.
 
 ### What binds all pages checked (P95 in seconds with one limit lifted)
 
-These rows assume a cut-off answer is endless: it fills the cap however small the group (only a lone page under the wider cap can fit). The last column runs the other end, where every long page fits once it is alone. Nothing measured says which is nearer.
+These rows assume 0% of lane 1's long pages fit once their group is split; the rest fill the cap however small the group (only a lone page under the wider cap can fit). The last column runs a milder case, where every long page fits once it is alone. Nothing measured says which is nearer.
 
-| Case | As it is | no minute quota or request limit | no concurrency cap | no answer cut off | generation twice as fast | OCR twice as fast | Binding if endless | Binding if long pages fit alone |
+| Case | As it is | no minute quota or request limit | no concurrency cap | no answer cut off | generation twice as fast | OCR twice as fast | Binding as assumed | Binding if long pages fit alone |
 |---|---|---|---|---|---|---|---|---|
 | 1,000 pages | 1076 | 1076 | 1076 | 330 | 614 | 1061 | cut-off answers (746 s) | cut-off answers (556 s), from 886 s |
 | 4,000 pages | 1252 | 1212 | 1252 | 476 | 705 | 1245 | cut-off answers (777 s) | cut-off answers (488 s), from 964 s |
@@ -180,7 +180,7 @@ These rows assume a cut-off answer is endless: it fills the cap however small th
 
 ### The bundle's clock (seconds)
 
-| Case | Complete P50 | P90 | P95 | P99 | First page P95 | First page checked P95 | Pages visible P95, scanner cold | Pages unfinished at 300 s (mean) | Model cost per 1,000 pages | Complete P95, limiter never passing the quota | Complete P95, limiter holding `max_tokens` |
+| Case | Complete P50 | P90 | P95 | P99 (slowest run where there are under 100) | First page P95 | First page checked P95 | Pages visible P95, scanner cold | Pages unfinished at 300 s (mean) | Model cost per 1,000 pages | Complete P95, limiter never passing the quota | Complete P95, limiter holding `max_tokens` |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 1,000 pages | 786 | 1014 | 1076 | 1123 | 21 | 83 | 155 | 5.4 | US$8.62 | 1076 | 1087 |
 | 4,000 pages | 1079 | 1212 | 1252 | 1298 | 48 | 110 | 228 | 252.0 | US$8.72 | 1332 | 1582 |
@@ -253,7 +253,7 @@ Every one of these misses the 300 s gate.
 |---|---|---|
 | runs | 100 | synthetic |
 | runs_large | 25 | synthetic |
-| noise_s | 165 | measured |
+| noise_s | 165 | modelled |
 | limiter_hold | reservation | modelled |
 | deadline_s | 300 | modelled |
 | gates.visible_p95_s | 90 | modelled |

@@ -23,7 +23,7 @@ a lone page is asked once with the wider cap; a lane 1 page still cut off escala
 
 Page-level draws are keyed on the page, so they hold when a quota changes. Call-level draws (time, length, error)
 are keyed on the call's pages, and which pages share a lane 2 or split call depends on timing, so two scenarios
-do not see exactly the same draws. With a rare long tail, a P95 over 100 runs can differ by tens of seconds for
+do not see exactly the same draws. With a rare long tail, a P95 over 100 runs can differ by over 100 seconds for
 that reason alone.
 """
 

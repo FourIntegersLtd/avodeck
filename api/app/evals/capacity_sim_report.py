@@ -236,7 +236,7 @@ def render(
         plan["strict"] = [job({**base, "limiter_hold": STRICT}, *case) for case in cases]
         plan["worst"] = [job({**base, "limiter_hold": WORST}, *case) for case in cases]
         plan["reliefs"] = [[job(_changed(base, change), *case) for *_, change in RELIEFS] for case in cases]
-        alone = _cut_off_shape(base, 1.0, 1)  # the other end of the assumption the binding table rests on
+        alone = _cut_off_shape(base, 1.0, 1)  # a milder form of the assumption the binding table rests on
         plan["fit_alone"] = [
             (job(alone, *case), [job(_changed(alone, change), *case) for *_, change in RELIEFS]) for case in cases
         ]
@@ -300,11 +300,12 @@ def render(
 
         lines += ["", "### What binds all pages checked (P95 in seconds with one limit lifted)", ""]
         lines += [
-            "These rows assume a cut-off answer is endless: it fills the cap however small the group (only a lone "
-            "page under the wider cap can fit). The last column runs the other end, where every long page fits once "
-            "it is alone. Nothing measured says which is nearer.",
+            f"These rows assume {values['lanes']['lane1']['truncation_fits_split_share']:.0%} of lane 1's long pages "
+            "fit once their group is split; the rest fill the cap however small the group (only a lone page under "
+            "the wider cap can fit). The last column runs a milder case, where every long page fits once it is "
+            "alone. Nothing measured says which is nearer.",
             "",
-            f"| Case | As it is | {' | '.join(label for label, *_ in RELIEFS)} | Binding if endless "
+            f"| Case | As it is | {' | '.join(label for label, *_ in RELIEFS)} | Binding as assumed "
             "| Binding if long pages fit alone |",
             "|---|" + "---|" * (len(RELIEFS) + 3),
         ]
@@ -319,7 +320,8 @@ def render(
 
         lines += ["", "### The bundle's clock (seconds)", ""]
         lines += [
-            "| Case | Complete P50 | P90 | P95 | P99 | First page P95 | First page checked P95 "
+            "| Case | Complete P50 | P90 | P95 | P99 (slowest run where there are under 100) | First page P95 "
+            "| First page checked P95 "
             "| Pages visible P95, scanner cold "
             f"| Pages unfinished at {values['deadline_s']} s (mean) | Model cost per 1,000 pages "
             "| Complete P95, limiter never passing the quota | Complete P95, limiter holding `max_tokens` |",
