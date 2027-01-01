@@ -256,22 +256,31 @@ on recorded answers before any live run:
 2. For the same record: keep each field that passes provenance; if both pass with equal
    values, keep the earlier answer's word IDs and retain the other span as alternate
    evidence on the field (two readings of a date field are equal when each holds one full,
-   unambiguous date in the pack's order and no other number, and the dates match; anything else is
-   compared as text); if both pass with different values, keep both as a `conflict`
+   unambiguous date in the pack's order, the dates match and the other words are the same on both
+   sides: "am" and "pm" are two readings, and so, until a pack lists date labels, is a label on one
+   side only; anything else is compared as text); if both pass with different values, keep both as a `conflict`
    on the record. A conflict is shown to the expert with both provenances, is not citable
    until the expert resolves it, and the resolution is recorded as an event (ADR 0050).
    It is never silently resolved.
 3. A field that passed provenance is never dropped because a later answer lacked it.
 4. Records with different identity are both kept, even where their words overlap. The one exception
-   is a faulted reading of a row (incomplete, or with a field refused) whose every cited word is also
-   cited by a sound record of the same kind. It gives way to the sound record, in either order. Nothing
-   printed is lost, because the sound record cites all those words. It is kept if a field both give
-   shows two things (two dates; words of which neither set holds the other; the same words read two
-   ways), if it carries a conflict, or if more than one sound record would take it. The sound record
-   keeps both source answer IDs and any proven field it lacks, unless one of its own fields already
-   shows those words. Two sound records are never merged by shared words, and a fact the expert has
-   verified, edited or rejected is never changed. A reading that gave way does not come back if a second
-   sound record citing its words arrives later.
+   is a faulted reading (incomplete, or with a field refused) that gives way to a sound record, in
+   either order, when all of these hold; otherwise both are kept, because a visible extra costs less
+   than a lost fact:
+   - same kind and same occurrence (the row, line or clause), and every word it cites is cited by the
+     sound record;
+   - not every one of its words is also cited by two or more other records of its kind (a heading);
+   - no field both give differs: two dates, two yes-or-no answers, words of which neither set holds
+     the other, or the same words read two ways; and the two do not give two clinician roles;
+   - it does not both have every mandatory field proven and differ in an identity field;
+   - it carries no conflict, and only one sound record would take it;
+   - the faulted readings that sound record would take give no field two ways and no two roles.
+     Otherwise all of them are kept.
+   The sound record keeps all source answer IDs and any proven field it lacks, unless the field's
+   words overlap words it already shows; each faulted reading is compared with the record as joined
+   so far. Two sound records are never merged by shared words, and a fact the expert has verified,
+   edited or rejected is never changed. A reading that gave way does not come back if a second sound
+   record citing its words arrives later.
 5. Entry coverage never stands in for fact coverage. The current exception in the replace
    rule (`service.py` om:1429-1434) is removed.
 6. A refusal stands only if every answer refused the region.
