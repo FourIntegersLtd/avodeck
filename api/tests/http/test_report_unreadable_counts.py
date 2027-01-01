@@ -1,6 +1,7 @@
 """Slice F, WRONG-006: the "What I reviewed" appendix says how much the software could not read reliably, with the
-figures the screens show: the pages it listed no facts from (the bundle screen) and the entries in the group "Could
-not be read reliably" (the reading order). Each is compared here with what the owning slice's own endpoint answers.
+figures of the slices that own them: the pages it listed no facts from (compared with the bundle screen's endpoint) and
+the entries the sort could not read reliably (compared with its stored groups, page by page: no screen shows that count,
+because it would say why an unread page is listed, seventh review C.1).
 """
 
 from __future__ import annotations
@@ -171,17 +172,24 @@ async def built(client_for: ClientFor, worker_db: Database, w: World) -> list[st
     return [p["text"] for p in found.json()["paragraphs"]]
 
 
-async def screens(client_for: ClientFor, w: World) -> tuple[int, int, int]:
-    """What the screens show: pages not read properly, pages with nothing to list, entries not read reliably."""
-    client = await client_for(w.expert)
-    summary = await client.get(w.url("bundle/summary"))
-    piles = await client.get(w.url("entries"), params={"pile": "unreadable"})
-    assert (summary.status_code, piles.status_code) == (200, 200), (summary.text, piles.text)
+async def figures(client_for: ClientFor, admin: psycopg.Connection, w: World) -> tuple[int, int, int]:
+    """Pages not read properly and pages with nothing to list, as the bundle screen shows them, and the entries the sort
+    put with those not read reliably, without the pages set aside (taken out, replaced, or a confirmed copy)."""
+    summary = await (await client_for(w.expert)).get(w.url("bundle/summary"))
+    assert summary.status_code == 200, summary.text
     listed = summary.json()["no_facts"]
-    return len(listed["failed_pages"]), len(listed["empty_pages"]), piles.json()["counts"]["unreadable"]
+    row = admin.execute(
+        "select count(*) from app.entry_focus_scores s join app.record_entries e on e.id = s.entry_id"
+        " join app.pages p on p.id = e.page_id left join app.page_analysis a on a.page_id = p.id"
+        " where s.case_id = %s and s.band = 'unreadable' and not p.quarantined and p.superseded_by_page_id is null"
+        " and not (p.duplicate_of_page_id is not null and a.duplicate_status = 'confirmed')",
+        (w.case,),
+    ).fetchone()
+    assert row is not None
+    return len(listed["failed_pages"]), len(listed["empty_pages"]), row[0]
 
 
-async def test_the_report_gives_the_same_figures_as_the_bundle_and_the_reading_order(
+async def test_the_report_gives_the_same_figures_as_the_bundle_and_the_sort(
     client_for: ClientFor, worker_db: Database, seed: Seed, admin: psycopg.Connection, world: World
 ) -> None:
     b = Bundle(seed, admin, world)
@@ -232,7 +240,7 @@ async def test_the_report_gives_the_same_figures_as_the_bundle_and_the_reading_o
     assert [b.entry(version, p) for p in aside] == ["unreadable"] * 3
     add_entry(admin, world.case, written, 9)  # never sorted: in no group, and the report says so apart
 
-    assert await screens(client_for, world) == (10, 4, 4)
+    assert await figures(client_for, admin, world) == (10, 4, 4)
     said = await built(client_for, worker_db, world)
 
     pages = (
@@ -240,7 +248,7 @@ async def test_the_report_gives_the_same_figures_as_the_bundle_and_the_reading_o
         " 4 pages."
     )
     entries = (
-        'Avodeck\'s group "Could not be read reliably" holds 4 entries: each is on a page that is handwritten or was'
+        "Avodeck could not read 4 entries reliably: each is on a page that is handwritten or was"
         " hard for Avodeck to read. The searches may have missed words there."
     )
     about = (
@@ -265,9 +273,9 @@ async def test_before_the_records_are_sorted_nothing_is_said_of_the_entries(
     add_entry(admin, world.case, b.page("ocr_failed", unreadable=True), 1)
 
     said = await built(client_for, worker_db, world)
-    assert await screens(client_for, world) == (1, 0, 0)
+    assert await figures(client_for, admin, world) == (1, 0, 0)
     assert "Avodeck listed no facts from 1 page because it could not read it properly." in said
-    assert "Could not be read reliably" not in " ".join(said)
+    assert "reliably" not in " ".join(said)
 
 
 async def test_every_kind_of_page_is_counted_as_the_bundle_screen_counts_it(

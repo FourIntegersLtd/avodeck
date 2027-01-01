@@ -12,6 +12,8 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import shutil
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -131,6 +133,72 @@ def unpack_file(path: str, filename: str, limits: convert.Limits, out_dir: str) 
             )
         )
     return UnpackedFiles(found.media_type, pdf_path, members, found.exhibit)
+
+
+UNREADABLE_ARCHIVE = "Unreadable-Archive"
+
+
+def archive_refusal(source: bytes | str, limits: convert.Limits) -> str | None:
+    """Why a zip (its bytes, or a path) must not be opened, as a code: it has a locked entry, it unpacks past the
+    limits the scanner and the pipeline hold to, or it breaks the reader. Read from its directory only. None when it
+    may be opened (or is not a zip at all, which is kept as an exhibit)."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(source) if isinstance(source, bytes) else source) as z:
+            infos = [i for i in z.infolist() if not i.is_dir()]
+    except zipfile.BadZipFile:
+        return None
+    except MemoryError:
+        raise
+    except Exception:  # noqa: BLE001 - an archive we cannot read is not opened, and the job goes on
+        return UNREADABLE_ARCHIVE
+    if any(i.flag_bits & 0x1 for i in infos):
+        return "Encrypted-Archive"
+    if len(infos) > limits.max_members or sum(i.file_size for i in infos) > limits.max_bytes:
+        return "Archive-Over-Limits"
+    return None
+
+
+def zip_listing(path: str, limits: convert.Limits) -> tuple[str | None, list[tuple[int, str, int]]]:
+    """(why not to open it, its files as (directory index, name, size) in archive order) of the zip at `path`. Every
+    file is read through once, a block at a time, so none fails after some are stored. A damaged zip gives
+    ("damaged", []) and is kept whole; any other failure refuses it."""
+    refusal = archive_refusal(path, limits)
+    if refusal:
+        return refusal, []
+    try:
+        with zipfile.ZipFile(path) as z:
+            found = []
+            for index, info in enumerate(z.infolist()):
+                if info.is_dir() or info.filename.startswith("__MACOSX/"):
+                    continue
+                with z.open(info) as member:
+                    while member.read(1024 * 1024):
+                        pass
+                found.append((index, info.filename, info.file_size))
+            return None, found
+    except zipfile.BadZipFile:
+        return "damaged", []
+    except MemoryError:
+        raise
+    except Exception:  # noqa: BLE001 - as in `archive_refusal`
+        return UNREADABLE_ARCHIVE, []
+
+
+def zip_member(path: str, index: int) -> bytes:
+    """One file of a zip `zip_listing` has read through."""
+    with zipfile.ZipFile(path) as z:
+        return z.read(z.infolist()[index])
+
+
+def zip_member_to(path: str, index: int, out: str) -> None:
+    """`zip_member` written to the file at `out` a block at a time: for one too big to hold."""
+    with zipfile.ZipFile(path) as z, z.open(z.infolist()[index]) as member, open(out, "wb") as target:
+        shutil.copyfileobj(member, target, 1024 * 1024)
+
+
+def unpack_at(path: str, filename: str, limits: convert.Limits) -> convert.Unpacked:
+    """`unpack` of the file at `path`, read in the child so the caller never holds a second copy of it."""
+    return convert.unpack(Path(path).read_bytes(), filename, limits)
 
 
 def text_layer(page_pdf: bytes) -> OcrPage | None:

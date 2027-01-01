@@ -73,3 +73,10 @@ always_show:
 
 unreadable:
   min_ocr_confidence: 0.5
+
+priority_levels:
+  - [{grade: clear}]
+  - [{strength: strong}]
+  - [{route: rules}, {route: ai_read}]
+  - [{strength: moderate}, {grade: may}, {route: codes}]
+  - [{strength: weak}]

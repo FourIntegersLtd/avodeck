@@ -15,7 +15,8 @@ against it afterwards: that is the backstop for lengths and ranges) in which
 
 - every object is closed and requires all its properties; a property that was optional also accepts `null`, so
   the model is not forced to invent a value (a map with a schema for its values keeps `additionalProperties` as
-  it is: strict mode will refuse it and `LiveAnthropic` then sends the task's own schema);
+  it is: strict mode will refuse it and `LiveAnthropic` then sends the task's own schema). `from_strict` leaves
+  such a `null` out of the answer again, unless the task's own schema takes it;
 - the unsupported constraints are dropped;
 - a conditional shape `allOf: [{if: {kind: {const: K}}, then: {properties: ...}}]` becomes an `anyOf` with one
   branch per condition, the condition's property narrowed to that value (plus one branch with the base shape
@@ -89,9 +90,7 @@ class StrictCounts:
 
     @property
     def within_limits(self) -> bool:
-        return (
-            self.union_parameters <= MAX_UNION_PARAMETERS and self.optional_parameters <= MAX_OPTIONAL_PARAMETERS
-        )
+        return self.union_parameters <= MAX_UNION_PARAMETERS and self.optional_parameters <= MAX_OPTIONAL_PARAMETERS
 
 
 def strict_limits(schema: Mapping[str, Any]) -> StrictCounts:
@@ -119,9 +118,9 @@ def _children(node: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [child for child in found if isinstance(child, dict)]
 
 
-# Where `flat_nulls` changed a property: how to read it back. Never sent. `drop`: it was optional, so "not given"
-# leaves it out (else it is `null`). `type`: what it was before it became text; None when it kept its null union.
-# `open`: it was not a closed list, so "null" written as text can only mean not given.
+# Where a property was changed so that it can say "not given": how to read it back. Never sent. `drop`: it was
+# optional, so "not given" leaves it out (else it is `null`). `type`: what it was before it became text; None when
+# it has a null union. `open`: it was not a closed list, so "null" written as text can only mean not given.
 _FLAT = "x-flat"
 # Sent with each flattened property: nothing else says what "" means, and prompts say "leave it null".
 _ABSENT = "An empty string means the page does not give it."
@@ -129,8 +128,15 @@ _ABSENT = "An empty string means the page does not give it."
 
 def strict_schema(schema: Mapping[str, Any], *, flat_nulls: bool = False) -> dict[str, Any]:
     """`schema` in strict-mode form; see the module note. The given schema is not changed."""
-    made = _schema(copy.deepcopy(dict(schema)), root=True, flat=flat_nulls)
-    return _unmarked(made) if flat_nulls else made
+    made: dict[str, Any] = _unmarked(_schema(copy.deepcopy(dict(schema)), root=True, flat=flat_nulls))
+    return made
+
+
+def from_strict(answer: Any, schema: Mapping[str, Any]) -> Any:
+    """An `answer` to `strict_schema(schema)` in `schema`'s own shape: a `null` written for an optional property
+    that does not take one is left out. Anything else is passed on as it is; the given answer is not changed."""
+    marked = _schema(copy.deepcopy(dict(schema)), root=True)
+    return _restore(answer, marked, marked)
 
 
 def from_flat(answer: Any, schema: Mapping[str, Any]) -> Any:
@@ -231,6 +237,15 @@ def _takes_null(node: Mapping[str, Any]) -> bool:
     return isinstance(kind, list) and "null" in kind
 
 
+def _accepts_null(node: Mapping[str, Any]) -> bool:
+    """Whether the task's own schema takes `null` here. A `$ref` counts as not: left out means the same."""
+    if "$ref" in node or ("enum" in node and None not in node["enum"]) or node.get("const") is not None:
+        return False
+    if "anyOf" in node:
+        return any(isinstance(branch, dict) and _accepts_null(branch) for branch in node["anyOf"])
+    return "type" not in node or node["type"] == "null" or _takes_null(node)
+
+
 def _unmarked(node: Any) -> Any:
     if isinstance(node, dict):
         return {key: _unmarked(value) for key, value in node.items() if key != _FLAT}
@@ -267,8 +282,9 @@ def _schema(node: dict[str, Any], root: bool = False, flat: bool = False) -> dic
                 mark = {"drop": name in optional, "type": made[1], "open": "enum" not in value}
                 properties[name] = {**made[0], "description": said, _FLAT: mark}
             elif name in optional:
+                added = flat or not _accepts_null(value)
                 properties[name] = _nullable(value)
-                if flat:
+                if added:
                     properties[name][_FLAT] = {"drop": True, "type": None}
         node["required"] = list(properties)
     return node

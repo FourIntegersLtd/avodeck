@@ -35,7 +35,7 @@ class ModelRequest:
     context: Mapping[str, Any] = field(repr=False)
     text: str = field(repr=False)
     schema: Mapping[str, Any] = field(repr=False)
-    temperature: float = 0.0
+    temperature: float | None = 0.0  # None: not sent, as for a lane (Haiku 5.5 refuses any value but 1)
     max_tokens: int = 4096
     task_id: str | None = None
     subject: str | None = None
@@ -49,7 +49,7 @@ class ModelResponse:
     output: dict[str, Any] = field(repr=False)
     input_tokens: int
     output_tokens: int
-    model_id: str | None = None  # the model that answered, when not the one asked for (an overflow model, ADR 0036)
+    model_id: str | None = None  # the model that answered, when not the one asked for
 
 
 _SAFE_FIELD = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")

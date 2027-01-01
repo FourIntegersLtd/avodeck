@@ -224,11 +224,13 @@ def test_vectors_survive_storage_and_a_changed_text_has_none(tmp_path: Path) -> 
 def recorded_answers(folder: Path, prompt_version: str, *word_ids: str) -> None:
     """Made by hand for this test: the answer about two rows of the twin."""
     (folder / "ai_read").mkdir()
-    entries = [
-        {"entry": "e1", "grade": "clear", "reason": "zz_visit", "word_ids": list(word_ids)},
-        {"entry": "e2", "grade": "none", "reason": None, "word_ids": []},
+    spans = [{"from": word_ids[0], "to": word_ids[-1]}]
+    link = {"issue": "i1", "grade": "clear", "reason": "zz_visit", "spans": spans}
+    results = [
+        {"entry": "e1", "issue_results": [link]},
+        {"entry": "e2", "issue_results": [{"issue": "i1", "grade": "none"}]},
     ]
-    batches = [{"rows": ["zza-p07", "zza-p09"], "answer": {"entries": entries}}]
+    batches = [{"rows": ["zza-p07", "zza-p09"], "answer": {"results": results}}]
     (folder / "ai_read" / "zz_alpha_topic.json").write_text(
         json.dumps({"model_id": "zz", "prompt_version": prompt_version, "batches": batches})
     )

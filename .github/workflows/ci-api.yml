@@ -194,7 +194,7 @@ jobs:
     needs: decide
     if: needs.decide.outputs.tests == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 90  # red-then-green replays every feat in the pull request, about a minute each, after the tests
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }

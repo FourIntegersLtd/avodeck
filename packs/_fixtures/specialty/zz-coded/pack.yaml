@@ -2,5 +2,5 @@
 extends: zz-specialty
 code: zz-coded
 name: Test specialty with codes
-version: 0.0.1
+version: 0.0.2
 profession: therapist

@@ -3,11 +3,12 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type SelectHTMLAttributes } from "react";
 import { useSearchParams } from "react-router-dom";
 import { hasMessage, humanise, t } from "../../foundation/i18n";
-import { DEFAULT_LOCALE, formatDay, parseDay } from "../../foundation/i18n/dates";
+import { DEFAULT_LOCALE, formatDay, formatList, parseDay } from "../../foundation/i18n/dates";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
+import { errorMessage } from "../../foundation/lib/errors";
 import { screenPath } from "../../foundation/lib/screens";
 import { useResource } from "../../foundation/lib/useResource";
-import { api, unwrap } from "../../foundation/platform-client";
+import { api, ApiError, unwrap } from "../../foundation/platform-client";
 import { LinkButton } from "../../foundation/ui";
 import { w } from "./words";
 import { useOnCaseChange } from "../../foundation/lib/sse";
@@ -125,4 +126,31 @@ export function ChooseFile({ caseId }: { caseId: string }) {
       )}
     </div>
   );
+}
+
+const PAGE_REASONS = {
+  processing_incomplete: "sign.refused.processing_incomplete",
+  failed_page_cited: "sign.refused.failed_page_cited",
+  region_undecided: "sign.refused.region_undecided",
+  open_conflict: "sign.refused.open_conflict",
+  open_duplicate: "sign.refused.open_duplicate",
+  open_incomplete: "sign.refused.open_incomplete",
+  late_facts_unacknowledged: "sign.refused.late_facts_unacknowledged",
+} as const;
+type PageRefusal = { code: keyof typeof PAGE_REASONS; pages: number[] };
+
+// These can need the citation taken out, which neither screen can do to a saved change or answer.
+const MAY_NEED_HELP = new Set<string>(["failed_page_cited", "open_conflict"]);
+
+/** The lines to show when signing is refused: for `not_signable`, which pages and what to do about each. */
+export function signRefusal(error: unknown, errors: Record<string, string>, locale: string): string[] {
+  if (!(error instanceof ApiError) || error.code !== "not_signable") {
+    const said = errorMessage(error, errors);
+    return error instanceof ApiError && error.code === "citation_problems" ? [said, w("sign.refused.help")] : [said];
+  }
+  const found = (Array.isArray(error.extra.open) ? (error.extra.open as PageRefusal[]) : [])
+    .filter((i) => i.code in PAGE_REASONS && i.pages.length > 0);
+  const why = found.map((i) => w(PAGE_REASONS[i.code], { count: i.pages.length, pages: formatList(i.pages, locale) }));
+  const help = found.some((i) => MAY_NEED_HELP.has(i.code)) ? [w("sign.refused.help")] : [];
+  return [w("sign.refused"), ...(why.length ? why : [w("sign.refused.pages")]), ...help];
 }

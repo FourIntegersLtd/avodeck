@@ -390,7 +390,7 @@
 .rd-searches, .rd-opened-why { margin-bottom: 16px; font-size: 17px; }
 .rd-searches h2, .rd-opened-why h2 { margin: 0 0 8px; font-size: 20px; }
 .rd-searches ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.rd-pile-entry__core { margin: 8px 0 0; font-weight: 700; color: var(--green-dark); }
+.rd-pile-entry__where { margin: 4px 0 0; color: var(--slate); }
 .rd-pile-entry__why { margin-top: 8px; }
 .rd-pile-entry__why ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .rd-pile-entry__why p { margin: 4px 0 0; color: var(--ink-soft); }
@@ -400,10 +400,6 @@
 .rd-pile-list .rd-pile-entry__why ul { display: flex; flex-wrap: wrap; gap: 4px 0; }
 .rd-pile-list .rd-pile-entry__why li:not(:last-child)::after { content: ";"; margin-right: 8px; }
 .rd-pile-list .rd-pile-entry__why ul + p { flex-basis: 100%; }
-.rd-part { margin-bottom: 32px; }
-.rd-part h3 { margin: 0 0 8px; }
-.rd-part > p { margin: 0 0 12px; }
-.rd-part--full .rd-pile-entry { border-left: 6px solid var(--green); }
 .rd-spot { margin-bottom: 32px; padding-bottom: 24px; border-bottom: 1px solid var(--line); }
 .rd-spot__progress { font-weight: 700; }
 .rd-spot__words { margin: 16px 0; display: grid; gap: 12px; justify-items: start; }
@@ -492,3 +488,14 @@
 @media (max-width: 900px) {
   .rd-tabs, .rd-side .rd-card .rd-actions:not(.rd-actions--quiet) { position: static; }
 }
+
+/* Page states and the expert's record of them (ADR 0050). */
+.rd-open { display: grid; gap: var(--space-2); justify-items: start; padding: var(--space-3); border: 1px solid var(--line); border-radius: 16px; }
+.rd-open p, .rd-open h2, .rd-counts { margin: 0; }
+.rd-open__why { font-weight: 700; }
+.rd-open__choices { display: grid; gap: var(--space-2); justify-items: start; }
+.rd-open textarea { width: min(100%, 420px); min-height: 96px; }
+.rd-open .av-button[aria-pressed="true"] { background: var(--green-tint); }
+.rd-counts { color: var(--ink-soft); }
+.rd-unsorted ul { display: flex; flex-wrap: wrap; gap: var(--space-2); max-height: 240px; overflow: auto; margin: 0; padding: 0; list-style: none; }
+.rd-unsorted a { display: inline-flex; align-items: center; min-height: 52px; padding: 0 var(--space-2); }

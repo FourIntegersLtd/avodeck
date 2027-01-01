@@ -20,6 +20,7 @@ import psycopg
 
 from tests.support.case_rows import SEEDERS, CaseWorld
 from tests.support.isolation_seal import seal_tenant
+from tests.support.page_versions import version_page
 from tests.support.seed import Seed
 
 ORG_ROLES = ("owner", "admin", "expert", "assistant", "viewer")
@@ -121,6 +122,10 @@ KINDS_SOUGHT: dict[str, str] = {
     "focus_issue": "select id from app.focus_issues where case_id = %(case)s limit 1",
     "focus_term": "select id from app.focus_terms where case_id = %(case)s limit 1",
     "clip": "select id from app.clips where case_id = %(case)s limit 1",
+    "region": "select r.id from app.page_regions r join app.pages p on p.id = r.page_id"
+    f" where p.bundle_id = {_bundle(uuid.UUID(int=0))} and p.bundle_page_no = 1 limit 1",
+    "source_version": "select v.id from app.page_source_versions v join app.pages p on p.id = v.page_id"
+    " where v.case_id = %(case)s and v.superseded_at is null and p.bundle_page_no = 1",
     "entry": f"select id from app.record_entries where bundle_id = {_bundle(uuid.UUID(int=0))} order by created_at limit 1",  # noqa: E501
 }
 
@@ -166,6 +171,22 @@ def build_tenant(admin: psycopg.Connection, seed: Seed, name: str) -> tuple[Tena
     world = CaseWorld(case, people["expert"], org)
     for seeder in SEEDERS:
         seeder(admin, seed, world)
+    # For the page-review routes (`features/reader/review_routes.py`): page 1 has a part with no fact.
+    page_one = admin.execute(
+        "select id from app.pages where bundle_id = (select bundle_id from app.cases where id = %s)"
+        " and bundle_page_no = 1",
+        (case,),
+    ).fetchone()[0]  # type: ignore[index]
+    admin.execute(  # a region names words of its own page
+        "insert into app.ocr_words (page_id, bundle_id, n, word_id, text, polygon, confidence, source)"
+        " select id, bundle_id, 1, 'w1', %s, array[0,0,1,0,1,1,0,1]::real[], 0.9, 'ocr' from app.pages where id = %s"
+        " on conflict do nothing",
+        (b"sealed", page_one),
+    )
+    admin.execute(
+        "insert into app.page_regions (page_id, word_ids, reason) values (%s, '{w1}', 'no_fact')", (page_one,)
+    )
+    version_page(admin, case, page_one)  # its picture has a version, as the pipeline leaves it
     # Walk the case to `active` as the state machine allows (draft -> processing -> active).
     for step in ("processing", "active"):
         try:
