@@ -51,7 +51,7 @@ async def ready(
     reads: Reads,  # noqa: F811
     storage: CaseFileStorage,  # noqa: F811
 ) -> World:
-    """A report ready to sign: every page read, as today's check sees it."""
+    """A report ready to sign: every page read."""
     await make_ready(seed, admin, aconn, world, reads, read_all=True, body=CLEAN)
     await store_signature(storage, admin, world)
     return world
@@ -144,7 +144,7 @@ async def test_one_open_obligation_blocks_with_its_page_and_count(
     ledger(admin, ready)
     owe(admin, ready, ready.pages[2])
     run = await checked(steps)
-    assert failures(run) == {KEY}  # today's check passes: the stricter wins
+    assert failures(run) == {KEY}
     result = found(run)
     assert result is not None and result["count"] == 1
     assert result["fixes"] == [{"screen": "S09", "item": "3"}]
