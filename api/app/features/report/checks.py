@@ -33,7 +33,7 @@ from app.core.contracts.facts import Fact, citable_facts
 from app.core.contracts.findings import undecided_finding_ids
 from app.core.contracts.reading import PageReadLog, served_page_ids
 from app.core.contracts.record_entries import entries_for_case, entries_unread_pages
-from app.core.contracts.review_obligations import ledger_state
+from app.core.contracts.review_obligations import ledger_state, open_obligations
 from app.core.contracts.step_meters import answered_count
 from app.core.contracts.wording_lock import hold_for_a_check
 from app.core.crypto import CaseCrypto
@@ -620,8 +620,9 @@ async def _obligations_read(i: Reading, r: Result) -> Result:
     if not await ledger_state(i.conn, i.case_id):
         r.outcome, r.code = "not_run", "still_checking"
         return r
-    r.outcome, r.code = "not_run", "still_checking"
-    return r
+    # Page numbers only: nothing else about a page the expert has not read (seventh review C.3). Places are made one
+    # for each page, however many obligations it has.
+    return r.failing([fix("S09", o.page_no) for o in await open_obligations(i.conn, i.case_id)])
 
 
 def _clip_place(item: dict[str, Any]) -> dict[str, str]:

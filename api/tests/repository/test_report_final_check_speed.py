@@ -40,6 +40,7 @@ from tests.repository.test_report_sign_current import Answering, aconn, storage,
 from tests.support.ai import cell
 from tests.support.db import scope_for
 from tests.support.packs import BOTH
+from tests.support.page_versions import served
 from tests.support.report_big_case import analyze, fill_big_case
 from tests.support.seed import Seed
 
@@ -171,10 +172,7 @@ async def checked(
         " from unnest(%s::uuid[]) p",
         (w.case, w.expert, w.pages),
     )
-    admin.execute(
-        "insert into app.page_pictures_served (page_id, person_id) select p, %s from unnest(%s::uuid[]) p",
-        (w.expert, every),
-    )
+    served(admin, every, w.expert)
     set_choice(admin, w.case, w.expert, focused)
     if focused:
         rows = admin.execute(

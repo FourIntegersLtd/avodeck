@@ -14,6 +14,7 @@ import psycopg
 
 from tests.support.contracts import add_fact, add_question, add_report_version
 from tests.support.focus import add_focus_issue, add_focus_term, add_focus_version
+from tests.support.page_versions import served
 from tests.support.seed import Seed
 
 
@@ -370,10 +371,6 @@ def _reader_logs(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[st
     admin.execute(
         "insert into app.page_changes (page_id, person_id, field, new_value)"
         " values (%s, %s, 'needs_clearer_copy', 'x')",
-        (page, w.expert),
-    )
-    admin.execute(
-        "insert into app.page_pictures_served (page_id, person_id) values (%s, %s)",
         (page, w.expert),
     )
     admin.execute(
@@ -763,14 +760,14 @@ def _after_serving_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -
 
 
 def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[str, int]:
-    """Slice A's page versions, obligations, ledger and AI runs (migrations 0168-0170, 0183, 0184): one obligation
+    """Slice A's page versions, obligations, ledger and AI runs (migrations 0180 to 0184, 0250): one obligation
     carried to a second (with its transfer and disposition), and a run with an event and an answer given twice."""
     page = seed.page(w.case, seed.document(w.case), 980)
 
     def one(query: str, *params: object) -> uuid.UUID:
         row = admin.execute(query, params).fetchone()
         assert row is not None
-        return row[0]
+        return uuid.UUID(str(row[0]))
 
     source = one(
         "insert into app.page_source_versions (case_id, page_id, source_event) values (%s, %s, 'zz:1') returning id",
@@ -785,6 +782,7 @@ def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> di
         source,
         bytes(32),
     )
+    served(admin, [page], w.expert)  # a receipt on that version (0250)
     run = one(
         "insert into app.focus_runs (case_id, focus_version_id, model_id, prompt_version, prompt_hash, pack_versions,"
         " max_output_tokens, batch_settings, config_hash) select %s, id, 'zz', '1', 'zz', '{}', 1, '{}', 'zz'"
@@ -848,6 +846,7 @@ def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> di
         "pages": 1,
         "jobs": 1,
         "page_source_versions": 1,
+        "page_pictures_served": 1,
         "page_text_versions": 1,
         "page_review_obligations": 2,
         "page_review_obligation_transfers": 1,

@@ -6,7 +6,7 @@
 --   answer about the same entry points back at it (`supersedes_id`), and the old row is not touched.
 -- * All three are append-only; only the purge of a deleted case removes rows (P1a's trigger function).
 -- * Entries are deleted when a page is extracted again, so `entry_id` has no foreign key.
--- * The purge order is spliced in by a later 9000-range migration (P1c): results, events, runs, after obligations.
+-- * The purge of a deleted case removes them in the order of 9030: results, events, runs, after the obligations.
 
 set role app_migrator;
 set lock_timeout = '3s';
@@ -108,11 +108,11 @@ grant select on app.focus_runs, app.focus_run_events, app.focus_run_results to a
 grant insert on app.focus_runs, app.focus_run_events, app.focus_run_results to app_worker;
 
 create policy focus_runs_view on app.focus_runs for select to app_api
-  using (case_id in (select app.accessible_case_ids('case.view')));
+  using (case_id in (select app.accessible_case_ids('case.view_content')));
 create policy focus_runs_job on app.focus_runs to app_worker
   using (case_id = app.current_job_case_id()) with check (case_id = app.current_job_case_id());
 create policy focus_run_events_view on app.focus_run_events for select to app_api
-  using (case_id in (select app.accessible_case_ids('case.view')));
+  using (case_id in (select app.accessible_case_ids('case.view_content')));
 create policy focus_run_events_job on app.focus_run_events to app_worker
   using (case_id = app.current_job_case_id()) with check (case_id = app.current_job_case_id());
 -- Grades and word ids, as in `focus_ai_reads`: content.

@@ -9,10 +9,13 @@ import psycopg
 import pytest
 from psycopg import sql
 
-from app.core.contracts.review_obligations import ledger_state
+from app.core.contracts.review_obligations import OpenObligation, ledger_state, open_obligations
 from app.core.db import Database
+from tests.repository.test_pipeline_review_ledger import h, read, storage  # noqa: F401 - fixtures
+from tests.repository.test_pipeline_support import Harness
 from tests.support.case_rows import CaseWorld, fill_every_case_table
 from tests.support.db import scope_for
+from tests.support.review_rows import add_read, new_page_version, owe
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -145,3 +148,128 @@ async def test_the_api_reads_the_review_tables_of_a_case_the_person_can_see_and_
 
     assert await seen(expert) == dict.fromkeys(REVIEW_TABLES, True)
     assert await seen(stranger) == dict.fromkeys(REVIEW_TABLES, False)
+
+
+# A run's own end ------------------------------------------------------------------------------------------------
+
+
+async def test_the_job_that_reconciled_ends_after_it_and_does_not_count(
+    api_db: Database, admin: psycopg.Connection, seed: Seed, made: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    case, expert = made
+    ledger(admin, case)
+    job = seed.job(case, kind="process_bundle")
+    for status in ("running", "done"):
+        admin.execute("update app.jobs set status = %s where id = %s", (status, job))
+    admin.execute("update app.jobs set finished_at = now() where id = %s", (job,))
+    admin.execute("update app.case_review_ledgers set reconciled_job_id = %s where case_id = %s", (job, case))
+    assert await reconciled(api_db, case, expert) is True
+    finished_job(admin, seed, case, "process_pages")
+    assert await reconciled(api_db, case, expert) is False
+
+
+async def test_a_bundle_run_to_its_end_is_reconciled(api_db: Database, h: Harness) -> None:  # noqa: F811
+    await read(h)
+    assert await reconciled(api_db, h.case_id, h.expert) is True
+
+
+# The open obligations (ninth review 2.5, 3.4) --------------------------------------------------------------------
+
+
+async def open_for(api_db: Database, case: uuid.UUID, person: uuid.UUID) -> list[OpenObligation]:
+    async with api_db.request(scope_for(person)) as conn:
+        return await open_obligations(conn, case)
+
+
+async def test_each_way_an_obligation_stays_open_or_ends(
+    api_db: Database, admin: psycopg.Connection, seed: Seed
+) -> None:
+    expert, second, support, custodian = (seed.person() for _ in range(4))
+    org = seed.org(kind="team", members={expert: "owner", second: "expert"})
+    case = seed.case(org, expert, members={second: "co_expert"})
+    document = seed.document(case)
+    pages = {n: seed.page(case, document, n) for n in range(1, 10)}
+    versions = {n: new_page_version(admin, case, page) for n, page in pages.items()}
+
+    def owed(n: int) -> uuid.UUID:
+        return owe(admin, case, pages[n], versions[n])
+
+    untouched = owed(1)
+    satisfied = owed(2)
+    add_read(admin, case, pages[2], expert, versions[2])
+    by_others = owed(3)
+    for person in (second, support, custodian):  # a second blind-read role, support and a custodian end nothing
+        add_read(admin, case, pages[3], person, versions[3])
+    removed = owed(4)  # stays open here: removing a page has its own test
+    moved_from, moved_to = owed(5), owe(admin, case, pages[6], versions[6])
+    admin.execute(
+        "insert into app.page_review_obligation_transfers (case_id, from_obligation_id, to_obligation_id, kind)"
+        " values (%s, %s, %s, 'carried_to_new_version')",
+        (case, moved_from, moved_to),
+    )
+    admin.execute(
+        "insert into app.page_review_dispositions (obligation_id, case_id, kind) values (%s, %s, 'transferred')",
+        (moved_from, case),
+    )
+    legacy = owed(7)
+    add_read(admin, case, pages[7], expert, None)
+    read_before = versions[8]
+    add_read(admin, case, pages[8], expert, read_before)
+    versions[8] = new_page_version(admin, case, pages[8])
+    stale_read = owed(8)
+    other = seed.case(org, expert)
+    elsewhere = seed.page(other, seed.document(other), 1)
+    owe(admin, other, elsewhere, new_page_version(admin, other, elsewhere))
+
+    found = await open_for(api_db, case, expert)
+    assert [(o.obligation_id, o.page_no) for o in found] == [
+        (untouched, 1),
+        (by_others, 3),
+        (removed, 4),
+        (moved_to, 6),
+        (legacy, 7),
+        (stale_read, 8),
+    ]
+    assert satisfied not in {o.obligation_id for o in found}
+    first = found[0]
+    assert (first.page_id, first.source_version_id, first.origin, first.label_key) == (
+        pages[1],
+        versions[1],
+        "core",
+        "period",
+    )
+
+
+async def test_a_page_the_named_expert_removed_is_not_open(
+    api_db: Database, admin: psycopg.Connection, seed: Seed
+) -> None:
+    expert = seed.person()
+    case = seed.case(seed.org(members={expert: "owner"}), expert)
+    page = seed.page(case, seed.document(case), 1)
+    gone = owe(admin, case, page, new_page_version(admin, case, page))
+    assert [o.obligation_id for o in await open_for(api_db, case, expert)] == [gone]
+    seed.session(expert)
+    async with api_db.request(scope_for(expert)) as conn:
+        await conn.execute(
+            "insert into app.page_review_dispositions (obligation_id, case_id, kind, by_person_id)"
+            " values (%s, %s, 'page_removed', %s)",
+            (gone, case, expert),
+        )
+    assert await open_for(api_db, case, expert) == []
+
+
+async def test_a_read_made_before_the_person_was_the_named_expert_ends_nothing(
+    api_db: Database, admin: psycopg.Connection, seed: Seed
+) -> None:
+    """It does not count for citing, so the obligation is still theirs to end."""
+    first, second = seed.person(), seed.person()
+    case = seed.case(seed.org(kind="team", members={first: "owner", second: "expert"}), first)
+    seed.case_member(case, second, "co_expert", added_by=first)
+    page = seed.page(case, seed.document(case), 1)
+    version = new_page_version(admin, case, page)
+    owed = owe(admin, case, page, version)
+    add_read(admin, case, page, second, version)
+    admin.execute("update app.cases set named_expert_id = %s where id = %s", (second, case))
+    assert [o.obligation_id for o in await open_for(api_db, case, second)] == [owed]
+    add_read(admin, case, page, second, version)
+    assert await open_for(api_db, case, second) == []
