@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import json
 import re
 import uuid
 from collections import Counter
@@ -59,7 +60,7 @@ pytestmark = pytest.mark.anyio
 RETRIED = 113  # first answer cites a value not in its words, the second is right
 WRONG_TWICE = 702  # both answers are wrong: the page needs a person
 STRUCK = 463  # an answer cites crossed-out words
-NO_FACTS = 9  # plenty of OCR words; the recorded answer already finds nothing on it
+NO_FACTS = 9  # plenty of OCR words; `recordings` empties its answer, as if the model had found nothing
 
 
 @pytest.fixture
@@ -73,7 +74,13 @@ async def storage(auth_env: dict[str, str]) -> AsyncIterator[CaseFileStorage]:
 
 @pytest.fixture
 def recordings(tmp_path: Path) -> FixtureStore:
-    return rekeyed_store(tmp_path / "recordings", subset_document(), subset_page_bytes())
+    store = rekeyed_store(tmp_path / "recordings", subset_document(), subset_page_bytes())
+    answer = tmp_path / "recordings" / "answer" / f"t07b-records-p{NO_FACTS:04d}.json"
+    recorded = json.loads(answer.read_text())
+    for given in recorded["response"]["responses"]:
+        given["output"].update(facts=[], entries=[])
+    answer.write_text(json.dumps(recorded))
+    return store
 
 
 async def _open(
