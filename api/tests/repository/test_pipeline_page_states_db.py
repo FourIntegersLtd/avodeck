@@ -402,7 +402,6 @@ def test_another_persons_read_does_not_make_a_fact_late(
     add_word(admin, case, page)
     admin.execute("update app.cases set processing_state = 'extracting' where id = %s", (case,))
     helper = seed.person()
-    seed.membership(world["org"], helper, "member")
     admin.execute("insert into app.case_members (case_id, person_id, role) values (%s, %s, 'assistant')", (case, helper))
     _read(admin, case, page, helper)
     with worker(worker_dsn, case) as conn:
