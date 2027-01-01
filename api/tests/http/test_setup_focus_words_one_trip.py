@@ -73,15 +73,15 @@ async def test_many_words_are_stored_in_one_turn_in_pack_order(
 ) -> None:
     issue = add_focus_issue(admin, world["case"], text=WORDING)
     first = [f"word {n:02d}" for n in range(30, 0, -1)]  # not in alphabetical order
-    pack = pack_of(("topic_a", first), ("topic_b", ["Word 07", "last word"]))  # a word both have is the first topic's
+    pack = pack_of(("topic_a", first), ("topic_b", ["Word 07", "last word"]))  # a word both have is a row for each
     expected = [
-        (focus.pack_term_id(issue, word), word, topic, "pack", "suggested")
-        for topic, word in [*(("topic_a", w) for w in first), ("topic_b", "last word")]
+        (focus.pack_term_id(issue, topic, word), word, topic, "pack", "suggested")
+        for topic, word in [*(("topic_a", w) for w in first), ("topic_b", "Word 07"), ("topic_b", "last word")]
     ]
-    assert await store(api_db, turns, world, issue, pack) == (31, 1)  # it was one turn a word
+    assert await store(api_db, turns, world, issue, pack) == (32, 1)  # it was one turn a word
     assert stored(admin, issue) == expected
     times = admin.execute("select count(distinct created_at) from app.focus_terms where issue_id = %s", (issue,))
-    assert times.fetchone() == (31,)  # the order is the time each word was stored, not a tie broken by id
+    assert times.fetchone() == (32,)  # the order is the time each word was stored, not a tie broken by id
 
     assert await store(api_db, turns, world, issue, pack) == (0, 1)  # all there: nothing new, nothing changed
     assert stored(admin, issue) == expected
@@ -116,7 +116,7 @@ async def test_ticking_a_word_the_pack_offers_costs_one_turn_more_than_ticking_y
         add_focus_term(admin, world["case"], uncovered, word, origin="expert", status="removed")
         for word in ("weight loss", "night sweats")
     )
-    offered = focus.pack_term_id(covered, TOPIC_WORDS[1])
+    offered = focus.pack_term_id(covered, TOPIC["key"], TOPIC_WORDS[1])
 
     async def tick(term: uuid.UUID, version: int) -> int:
         before = turns.count

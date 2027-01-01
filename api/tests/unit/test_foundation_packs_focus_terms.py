@@ -7,8 +7,8 @@ import copy
 import json
 from typing import Any
 
+import jsonschema_rs
 import pytest
-from jsonschema import Draft202012Validator
 
 from app.core.packs import focus_terms_of, load_library
 from app.features.setup.focus import pack_term_rows
@@ -32,14 +32,14 @@ FULL: dict[str, Any] = {
 
 
 def document(term: Any) -> dict[str, Any]:
-    doc = FIXTURE.raw("specialty", "focus_topics.yaml")
+    doc: dict[str, Any] = FIXTURE.raw("specialty", "focus_topics.yaml")
     doc["topics"][0]["terms"] = [term]
     return doc
 
 
 def errors(doc: dict[str, Any]) -> list[str]:
     schema = json.loads((LAUNCH_ROOT / "schema" / "focus_topics.schema.json").read_text())
-    return [e.message for e in Draft202012Validator(schema).iter_errors(doc)]
+    return [e.message for e in jsonschema_rs.Draft202012Validator(schema).iter_errors(doc)]
 
 
 def shared_rows() -> list[tuple[str, dict[str, Any]]]:

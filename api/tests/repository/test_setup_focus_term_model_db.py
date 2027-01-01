@@ -37,8 +37,9 @@ def case_issue(admin: psycopg.Connection, seed: Seed) -> tuple[uuid.UUID, uuid.U
 def insert(
     admin: psycopg.Connection, case: uuid.UUID, issue: uuid.UUID, word: str, topic: str | None = None, **extra: Any
 ) -> uuid.UUID:
+    term = uuid.UUID(str(extra.pop("id", uuid.uuid4())))
     row = {
-        "id": uuid.uuid4(),
+        "id": term,
         "case_id": case,
         "issue_id": issue,
         "term": word,
@@ -51,7 +52,7 @@ def insert(
     names = ", ".join(row)
     marks = ", ".join(["%s"] * len(row))
     admin.execute(f"insert into app.focus_terms ({names}) values ({marks})", list(row.values()))  # noqa: S608
-    return row["id"]  # type: ignore[return-value]
+    return term
 
 
 def attributes(admin: psycopg.Connection, term: uuid.UUID) -> tuple[Any, ...]:

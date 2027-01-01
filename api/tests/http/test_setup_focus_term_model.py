@@ -278,6 +278,8 @@ async def test_rewording_to_the_other_topic_of_a_ticked_word_keeps_the_word_sear
     assert (await confirm(client, world)).status_code == 200
     (term,) = snapshot(admin, world)
     assert (term["term"], term["pack_topic_key"], term["chosen"]) == ("zzshared", BETA, "ticked")
+    await reword(client, world, issue["id"], ONE)  # and back: the row an earlier reword took away
+    assert [r[2] for r in rows(admin, world, "zzshared")] == ["accepted", "removed"]
     await reword(client, world, issue["id"], "Whether nothing known was recognised")
     assert [r[2] for r in rows(admin, world, "zzshared")] == ["removed", "removed"]
 
