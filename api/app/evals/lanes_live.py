@@ -445,12 +445,20 @@ class CommittedClient:
         path = self.recordings / f"t07b-records-p{original:04d}.json"
         recorded = json.loads(path.read_text())["response"]["responses"][0]["output"] if path.is_file() else {}
 
+        said_by = {w: atoms(t) for w, t in words.items()}  # once a word: a dense page has thousands
+
         def runs(among: Sequence[str], value: str) -> list[str] | None:
             said = atoms(value)
+            if not said:
+                return None
             for i in range(len(among)):
-                for j in range(i + 1, len(among) + 1):
-                    if said and atoms(" ".join(words[w] for w in among[i:j])) == said:
-                        return list(among[i:j])
+                found: list[str] = []
+                for j in range(i, len(among)):
+                    found += said_by[among[j]]
+                    if len(found) >= len(said) or found != said[: len(found)]:
+                        break
+                if found == said:
+                    return list(among[i : j + 1])
             return None
 
         facts: list[dict[str, Any]] = []
