@@ -81,7 +81,7 @@ def test_another_strength_is_still_a_contradiction(dose: str) -> None:
 
 def test_a_count_of_the_pack_of_tablets_is_not_a_unit_of_strength() -> None:
     wanted = gold("Zzdrug 5mg 28 tablet", "Zzdrug 5mg 28 tablet", "prescription")
-    assert matched(got("prescription", drug="Zzdrug 5mg", dose="1 tablet"), wanted)
+    assert matched(got("prescription", drug="Zzdrug 5mg", dose="1 tablet", quantity="28 tablet"), wanted)
 
 
 # --- 5: the headline figures say they are strict, each with its lenient twin ----------------------------
