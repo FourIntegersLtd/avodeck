@@ -42,7 +42,7 @@ Statuses: not started, running, in review, merged, blocked.
 | P1h the paid run's command | `slice/0-lane-run` | foundation-owner | P1f, P1g | running |
 | P2s storage and page-state contract | `slice/a-page-state-contract` | pipeline-owner, foundation-owner for named files | none | merged into build/pipeline-v4 (PR 493) |
 | P2a one pass from scan to page files | `slice/a-streaming` | pipeline-owner, foundation-owner for named files | P2s | #494 second round of fixes (P2a-fixes-2.md) |
-| P2e pages read and extracted as they arrive | `slice/a-page-events` | pipeline-owner | P1f, P2a | not started |
+| P2e pages read and extracted as they arrive | `slice/a-page-events` | pipeline-owner | P1f, P2a | cloud session running on both open branches |
 | P2b reader states | `slice/b-page-states` | reader-owner | P2s | reviewed before its PR, fixes running (P2b-fixes.md) |
 | P2c report manifest | `slice/f-page-manifest` | report-owner | P2s, and step 1 of P2b | #496 open, reviewed, fixes running (P2c-fixes.md) |
 | P2d capacity simulation | `slice/0-capacity-sim` | foundation-owner | none | merged (PR 491) |
