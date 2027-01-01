@@ -34,9 +34,7 @@ PRICES = ["--price", "sonnet=3,15", "--price", "haiku=1,5", "--price-source", "m
 QUOTA = ("INPUT_TPM", "RPM", "CONCURRENCY", "BURST", "MAX_TOKENS_BATCH", "MAX_TOKENS_SWEEP", "MAX_TOKENS_RETRY",
          "MAX_RESERVATION", "MAX_IN_FLIGHT")  # fmt: skip
 LANE = {f"BEDROCK_LANE3_{name}": "100000" for name in QUOTA}
-ENV = cell_env(
-    BEDROCK_SONNET_MODEL_ID=SONNET, PIPELINE_LANES="true", BEDROCK_LANE3_MODEL_ID=HAIKU, **LANE, **AWS_KEYS
-)
+ENV = cell_env(BEDROCK_SONNET_MODEL_ID=SONNET, PIPELINE_LANES="true", BEDROCK_LANE3_MODEL_ID=HAIKU, **LANE, **AWS_KEYS)
 ARMS = (1, 3, 5, 10)
 
 Behaviour = Callable[[int, dict[str, Any]], "dict[str, Any] | None"]
