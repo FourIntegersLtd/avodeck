@@ -264,6 +264,14 @@ def test_a_name_is_not_lost_in_a_later_record_that_runs_a_row_together() -> None
         assert sorted(one_answer_at_a_time(*answers), key=repr) == sorted((sodium, potassium, row), key=repr)
 
 
+def test_a_complete_reading_whose_wider_value_the_sound_one_splits_is_kept() -> None:
+    wide = fact("prescription", (1, 2, 3), drug=("insulin", (1,)), dose=("10 12 units", (2, 3)))
+    split = fact(
+        "prescription", (1, 2, 3), drug=("insulin", (1,)), dose=("10", (2,)), quantity=("12 units", (3,)), answer="a2"
+    )
+    both_kept(replace(wide, field_refused=True), split)  # only its date was refused
+
+
 # --- one date written two ways -----------------------------------------------------------------------
 
 

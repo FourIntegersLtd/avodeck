@@ -169,17 +169,20 @@ def _faulted(fact: PointedFact) -> bool:
     return fact.incomplete or fact.field_refused
 
 
-def _told_apart(kind: str, name: str, poor: FieldValue, sound: FieldValue, date_of: DateOf, *, names: bool) -> bool:
+def _told_apart(
+    kind: str, name: str, poor: FieldValue, sound: FieldValue, date_of: DateOf, *, names: bool, complete: bool
+) -> bool:
     """Whether a field both give shows two things: two dates; two yes-or-no answers; words of which neither holds the
     other; one set of words read two ways; or, for a field that `names` the record, another value in only some of the
-    sound one's words, as one of two values run together has."""
+    sound one's words, as one of two values run together has, or in more of them from a `complete` reading, which may
+    be the right one."""
     first, second = (_normalised(kind, name, f.value, date_of) for f in (poor, sound))
     if isinstance(poor.value, bool) or isinstance(sound.value, bool):
         return first != second
     if isinstance(first, _Dated) and isinstance(second, _Dated) and (first == second or first.day != second.day):
         return first != second
     mine, theirs = set(poor.word_ids), set(sound.word_ids)
-    if names and mine < theirs and first != second:
+    if names and first != second and (mine < theirs or (theirs < mine and complete)):
         return True
     return not (mine <= theirs or theirs <= mine) or (mine == theirs and first != second)
 
@@ -201,6 +204,7 @@ def _takes(sound: PointedFact, poor: PointedFact, rules: Rules, date_of: DateOf)
                 sound.fields[n],
                 date_of,
                 names=n in rules.identity_fields.get(poor.kind, ()),
+                complete=not poor.incomplete,
             )
             for n in poor.fields.keys() & sound.fields.keys()
         )
