@@ -475,7 +475,12 @@ class _Run:
                 where = {i: o.occurrence_id for o in page.found for i in o.word_ids}
                 unusable = [_unusable(u, where, self.pack, self.rules) for u in answer.unknown]
                 right = [o for o in first if o.sound]  # the page answer had these: a made-up word is a fault beside it
-                beside = [u for u in unusable if any(_overlap(o, u) for o in right)]
+                made_up = [
+                    u
+                    for u, a in zip(unusable, answer.unknown, strict=True)
+                    if any(not a.word_ids.issuperset(cited) for _, cited in a.fields)
+                ]
+                beside = [u for u in made_up if any(_overlap(o, u) for o in right)]
                 _tally(tally, [u for u in unusable if u not in beside])
                 tally += beside
                 left = sweep_ask.still_open(put, answer, page.words, page.found, page.facts, self.pack, self.rules)
@@ -1089,9 +1094,14 @@ _ALL_WORDS = 10_000  # more than any fact cites, so the same words always outran
 
 def _told_apart(old: point.Offered, new: point.Offered) -> bool:
     """Whether a field both give cites different words. Not when the old one was refused and the new one stands: that
-    is the old fact put right."""
+    is the old fact put right. With a fault on either side, sharing some words (one unit after two values) is not
+    enough: one field must hold the other."""
+
+    def differ(a: frozenset[str], b: frozenset[str]) -> bool:
+        return not a & b if old.sound and new.sound else not (a <= b or b <= a)
+
     return any(
-        not (old.key[name] & new.key[name]) and (name in old.stands or name not in new.stands)
+        differ(old.key[name], new.key[name]) and (name in old.stands or name not in new.stands)
         for name in old.key.keys() & new.key.keys()
     )
 
@@ -1127,8 +1137,9 @@ def _with_key_of(kept: point.Offered, other: point.Offered) -> point.Offered:
 
 def _tally(tally: list[point.Offered], swept: Sequence[point.Offered]) -> None:
     """Counts the sweep's facts into `tally`, each fact once: one already counted (the nearest by `_overlap`) is
-    replaced by its newest reading, but a faulted reading never replaces a sound one."""
-    for new in swept:
+    replaced by its newest reading, but a faulted reading never replaces a sound one. The sound ones go first, so the
+    sweep's order cannot hide a fault."""
+    for new in sorted(swept, key=lambda o: not o.sound):
         near = [_overlap(old, new) for old in tally]
         if not any(near):
             tally.append(new)

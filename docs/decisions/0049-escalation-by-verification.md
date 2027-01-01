@@ -81,10 +81,13 @@ Checks (each is a configurable threshold with a code default):
   they are one fact when they cite the same words, or when they share the words of a field that names the
   fact (a mandatory one; its date only when it has no other) that was refused in neither. They are two when
   any field that tells facts apart (the naming ones and the pack's `identity_fields`, never another date)
-  cites different words in each, unless the first was refused there and the second is not. So a second
-  value is a second fact, whatever the kind. A faulted reading never replaces a sound one. A sweep answer
-  that cites a word the page does not have is offered and faulted, and counts beside a fact the page answer
-  already had right;
+  cites different words in each, unless the first was refused there and the second is not. Where either is
+  faulted, a shared word such as a unit does not make two values one: one citation must hold the other. So a
+  second value is a second fact, whatever the kind. The sweep's sound facts are counted before its faulted
+  ones, so its order changes nothing, and a faulted reading never replaces a sound one. A sweep answer with a
+  field that cites a word the page does not have is offered and faulted, and counts beside a fact the page
+  answer already had right. Known limits: a fact named only by its date, told twice with two printings of that
+  date, counts twice; a faulted fact that differs from a sound one only by its date is not counted;
 - coverage below the floor in `coverage.py` (unchanged). For the router, `no_facts` fails
   only when entries cover less than half the countable words or a sweep region is open. A region the
   sweep answered "no fact" counts as closed. So a page with no fact from the main call and every region
