@@ -91,8 +91,8 @@ def load_expected(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def score(found: Sequence[Fact], truth: Sequence[Fact], *, by_field: bool = False) -> Score:
-    pairs, missed, extra = match_facts(found, truth, by_field=by_field)
+def score(found: Sequence[Fact], truth: Sequence[Fact], *, by_field: bool = False, strict: bool = True) -> Score:
+    pairs, missed, extra = match_facts(found, truth, by_field=by_field, strict=strict)
     out = Score()
     by_kind: dict[str, Counts] = collections.defaultdict(Counts)
     by_lane: dict[str, Counts] = collections.defaultdict(Counts)

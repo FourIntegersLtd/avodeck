@@ -35,8 +35,9 @@ def value_or_quote(wanted: Mapping[str, Any]) -> list[tuple[str, ...]]:
 
 
 @functools.cache
-def _pack_fields() -> tuple[frozenset[str], dict[str, tuple[str, ...]]]:
-    """(names of date fields, each kind's mandatory fields), from the corpus's packs."""
+def _pack_fields() -> tuple[frozenset[str], dict[str, tuple[str, ...]], dict[str, tuple[str, ...]], frozenset[str]]:
+    """(names of date fields, each kind's mandatory fields, each kind's fields that name it, the kinds that take a
+    strength), from the corpus's packs."""
     from app.core.packs import default_library
     from app.evals.extraction_live import CODES  # imports this module
 
@@ -44,7 +45,10 @@ def _pack_fields() -> tuple[frozenset[str], dict[str, tuple[str, ...]]]:
     rules = pack.extraction_rules()
     dated = {name for k in pack.fact_kinds() for name, kind in k["fields"].items() if kind == "date"}
     dated |= {key.partition(".")[2] for key, shape in rules.span_shapes.items() if shape == "date_like"}
-    return frozenset(dated), {k: tuple(v) for k, v in rules.mandatory_fields.items()}
+    mandatory = {k: tuple(v) for k, v in rules.mandatory_fields.items()}
+    named = {k: tuple(n for n in v if rules.span_shapes.get(f"{k}.{n}") == "words") for k, v in mandatory.items()}
+    strengths = frozenset(str(k["key"]) for k in pack.fact_kinds() if _STRENGTH in k["fields"])
+    return frozenset(dated), mandatory, named, strengths
 
 
 def _figure(atom: str) -> bool:
@@ -61,18 +65,53 @@ def _needed(value: tuple[str, ...]) -> tuple[str, ...]:
     return value[: figures[-1] + 1 + unit]
 
 
+def _said(fact: Mapping[str, Any]) -> tuple[dict[str, collections.Counter[str]], list[Any]]:
+    """(the words of each field that is not a date or a yes/no, the printed dates)."""
+    dated = _pack_fields()[0]
+    have = {k: v for k, v in (fact.get("fields") or {}).items() if not isinstance(v, bool) and str(v or "").strip()}
+    said = {k: collections.Counter(_text(v)) for k, v in have.items() if k not in dated}
+    return said, [v for k, v in have.items() if k in dated]
+
+
+def _allowed(wanted: Mapping[str, Any], printed: Sequence[Any]) -> collections.Counter[str]:
+    """Every word the expected fact says, and the date the lane's fact was printed with."""
+    allowed: collections.Counter[str] = collections.Counter()
+    for text in (wanted.get("value"), wanted.get("quote"), *(wanted.get("fields") or {}).values(), *printed):
+        if isinstance(text, str | int | float) and not isinstance(text, bool):
+            allowed |= collections.Counter(_text(text))
+    return allowed
+
+
+def agrees(fact: Mapping[str, Any], wanted: Mapping[str, Any]) -> bool:
+    """The strict rule: no field that names or measures contradicts the expected text, and the expected test or
+    drug name is given."""
+    _, mandatory, named, strengths = _pack_fields()
+    kind = str(wanted["kind"])
+    said, printed = _said(fact)
+    allowed, value = _allowed(wanted, printed), _text(wanted.get("value"))
+    if any(said[name] - allowed for name in {*mandatory.get(kind, ()), *_MEASURES} & said.keys()):
+        return False
+    dose = _text((fact.get("fields") or {}).get(_STRENGTH))
+    if collections.Counter(dose) - allowed:  # instructions may say more; another strength may not
+        units = {after for before, after in zip(value, value[1:], strict=False) if _figure(before)}
+        if _figure(dose[0]) or units.intersection(dose):
+            return False
+    names = named.get(kind, ())
+    expected = [_text((wanted.get("fields") or {}).get(n)) for n in names]
+    if not any(expected) and kind in strengths:  # the name is what is printed before the strength
+        first = next((i for i, atom in enumerate(value) if _figure(atom)), None)
+        expected = [value[:1] if first is None else value[:first]]
+    given = sum((said[n] for n in names if n in said), collections.Counter())
+    return not any(collections.Counter(words) - given for words in expected)
+
+
 def split_fits(fact: Mapping[str, Any], wanted: Mapping[str, Any]) -> bool:
     """Whether a lane's fields, dates aside, say the expected fact: together they hold its value's words, and what
     names or measures it says nothing outside the expected value, printed words, own fields and printed date. Other
     fields (a range, a flag, a quantity, narrative) are not held against it, and count only when they are within."""
-    dated, mandatory = _pack_fields()
-    have = {k: v for k, v in (fact.get("fields") or {}).items() if not isinstance(v, bool) and str(v or "").strip()}
-    said = {k: collections.Counter(_text(v)) for k, v in have.items() if k not in dated}
-    allowed: collections.Counter[str] = collections.Counter()
-    printed = [v for k, v in have.items() if k in dated]
-    for text in (wanted.get("value"), wanted.get("quote"), *(wanted.get("fields") or {}).values(), *printed):
-        if isinstance(text, str | int | float) and not isinstance(text, bool):
-            allowed |= collections.Counter(_text(text))
+    mandatory = _pack_fields()[1]
+    said, printed = _said(fact)
+    allowed = _allowed(wanted, printed)
     value = _text(wanted.get("value"))
     figures = collections.Counter(a for a in value if _figure(a))
     names = {*mandatory.get(str(wanted["kind"]), ()), *_MEASURES}
@@ -91,13 +130,18 @@ def split_fits(fact: Mapping[str, Any], wanted: Mapping[str, Any]) -> bool:
 
 
 def match_facts(
-    found: Sequence[Mapping[str, Any]], truth: Sequence[Mapping[str, Any]], *, by_field: bool = False
+    found: Sequence[Mapping[str, Any]],
+    truth: Sequence[Mapping[str, Any]],
+    *,
+    by_field: bool = False,
+    strict: bool = True,
 ) -> tuple[list[tuple[Mapping[str, Any], Mapping[str, Any]]], list[Mapping[str, Any]], list[Mapping[str, Any]]]:
     """(matched pairs, missed truth, extra found): same page and kind, the found value equal to the
     expected value or to the words as printed, each expected fact once.
 
     `by_field` (a lane's facts): a fact's value there is every field's words joined, date and all, so one left
-    unmatched by its value may then be matched by its fields other than its dates, taken together (`split_fits`)."""
+    unmatched by its value may then be matched by its fields other than its dates, taken together (`split_fits`).
+    A lane's fact must also `agree` with the expected one unless `strict` is off (the lenient figure)."""
     index: dict[tuple[int, str, tuple[str, ...]], list[int]] = collections.defaultdict(list)
     for i, wanted in enumerate(truth):
         for text in value_or_quote(wanted):
@@ -106,9 +150,12 @@ def match_facts(
     pairs: list[tuple[Mapping[str, Any], Mapping[str, Any]]] = []
     extra: list[Mapping[str, Any]] = []
 
+    def holds(fact: Mapping[str, Any], i: int) -> bool:
+        return not (by_field and strict) or agrees(fact, truth[i])
+
     def take(fact: Mapping[str, Any], value: Any) -> bool:
         key = (int(fact["page"]), str(fact["kind"]), _text(value))
-        hit = next((i for i in index.get(key, []) if i not in used), None)
+        hit = next((i for i in index.get(key, []) if i not in used and holds(fact, i)), None)
         if hit is not None:
             used.add(hit)
             pairs.append((fact, truth[hit]))
@@ -120,7 +167,7 @@ def match_facts(
         at[int(wanted["page"]), str(wanted["kind"])].append(i)
     for fact in left:  # after every whole value, so fields never take what a value names
         here = at.get((int(fact["page"]), str(fact["kind"])), []) if by_field else []
-        hit = next((i for i in here if i not in used and split_fits(fact, truth[i])), None)
+        hit = next((i for i in here if i not in used and split_fits(fact, truth[i]) and holds(fact, i)), None)
         if hit is None:
             extra.append(fact)
         else:
