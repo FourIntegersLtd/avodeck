@@ -4,7 +4,7 @@ For the batch sizer (P4a) and the founder's benchmark. Counts, token numbers and
 
 ## What is stored
 
-Migration `0171`, written by the `read_focus_entries` job. A write that fails never fails the job.
+Migration `0183`, written by the `read_focus_entries` job. A write that fails never fails the job.
 
 `focus_job_marks`, one row per job (a rerun is a new job); each mark is written once:
 
