@@ -178,6 +178,42 @@ async def test_it_does_not_wait_for_a_run_that_the_hold_has_stopped(
     assert jobs_of(h, "reconcile_review") == [("reconcile_review", "done", None)]
 
 
+async def test_taken_off_hold_before_it_runs_it_waits_for_a_run_that_is_reading(
+    h: Harness,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await before_the_upgrade(h, monkeypatch)
+    hold(h)
+    await sweep(h)
+    h.admin.execute("update app.cases set on_hold = false where id = %s", (h.case_id,))
+
+    async def busy(*args: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(repo, "case_busy", busy)
+    await h.drain()
+    ((_, status, _code),) = jobs_of(h, "reconcile_review")
+    assert status not in ("done", "failed")
+    assert not trusted(h)
+
+
+async def test_one_paused_while_off_hold_does_not_stand_in_when_the_case_is_held_again(
+    h: Harness,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await before_the_upgrade(h, monkeypatch)
+    hold(h)
+    await sweep(h)
+    for status, why in (("running", None), ("paused", "busy_processing")):  # it ran while the case was off hold
+        h.admin.execute(
+            "update app.jobs set status = %s, error_code = %s where case_id = %s and kind = 'reconcile_review'",
+            (status, why, h.case_id),
+        )
+    await sweep(h)
+    await sweep(h)  # one more is queued, and no more than one
+    assert [s for _, s, _ in jobs_of(h, "reconcile_review")] == ["paused", "queued"]
+
+
 async def test_reconciling_a_held_case_again_changes_nothing(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     await before_the_upgrade(h, monkeypatch)
     hold(h)

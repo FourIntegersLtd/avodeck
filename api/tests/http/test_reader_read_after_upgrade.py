@@ -11,11 +11,13 @@ import psycopg
 import pytest
 from fastapi import FastAPI
 
+from app.core.contracts import focus
 from app.core.contracts.review_obligations import open_obligations
 from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.db import Database
 from app.core.storage import CaseFileStorage
 from app.features.pipeline.paths import page_image_path
+from app.features.reader import repo, transcript
 from tests.support.db import scope_for
 from tests.support.files import build_app, local_storage
 from tests.support.page_versions import backfilled
@@ -112,3 +114,74 @@ async def test_with_the_flag_off_the_old_read_still_counts(
     monkeypatch.delenv("FOCUS_OBLIGATIONS")
     owe(admin, world["case"], world["page"], world["version"])
     assert await says_read(await client_for(world["expert"]), world) is True
+
+
+def becomes_named_expert(admin: psycopg.Connection, w: dict[str, Any], person: Any) -> None:
+    admin.execute("update app.cases set named_expert_id = %s where id = %s", (person, w["case"]))
+
+
+async def test_a_read_made_before_becoming_the_named_expert_is_made_again(
+    client_for: Any, api_db: Database, admin: psycopg.Connection, world: dict[str, Any]
+) -> None:
+    """A colleague's read names the picture but never counts for citing, so it ends nothing when they take over."""
+    owe(admin, world["case"], world["page"], world["version"])
+    add_read(admin, world["case"], world["page"], world["colleague"], world["version"])
+    client = await client_for(world["colleague"])
+    assert await says_read(client, world) is True
+    becomes_named_expert(admin, world, world["colleague"])
+    assert await says_read(client, world) is False
+    async with api_db.request(scope_for(world["colleague"])) as conn:
+        args = (conn, world["case"], world["page"], world["colleague"], 30)
+        assert await repo.record_read_once(*args, via="entry", version=world["version"]) is True
+        assert await repo.record_read_once(*args, via="entry", version=world["version"]) is False
+    assert await says_read(client, world) is True
+    assert await still_open(api_db, {**world, "expert": world["colleague"]}) == 0
+
+
+@pytest.mark.parametrize("owed", [True, False])
+async def test_an_entry_of_an_owed_page_is_not_read_until_its_picture_is_shown(
+    client_for: Any,
+    api_db: Database,
+    admin: psycopg.Connection,
+    world: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    owed: bool,
+) -> None:
+    async def on(*args: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(focus, "on_for_case", on)
+    if owed:
+        owe(admin, world["case"], world["page"], world["version"])
+    client = await client_for(world["expert"])
+    read_entry = f"/v1/cases/{world['case']}/entries/{world['page']}/read"
+    got = await client.post(read_entry, json={"dwell_seconds": 30})
+    assert got.status_code == (409 if owed else 200)
+    await client.get(url(world, "/image"))
+    got = await client.post(read_entry, json={"dwell_seconds": 30})
+    assert got.status_code == 200
+    assert await still_open(api_db, world) == 0
+
+
+async def test_an_owed_page_is_read_again_in_the_transcript_once_its_picture_is_shown(
+    client_for: Any,
+    api_db: Database,
+    admin: psycopg.Connection,
+    world: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def ready(*args: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(transcript, "entries_ready", ready)
+    owe(admin, world["case"], world["page"], world["version"])
+
+    async def view() -> list[int]:
+        async with api_db.request(scope_for(world["expert"])) as conn:
+            return await transcript.record_seen(conn, world["case"], world["expert"], page_no=1, picture_opened=True)
+
+    assert await view() == []  # the picture itself was never sent, so nothing new is recorded
+    await (await client_for(world["expert"])).get(url(world, "/image"))
+    assert await view() == [1]
+    assert await still_open(api_db, world) == 0
+    assert await view() == []
