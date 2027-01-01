@@ -3,9 +3,10 @@
 A records file is sent to the scanner while its SHA-256 and length are counted, and kept in memory when it fits the
 process's shared `Budget`. Nothing opens it before a clean verdict. Every file is then numbered (file order, page
 order within a file) before any page is drawn, and the pages are cut, drawn, sealed and stored a window at a time,
-straight from memory: no patient byte is written to the worker's disk. A page's row is written only once its three
-files are stored, so the case opens at its first row and a job that stops part-way carries on from the last window.
-Page ids come from the document and page index, so files left by a stopped window are written again, not orphaned.
+straight from memory; only what does not fit the memory limit goes to a private scratch file, removed after use. A
+page's row is written only once its three files are stored, so the case opens at its first row and a job that stops
+part-way carries on from the last window. Page ids come from the document and page index, so files left by a stopped
+window are written again, not orphaned.
 
 A read after the scan must give the same bytes (SHA-256 and length); if not, the file is scanned once more and then
 listed as altered, or, if that scan finds something, blocked with any pages already made hidden. Work begun here is
@@ -20,19 +21,28 @@ import contextvars
 import hashlib
 import hmac
 import logging
+import shutil
+import tempfile
 import uuid
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 import pikepdf
 from psycopg import AsyncConnection
 
-from app.core import audit, sandbox
+from app.core import audit, case_files, sandbox
 from app.core.config import pipeline_hold_bytes, sandbox_settings
-from app.core.contracts.page_states import ProcessingState, advance_page, set_processing_state
+from app.core.contracts.page_states import (
+    ProcessingState,
+    advance_page,
+    lock_bundle_revisions,
+    set_processing_state,
+)
 from app.core.contracts.pipeline import PROCESS_BUNDLE
 from app.core.errors import ProcessingPaused
 from app.core.jobs import JobContext
+from app.core.pdf import is_pdf
 from app.core.scan import ScanOverLimits, ScanResult, ScanUnavailable
 from app.features.pipeline import convert, focus_job, parser_calls, parsing, paths, repo, steplog
 from app.features.pipeline.render import Pictures
@@ -55,6 +65,8 @@ from app.features.pipeline.wiring import PipelineServices
 WINDOW = 16  # pages cut in one sandbox call, drawn and stored together
 WINDOWS_IN_FLIGHT = 2  # windows whose pages are in memory at once
 UPLOADS = 20  # page files being written to storage at once, per window
+MEMBER_CHUNK = 8 * 1024 * 1024  # a file found inside another is stored in objects no bigger than this
+BLOCK = 1024 * 1024  # read at a time from a scratch file
 OVER_LIMIT = "Scanner-Limit-Exceeded"
 UNSUPPORTED = "Unsupported-Attachment"  # a reason kept on a clean scan: nothing was found, we cannot page it
 # processing states in the order the one pass reaches them; it never moves a case backwards
@@ -68,11 +80,12 @@ ONE_PASS: contextvars.ContextVar[bool] = contextvars.ContextVar("pipeline_one_pa
 
 
 class Budget:
-    """Bytes of whole files one process may hold, shared by every job in it. `take` waits; a file bigger than the
-    whole limit takes all of it, so two large files are never held together."""
+    """Bytes of whole files one process may hold, shared by every job in it. `take` waits, first asking each job
+    that holds bytes it is not using (`spare`) to let them go."""
 
     def __init__(self, limit: int) -> None:
-        self.limit, self.used, self.peak = limit, 0, 0
+        self.limit, self.used, self.peak, self.waiting = limit, 0, 0, 0
+        self.spare: set[_Files] = set()
 
     def try_take(self, size: int) -> bool:
         if self.used + size > self.limit:
@@ -85,9 +98,18 @@ class Budget:
         """Takes `size` (at most the limit), waiting for room. Returns what was taken, for `give`. A caller must
         hold nothing else of the budget while it waits."""
         size = min(size, self.limit)
-        while not self.try_take(size):
-            await asyncio.sleep(0.05)
-        return size
+        if self.try_take(size):
+            return size
+        self.waiting += 1
+        try:
+            while True:
+                for files in list(self.spare):
+                    files.evict()
+                if self.try_take(size):
+                    return size
+                await asyncio.sleep(0.05)
+        finally:
+            self.waiting -= 1
 
     def give(self, size: int) -> None:
         self.used -= size
@@ -104,19 +126,43 @@ def budget() -> Budget:
 
 
 class Refused(Exception):
-    """A later scan did not find the file clean. `signature` is the scanner's or ours, never content."""
+    """A later scan did not find the file clean, or it breaks its reader. `signature` is the scanner's or ours,
+    never content."""
 
     def __init__(self, signature: str) -> None:
         super().__init__()
         self.signature = signature
 
 
+class _Scratch:
+    """`sandbox.MemoryFile`'s shape on a private scratch file, for bytes that do not fit the memory limit."""
+
+    def __init__(self) -> None:
+        self._made = case_files.scratch_file()
+        self.path = self._made.__enter__()
+        self._out = open(self.path, "wb")  # noqa: SIM115 - closed by `close`
+        self._open = True
+
+    def write(self, data: bytes) -> None:
+        self._out.write(data)
+        self._out.flush()
+
+    def read(self, size: int = -1) -> bytes:
+        with open(self.path, "rb") as handle:
+            return handle.read(size)
+
+    def close(self) -> None:
+        if self._open:
+            self._open = False
+            self._out.close()
+            self._made.__exit__(None, None, None)
+
+
 @dataclass
 class _Held:
-    """One whole file in memory, and what it takes of the budget: a file that is not a PDF is charged twice, for
-    the copy its parsing makes."""
+    """One whole file, in memory (and charged to the budget) or, when it does not fit, in a scratch file."""
 
-    file: sandbox.MemoryFile
+    file: sandbox.MemoryFile | _Scratch
     sha256: str = ""
     size: int = 0
     pdf: bool = False
@@ -128,20 +174,45 @@ class _Held:
         self.taken = 0
 
     def over_limit(self) -> bool:
-        return self.size * (1 if self.pdf else 2) > budget().limit
+        return self.size > budget().limit
 
 
 def _is_pdf(chunk: bytes) -> bool:
-    return convert.sniff(chunk[:2048]) == convert.PDF
+    """By the magic bytes alone: nothing reads the file's structure before its verdict."""
+    return is_pdf(chunk[:2048])
+
+
+class _Turn:
+    """The split's turn, which can be given up for a second scan and taken again."""
+
+    def __init__(self, gate: asyncio.Semaphore) -> None:
+        self.gate, self.held = gate, False
+
+    async def acquire(self) -> None:
+        await self.gate.acquire()
+        self.held = True
+
+    def release(self) -> None:
+        if self.held:
+            self.held = False
+            self.gate.release()
+
+    async def __aenter__(self) -> None:
+        await self.acquire()
+
+    async def __aexit__(self, *exc: object) -> None:
+        self.release()
 
 
 class _Files:
-    """The whole files one job holds in memory, and the object versions it read them from."""
+    """The whole files one job holds, and the object versions it read them from."""
 
     def __init__(self, ctx: JobContext, services: PipelineServices) -> None:
         self.ctx, self.services = ctx, services
         self.held: dict[uuid.UUID, _Held] = {}
         self.pins: dict[str, str | None] = {}
+        self.turn: _Turn | None = None
+        self._scanning: Callable[[], None] | None = None  # gives up the file now going to the scanner
 
     def drop(self, document_id: uuid.UUID) -> None:
         if (found := self.held.pop(document_id, None)) is not None:
@@ -151,30 +222,40 @@ class _Files:
         for document_id in list(self.held):
             self.drop(document_id)
 
+    def evict(self) -> None:
+        """Someone is waiting for memory: everything held and not in use goes; it is read again when wanted."""
+        self.close()
+        if self._scanning is not None:
+            self._scanning()
+
     async def scan(self, doc: repo.IngestDocument) -> tuple[ScanResult, str, int, int]:
         """The file streamed to the scanner: its verdict, SHA-256, length and part count. The bytes go into a memory
-        file as they pass, and are kept if the verdict is clean and they fit the budget without waiting."""
+        file as they pass, and are kept if the verdict is clean, they fit the budget and nobody is waiting for it."""
         digest, size, parts = hashlib.sha256(), 0, 0
         kept = _Held(sandbox.MemoryFile())
         holding = True
 
+        def give_up() -> None:
+            nonlocal holding
+            holding = False
+            kept.release()
+
         async def counted() -> AsyncIterator[bytes]:
-            nonlocal size, parts, holding
+            nonlocal size, parts
             async for chunk in stored_chunks(self.ctx, self.services, doc.storage_path, self.pins):
                 if parts == 0:
                     kept.pdf = _is_pdf(chunk)
                 digest.update(chunk)
                 size, parts = size + len(chunk), parts + 1
-                want = len(chunk) * (1 if kept.pdf else 2)
-                if holding and budget().try_take(want):
-                    kept.taken += want
+                if holding and not budget().waiting and budget().try_take(len(chunk)):
+                    kept.taken += len(chunk)
                     kept.file.write(chunk)
                 elif holding:
-                    holding = False
-                    kept.release()
+                    give_up()
                 yield chunk
 
         keep = False
+        self._scanning = give_up
         try:
             result = await self.services.scanner.scan(counted())
             if result.clean and holding:
@@ -183,27 +264,32 @@ class _Files:
                 self.held[doc.id] = kept
                 keep = True
         finally:
+            self._scanning = None
             if not keep:
                 kept.release()
         return result, digest.hexdigest(), size, parts
 
     async def _read(self, doc: repo.IngestDocument, expected: int | None) -> tuple[_Held, int]:
-        """The file read again into a memory file, once there is room for it; and its part count. `expected` is the
-        length to charge for (the whole limit when unknown)."""
+        """The file read again, and its part count: into a memory file once there is room for `expected` bytes, into
+        a scratch file when that can never be (or its length is unknown)."""
         digest, size, parts = hashlib.sha256(), 0, 0
-        held = _Held(sandbox.MemoryFile())
+        if expected is not None and expected <= budget().limit:
+            if budget().try_take(expected):
+                taken = expected
+            else:
+                self.close()  # nothing of the budget is held while waiting for it
+                taken = await budget().take(expected)
+            try:
+                held = _Held(sandbox.MemoryFile(), taken=taken)
+            except BaseException:
+                budget().give(taken)
+                raise
+        else:
+            held = _Held(_Scratch())
         try:
             async for chunk in stored_chunks(self.ctx, self.services, doc.storage_path, self.pins):
                 if parts == 0:
                     held.pdf = _is_pdf(chunk)
-                    want = budget().limit
-                    if expected is not None:
-                        want = min(expected * (1 if held.pdf else 2), budget().limit)
-                    if budget().try_take(want):
-                        held.taken = want
-                    else:
-                        self.close()  # nothing of the budget is held while waiting for it
-                        held.taken = await budget().take(want)
                 digest.update(chunk)
                 size, parts = size + len(chunk), parts + 1
                 if doc.scanned_size is not None and size > doc.scanned_size:
@@ -215,9 +301,27 @@ class _Files:
         held.sha256, held.size = digest.hexdigest(), size
         return held, parts
 
+    @contextlib.asynccontextmanager
+    async def _outside_turn(self) -> AsyncIterator[None]:
+        """A second scan does not make other cases wait; what this job holds is theirs if they ask."""
+        if self.turn is None:
+            yield
+            return
+        budget().spare.add(self)
+        self.turn.release()
+        try:
+            try:
+                yield
+            except Exception:
+                await self.turn.acquire()
+                raise
+            await self.turn.acquire()
+        finally:
+            budget().spare.discard(self)
+
     async def load(self, doc: repo.IngestDocument) -> _Held:
-        """The file in memory: the held one, or read again and checked against what was scanned. One mismatch is
-        scanned and read once more; a second raises `Altered`, and a scan that finds something raises `Refused`."""
+        """The file: the held one, or read again and checked against what was scanned. One mismatch is scanned and
+        read once more; a second raises `Altered`, and a scan that finds something raises `Refused`."""
         if (found := self.held.get(doc.id)) is not None:
             return found
         sha256, length = doc.scanned_sha256 or doc.sha256, doc.scanned_size
@@ -233,7 +337,8 @@ class _Files:
                 break
             self.pins.clear()  # the pinned version is the one that did not match
             try:
-                result, digest, size, _ = await self.scan(doc)
+                async with self._outside_turn():
+                    result, digest, size, _ = await self.scan(doc)
             except ScanOverLimits:
                 raise Refused(OVER_LIMIT) from None
             if not result.clean:
@@ -283,8 +388,8 @@ async def _check(stop: Stop) -> None:
 async def _advance(conn: AsyncConnection, case_id: uuid.UUID, state: ProcessingState) -> None:
     """Sets the state unless the case is already there or further on. `attention_needed` on a case with no page is
     where this pass leaves a case whose files were all refused, so a new file moves it on again."""
-    current, has_pages = await repo.case_progress(conn, case_id)
-    if current == "attention_needed" and not has_pages:
+    current, _ = await repo.case_progress(conn, case_id)
+    if current == "attention_needed" and not await repo.has_cut_page(conn, case_id):
         current = "uploading"
     if current is None or PROGRESS.index(state) > PROGRESS.index(current):
         await set_processing_state(conn, case_id, state)
@@ -310,10 +415,13 @@ async def _scan_records(ctx: JobContext, files: _Files, tracked: bool, stop: Sto
                 doc.parts is not None and parts != doc.parts
             )
         async with ctx.transaction() as conn:
+            await lock_bundle_revisions(conn)
+            await repo.lock_document(conn, doc.id)
             added = await repo.record_scan(
-                conn, ctx.case_id, doc.id, result.clean, result.signature, sha256=digest, size=size
+                conn, ctx.case_id, doc.id, result.clean, result.signature, sha256=digest, size=size, worse_wins=True
             )
             if added and not result.clean:
+                await repo.hide_pages(conn, doc.id)  # a clean verdict may have let pages be made
                 await audit.record(conn, action="document.infected", target=f"document:{doc.id}", case_id=ctx.case_id)
             if altered:
                 log.warning("document bytes differ from the upload; the document is not opened")
@@ -328,6 +436,8 @@ async def _scan_records(ctx: JobContext, files: _Files, tracked: bool, stop: Sto
 async def _refuse(ctx: JobContext, document_id: uuid.UUID, signature: str) -> None:
     """The file is not clean after all: nothing more is made of it and none of its pages is shown."""
     async with ctx.transaction() as conn:
+        await lock_bundle_revisions(conn)
+        await repo.lock_document(conn, document_id)
         await repo.refuse_scan(conn, document_id, signature)
         await repo.hide_pages(conn, document_id)
         await audit.record(conn, action="document.infected", target=f"document:{document_id}", case_id=ctx.case_id)
@@ -343,24 +453,63 @@ async def _count(path: str, size: int, limits: convert.Limits) -> tuple[int, int
     return count, await parser_calls.run(parsing.declared_pages, path)
 
 
+@dataclass
+class _Part:
+    """A file found inside another: its bytes, or (too big to hold) a scratch file with them."""
+
+    filename: str
+    size: int
+    data: bytes | None = None
+    path: str | None = None
+
+    async def chunks(self, size: int) -> AsyncIterator[bytes]:
+        if self.data is not None:
+            for at in range(0, len(self.data), size):
+                yield self.data[at : at + size]
+            return
+        assert self.path is not None
+        with open(self.path, "rb") as handle:
+            while block := await asyncio.to_thread(handle.read, size):
+                yield block
+
+
+async def _sniffed(path: str, filename: str) -> str | None:
+    """The kind of the file at `path`, read from its start (a zip's names from its directory); None when reading
+    those breaks the reader."""
+    try:
+        return await asyncio.to_thread(convert.sniff_path, Path(path), filename)
+    except (MemoryError, OSError):  # the system's fault, not the file's: the job is retried
+        raise
+    except Exception:  # noqa: BLE001 - such a file is refused, and the job goes on
+        return None
+
+
 async def _member(
-    ctx: JobContext, services: PipelineServices, member: convert.Member, limits: convert.Limits
+    ctx: JobContext, services: PipelineServices, part: _Part, limits: convert.Limits
 ) -> tuple[ScanResult, str]:
     """A file found inside another is scanned on its own before anything opens it (ADR 0050). An archive that may
     not be opened, and a kind we cannot page, are not clean either."""
-
-    async def one() -> AsyncIterator[bytes]:
-        yield member.data
-
     try:
-        result = await services.scanner.scan(one())
+        result = await services.scanner.scan(part.chunks(BLOCK))
     except ScanOverLimits:
         result = ScanResult(False, OVER_LIMIT)
     if not result.clean:
         return result, convert.UNKNOWN
-    media = convert.sniff(member.data, member.filename)
+    if part.data is None:
+        assert part.path is not None
+        media = await _sniffed(part.path, part.filename)
+    else:
+        try:
+            media = convert.sniff(part.data, part.filename)
+        except (MemoryError, OSError):
+            raise
+        except Exception:  # noqa: BLE001 - as `_sniffed`
+            media = None
+    if media is None:
+        return ScanResult(False, parsing.UNREADABLE_ARCHIVE), convert.UNKNOWN
     if media == convert.ZIP:
-        refusal = await parser_calls.run(parsing.archive_refusal, member.data, limits)
+        source = part.data if part.data is not None else part.path
+        refusal = await parser_calls.run(parsing.archive_refusal, source, limits)
         if refusal:
             return ScanResult(False, refusal), media
     elif media not in convert.PAGED:
@@ -368,11 +517,51 @@ async def _member(
     return result, media
 
 
+async def _store(ctx: JobContext, services: PipelineServices, child: uuid.UUID, part: _Part) -> str:
+    """Seals and stores a file found inside another, a chunk at a time; returns its SHA-256."""
+    prefix = paths.part_prefix(ctx.case_id, child)
+    digest, number = hashlib.sha256(), 0
+    async for chunk in part.chunks(MEMBER_CHUNK):
+        digest.update(chunk)
+        name = PART_OBJECT if part.size <= MEMBER_CHUNK else f"{PART_OBJECT}-{number:05d}"
+        ((path, blob),) = await seal_all(ctx, services, [(f"{prefix}/{name}", chunk)])
+        await services.storage.put(path, blob)
+        number += 1
+    if not number:  # an empty file still has its object
+        ((path, blob),) = await seal_all(ctx, services, [(f"{prefix}/{PART_OBJECT}", b"")])
+        await services.storage.put(path, blob)
+    return digest.hexdigest()
+
+
+async def _zip_parts(path: str, found: list[tuple[int, str, int]]) -> AsyncIterator[_Part]:
+    """A zip's files, one at a time: in memory when there is room for it, else through a scratch file."""
+    for index, name, size in found:
+        if budget().try_take(size):
+            try:
+                yield _Part(name, size, data=await parser_calls.run(parsing.zip_member, path, index))
+            finally:
+                budget().give(size)
+        else:
+            out = _Scratch()
+            try:
+                await parser_calls.run(parsing.zip_member_to, path, index, out.path)
+                yield _Part(name, size, path=out.path)
+            finally:
+                out.close()
+
+
+async def _listed(parts: list[_Part]) -> AsyncIterator[_Part]:
+    for part in parts:
+        yield part
+
+
 async def _add_members(
     ctx: JobContext,
     services: PipelineServices,
     doc: repo.IngestDocument,
-    members: list[convert.Member],
+    count: int,
+    size: int,
+    parts: AsyncIterator[_Part],
     limits: convert.Limits,
 ) -> bool:
     """The files inside an email or a zip become documents of their own (F36). False when they are too deep or too
@@ -380,29 +569,33 @@ async def _add_members(
     async with ctx.transaction() as conn:
         if await repo.part_depth(conn, doc.id) >= limits.max_depth:
             return False
-        if not await within_upload_budget(conn, limits, doc.id, len(members), sum(len(m.data) for m in members)):
+        if not await within_upload_budget(conn, limits, doc.id, count, size):
             return False
-    checked = [await _member(ctx, services, m, limits) for m in members]  # no connection held while scanning
     # Ids come from the parent and the member's place, and each file is stored before its row is written: a crash
     # leaves nothing unrecorded, and a retry writes the same objects.
-    children = [uuid.uuid5(doc.id, str(n)) for n in range(1, len(members) + 1)]
-    for child, member in zip(children, members, strict=True):
-        path = f"{paths.part_prefix(ctx.case_id, child)}/{PART_OBJECT}"
-        ((_, blob),) = await seal_all(ctx, services, [(path, member.data)])
-        await services.storage.put(path, blob)
+    checked: list[tuple[uuid.UUID, str, int, str, ScanResult, str]] = []
+    async with contextlib.aclosing(parts):  # type: ignore[type-var]
+        n = 0
+        async for part in parts:  # no connection held while scanning
+            n += 1
+            child = uuid.uuid5(doc.id, str(n))
+            result, media = await _member(ctx, services, part, limits)
+            sha256 = await _store(ctx, services, child, part)
+            checked.append((child, part.filename, part.size, sha256, result, media))
+            del part  # its bytes go before the next one is loaded: the charge for them is given back then
     async with ctx.transaction() as conn:
-        for n, (child, member, (result, media)) in enumerate(zip(children, members, checked, strict=True), start=1):
+        for n, (child, filename, part_size, sha256, result, media) in enumerate(checked, start=1):
             made = await repo.add_part(
                 conn,
                 ctx.case_id,
                 doc.id,
                 n,
                 document_id=child,
-                filename=member.filename,
+                filename=filename,
                 media_type=media,
-                sha256=hashlib.sha256(member.data).hexdigest(),
+                sha256=sha256,
                 storage_path=paths.part_prefix(ctx.case_id, child),
-                size=len(member.data),
+                size=part_size,
                 clean=result.clean,
                 signature=result.signature,
                 scanned=True,
@@ -410,6 +603,62 @@ async def _add_members(
             if made and not result.clean:
                 await audit.record(conn, action="document.infected", target=f"document:{child}", case_id=ctx.case_id)
     return True
+
+
+@dataclass
+class _Converted:
+    """What a Word file, email or picture turns into: its own pages (path and size) and the files inside it."""
+
+    media_type: str
+    exhibit: bool
+    pdf: tuple[str, int] | None
+    members: list[_Part]
+
+
+@contextlib.asynccontextmanager
+async def _converted(held: _Held, filename: str, limits: convert.Limits) -> AsyncIterator[_Converted]:
+    """The file unpacked: in memory when the result fits beside the original, else into scratch files. The file is
+    read by the child from its path, so no second copy of it is made here."""
+    reserved = held.size
+    if budget().try_take(reserved):
+        # the result's size is known only once it is here, so all that is free is charged first, as its bound
+        if budget().try_take(free := budget().limit - budget().used):
+            reserved += free
+        pages = None
+        try:
+            pages = sandbox.MemoryFile()
+            found = await parser_calls.run(parsing.unpack_at, held.file.path, filename, limits)
+            size = len(found.pdf or b"") + sum(len(m.data) for m in found.members)
+            if size <= reserved or budget().try_take(size - reserved):
+                budget().give(max(reserved - size, 0))
+                reserved = size
+                pdf = None
+                if found.pdf is not None:
+                    pages.write(found.pdf)
+                    pdf = (pages.path, len(found.pdf))
+                members = [_Part(m.filename, len(m.data), data=m.data) for m in found.members]
+                media, exhibit = found.media_type, found.exhibit
+                del found
+                yield _Converted(media, exhibit, pdf, members)
+                return
+            del found
+        finally:
+            if pages is not None:
+                pages.close()
+            budget().give(reserved)
+    probe = _Scratch()  # the private scratch directory is this file's parent
+    out = Path(tempfile.mkdtemp(prefix="unpack-", dir=Path(probe.path).parent))
+    try:
+        unpacked = await parser_calls.run(parsing.unpack_file, held.file.path, filename, limits, str(out))
+        yield _Converted(
+            unpacked.media_type,
+            unpacked.exhibit,
+            None if unpacked.pdf_path is None else (unpacked.pdf_path, Path(unpacked.pdf_path).stat().st_size),
+            [_Part(m.filename, m.size, path=m.path) for m in unpacked.members],
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+        probe.close()
 
 
 async def _number(
@@ -447,6 +696,8 @@ async def _number(
 
 async def _unopened(ctx: JobContext, document_id: uuid.UUID, reason: str) -> None:
     async with ctx.transaction() as conn:
+        await lock_bundle_revisions(conn)
+        await repo.lock_document(conn, document_id)
         await repo.mark_unopened(conn, ctx.case_id, document_id, reason)
 
 
@@ -463,24 +714,38 @@ async def _number_one(
         media = convert.PDF
         count, declared = await _count(held.file.path, held.size, limits)
     else:
-        data = await asyncio.to_thread(held.file.read)
-        media = await asyncio.to_thread(convert.sniff, data)
+        sniffed = await _sniffed(held.file.path, doc.filename)
+        if sniffed is None:
+            raise Refused(parsing.UNREADABLE_ARCHIVE)
+        media = sniffed
         if media == convert.ZIP:
-            refusal = await parser_calls.run(parsing.archive_refusal, data, limits)
-            if refusal:
-                await _refuse(ctx, doc.id, refusal)
-                return
-        if media != convert.ZIP and len(data) > limits.max_convert_bytes:
-            exhibit = True  # too big to convert: kept as it is
-        else:
-            found = await parser_calls.run(parsing.unpack, data, doc.filename, limits)
-            media, exhibit = found.media_type, found.exhibit
-            if found.members and not await _add_members(ctx, services, doc, found.members, limits):
+            refusal, found = await parser_calls.run(parsing.zip_listing, held.file.path, limits)
+            if refusal == "damaged":
                 exhibit = True
-            elif found.pdf is not None:
-                with sandbox.memory_file(found.pdf) as path:
-                    count = (await _count(path, len(found.pdf), limits))[0]
+            elif refusal:
+                raise Refused(refusal)
+            elif found:
+                total = sum(size for _, _, size in found)
+                parts = _zip_parts(held.file.path, found)
+                exhibit = not await _add_members(ctx, services, doc, len(found), total, parts, limits)
+        elif held.size > limits.max_convert_bytes or media not in convert.PAGED:
+            exhibit = True  # too big to convert, or a kind we cannot page: kept as it is
+        else:
+            async with _converted(held, doc.filename, limits) as opened:
+                media, exhibit = opened.media_type, opened.exhibit
+                members = opened.members
+                if members and not await _add_members(
+                    ctx, services, doc, len(members), sum(m.size for m in members), _listed(members), limits
+                ):
+                    exhibit = True
+                elif opened.pdf is not None:
+                    count = (await _count(*opened.pdf, limits))[0]
     async with ctx.transaction() as conn:
+        await lock_bundle_revisions(conn)  # the order a verdict takes them in, or one of the two could be lost
+        await repo.lock_document(conn, doc.id)
+        await repo.lock_bundle_numbering(conn, ctx.case_id)
+        if await repo.is_numbered(conn, doc.id):  # another worker got here first: its numbers stand
+            return
         if exhibit:
             await repo.add_exhibit(
                 conn,
@@ -495,7 +760,6 @@ async def _number_one(
         await repo.set_media_type(conn, doc.id, media)
         if declared is not None:
             await repo.set_pages_declared(conn, doc.id, declared)
-        await repo.lock_bundle_numbering(conn, ctx.case_id)
         if count and await repo.last_page_no(conn, ctx.case_id) + count > limits.max_bundle_pages:
             await repo.mark_unopened(conn, ctx.case_id, doc.id, "too_many_pages")
         elif count:
@@ -530,6 +794,7 @@ class _Pass:
         self.done = 0
         self.timeouts = 0
         self.opened = False
+        self.refused: set[uuid.UUID] = set()  # files found unsafe while their pages were being drawn
         self.uploads = asyncio.Semaphore(UPLOADS)
         if (run := steplog.current()) is not None:
             run.first_page_ms = first_ms
@@ -569,7 +834,10 @@ class _Pass:
     async def window(self, path: str, pages: list[repo.PageRow], new: bool) -> None:
         """Cut, draw, seal and store one window, then write its rows in one transaction."""
         ctx, services = self.ctx, self.services
-        cut = await self.cut(path, pages[0].document_id, [p.source_index for p in pages])
+        document_id = pages[0].document_id
+        if document_id in self.refused:
+            return
+        cut = await self.cut(path, document_id, [p.source_index for p in pages])
         pictures = await _all([self._drawn(cut.get(p.source_index), p.rotation) for p in pages])
         plain: list[tuple[str, bytes]] = []
         stored: dict[uuid.UUID, tuple[str, str]] = {}  # page -> image path, page file hash
@@ -588,9 +856,21 @@ class _Pass:
         del plain, cut, pictures
         await _all([self._put(p, blob) for p, blob in sealed])
         del sealed
+        unrecorded: list[str] = []
         async with ctx.transaction() as conn:
+            await lock_bundle_revisions(conn)
+            await repo.lock_document(conn, document_id)
+            unsafe = not await repo.scan_clean(conn, document_id)  # another worker's verdict
+            if unsafe and new:
+                made = await repo.made_pages(conn, document_id)
+                unrecorded = [
+                    found(ctx.case_id, page.id)
+                    for page in pages
+                    if page.id in stored and page.source_index not in made
+                    for found in (paths.page_pdf_path, paths.page_image_path, paths.thumbnail_path)
+                ]
             fresh: list[uuid.UUID] = []
-            for page in pages:
+            for page in [] if unsafe else pages:
                 image_path, sha256 = stored.get(page.id, (None, None))
                 if not new:
                     if image_path is None:
@@ -611,6 +891,10 @@ class _Pass:
                 if self.tracked:
                     await _advance(conn, ctx.case_id, "pages_available")
                 await repo.activate_case(conn, ctx.case_id)
+        if unsafe:
+            self.refused.add(document_id)
+            await services.storage.delete(unrecorded)  # no row names these files
+            return
         if fresh:
             self.opened = True
         if stored:
@@ -645,25 +929,20 @@ async def _draw_document(
     """The document's pages, a few windows at a time. Asked to stop, no new window starts, those running finish and
     the job pauses `cancelled`."""
     windows = [pages[at : at + WINDOW] for at in range(0, len(pages), WINDOW)]
-    converted: sandbox.MemoryFile | None = None
-    try:
-        path = held.file.path
-        if not held.pdf:  # a Word file, an email, a picture
-            data = await asyncio.to_thread(held.file.read)
-            found = await parser_calls.run(parsing.unpack, data, filename, limits)
-            assert found.pdf is not None
-            converted = sandbox.MemoryFile()
-            converted.write(found.pdf)
-            del data, found
-            path = converted.path
 
+    async def draw_from(path: str) -> None:
         async def one(window: list[repo.PageRow]) -> None:
             await job.window(path, window, new)
 
         await bounded(windows, one, WINDOWS_IN_FLIGHT, stop)
-    finally:
-        if converted is not None:
-            converted.close()
+
+    if held.pdf:
+        await draw_from(held.file.path)
+        return
+    async with _converted(held, filename, limits) as opened:  # a Word file, an email, a picture
+        assert opened.pdf is not None
+        held.release()  # the original goes; its pages take its place
+        await draw_from(opened.pdf[0])
 
 
 async def _draw(
@@ -710,15 +989,22 @@ async def _draw(
                 held = await files.load(doc)
             except Altered:
                 log.warning("document bytes differ from the scan; the document is not opened")
-                await _unopened(ctx, doc.id, "altered")
+                if new:
+                    await _unopened(ctx, doc.id, "altered")
+                else:  # it was processed before: its stored pages stay
+                    async with ctx.transaction() as conn:
+                        for row in rows:
+                            await repo.mark_lost(conn, row.id)
                 continue
             except Refused as refused:
                 await _refuse(ctx, doc.id, refused.signature)
                 continue
             await _draw_document(job, held, doc.filename, rows, new, limits, stop)
         files.drop(doc.id)
-        if new:
+        if new and doc.id not in job.refused:
             async with ctx.transaction() as conn:
+                await lock_bundle_revisions(conn)
+                await repo.lock_document(conn, doc.id)
                 await repo.mark_split(conn, doc.id)
                 replaced = await repo.link_replacements(conn, ctx.case_id)
                 await repo.link_splits(conn, ctx.case_id)
@@ -736,6 +1022,8 @@ async def split(
     """The split step's one pass: scan what is not scanned, then, taking the split's `turn`, number every page and
     draw them. Only a case processed this way from the start has a processing state."""
     files = _Files(ctx, services)
+    files.turn = _Turn(turn)
+    budget().spare.add(files)  # until its turn, what this job holds is anyone's who waits for memory
     try:
         async with ctx.transaction() as conn:
             state, has_pages = await repo.case_progress(conn, ctx.case_id)
@@ -744,12 +1032,19 @@ async def split(
         await _scan_records(ctx, files, tracked, stop)  # outside the turn: no case waits for another's scan
         if turn.locked():
             files.close()  # nothing of the budget is held while waiting for the turn
-        async with turn:
+        async with files.turn:
+            budget().spare.discard(files)
             await _number(ctx, services, files, limits, stop)
             await _draw(ctx, services, files, limits, stop, tracked, resumed)
         async with ctx.transaction() as conn:
-            state, has_pages = await repo.case_progress(conn, ctx.case_id)
-            if state == "security_check" and not has_pages and not await repo.unscanned_records(conn, ctx.case_id):
-                await _advance(conn, ctx.case_id, "attention_needed")  # no file could be opened
+            state, _ = await repo.case_progress(conn, ctx.case_id)
+            if (
+                state == "security_check"
+                and not await repo.has_cut_page(conn, ctx.case_id)
+                and not await repo.unscanned_records(conn, ctx.case_id)
+            ):  # no file could be opened, or no page of one drawn: pages that failed are listed as today
+                await _advance(conn, ctx.case_id, "attention_needed")
+                await repo.activate_case(conn, ctx.case_id)
     finally:
+        budget().spare.discard(files)
         files.close()
