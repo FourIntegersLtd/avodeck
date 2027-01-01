@@ -44,17 +44,17 @@ Statuses: not started, running, in review, merged, blocked.
 | P2a screening measurement | `slice/a-focus-marks` | pipeline-owner | none | merged (PR #504, `21875331`) |
 | P1b version-bound reads | `slice/b-version-reads` | reader-owner | P1a (stacked) | running (cloud session started 2027-01-01) |
 | P1c obligations contract and blind-read gate | `slice/0-obligations-contract` | foundation-owner | P1b | running (cloud session started 2027-01-01) |
-| P1d report check behind the flag | `slice/f-obligations-check` | report-owner | P1c | not started |
+| P1d report check behind the flag | `slice/f-obligations-check` | report-owner | P1c | running (started early 2027-01-01 on the parts that need no missing code) |
 | P2b run identity | `slice/a-focus-runs` | pipeline-owner | P1a (stacked) | in review (PR #507, merges after P1a) |
-| P2c per-issue contract and `ai_positive` writer | `slice/a-issue-contract` | pipeline-owner | P1c, P2a, P2b, P4a, P4b | not started |
+| P2c per-issue contract and `ai_positive` writer | `slice/a-issue-contract` | pipeline-owner | P1c, P2a, P2b, P4a, P4b | running (started early 2027-01-01 on the parts that need no missing code) |
 | P3a term model | `slice/c-term-model` | setup-owner, foundation-owner for packs | none | merged (PR #505, `fd4f15b0`) |
-| P3b status model and pre-read bands | `slice/0-status-bands` | foundation-owner (contract), reader-owner (screen) | P1d, P3a | not started |
+| P3b status model and pre-read bands | `slice/0-status-bands` | foundation-owner (contract), reader-owner (screen) | P1d, P3a | running (started early 2027-01-01 on the parts that need no missing code) |
 | P4a request shape and limiter | `slice/0-request-shape` | foundation-owner | none | in review (PR #508) |
 | P4b batch sizer | `slice/a-batch-sizer` | pipeline-owner | none | running (cloud session started 2027-01-01) |
-| P5a pack settings | `slice/0-screening-pack` | foundation-owner | none | in review (PR #506) |
-| P5b appendix rows | `slice/f-screening-appendix` | report-owner | P2c, P3b, P5a | not started |
+| P5a pack settings | `slice/0-screening-pack` | foundation-owner | none | merged (PR #506) |
+| P5b appendix rows | `slice/f-screening-appendix` | report-owner | P2c, P3b, P5a | running (started early 2027-01-01 on the parts that need no missing code) |
 | P6a remove the old coverage path and flag | `slice/f-remove-coverage` | report-owner, foundation-owner for the flag | P1d, P3b, P5b | not started |
-| P7a spot check on recorded answers | `slice/0-spot-check` | foundation-owner | P2c | not started |
+| P7a spot check on recorded answers | `slice/0-spot-check` | foundation-owner | P2c | running (started early 2027-01-01 on the parts that need no missing code) |
 | Benchmark (founder gate) | none | parent | P2c, P4a, P4b | not started |
 
 P1c and P1d follow P1b in order, because each changes a table or contract the next reads; each may be stacked on the one before once its code is pushed.
@@ -174,3 +174,4 @@ Your job, from .claude/CLAUDE.md and that plan: dispatch, review, fix small find
 
 - 2027-01-01, P3a, PR #505, `fd4f15b0`. Review fixed: a word two topics share showed twice and unticking one left it searched; a reword could drop a ticked shared word; a spot-check word typed elsewhere at once failed; a moved word kept its old topic's guards; the backfill had no test. Left for P3b: `ApplyWords.tsx` lists a shared word twice.
 - 2027-01-01, P2a, PR #504, `21875331`. Renumbered to `0183`. Review fixed: `screened_at` was set too early, or never after a restart; the input estimate was counted per ask and not per billed answer; the cost row was written before the paid answer and could wait on a lock without limit; `first_ai_answer_at` was set for an answer that could not be stored. Left for P2c: `core_graded_at` has no writer, and `failure-modes.md` has no row for a failed measurement write. `rate_limited` counts every busy answer, so it is an upper bound on 429s. Also on this branch, `3cb99275`: a P3a test sorted two rows by the same timestamp; it now sorts by topic and is as strict.
+- 2027-01-01, P5a, PR #506, `51a2076a`. Review fixed: a case type that extends another lost its parent's `ai_screening` keys when it stated only one of its own, so `may` pages could stop blocking sign-off; they now merge key by key, as architecture 3.2 says. Nothing left over.

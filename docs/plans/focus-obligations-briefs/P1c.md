@@ -20,6 +20,8 @@ One shared answer to "which pages must the named expert still read", a blind-rea
 - `FOCUS_OBLIGATIONS` gates only the report check (P1d). The gate change here is not behind a flag.
 - `has_read` and `own_read_page_ids` are used outside the gate. Find every caller first. A caller that hides or shows facts must follow the new rule; a caller that counts pages read keeps today's meaning. List each and your choice in the PR.
 - The gate answers for the person asking, whatever role the pack gives the duty to. Only the open-obligation query is limited to the named expert.
+- Found after the first push: P1a reconciles as the last step inside each pipeline run, so that run's own `finished_at` is always later than `reconciled_at`. P1a's review adds the id of the job that reconciled to `case_review_ledgers` (`reconciled_job_id`). `ledger_state` must not count that job as a run that finished since; every other run still counts. Prove it with a test that runs a real bundle job to its end and then finds the ledger trusted, not only with seeded rows.
+- The read policies that named `case.view` are corrected in P1a's own migrations (0180 to 0182) and P2b's (0184) during their reviews, because none has been applied outside a sandbox. Drop `9031` once both are merged in, and keep its test.
 
 ## Files you may change
 - new `api/app/core/contracts/review_obligations.py`
