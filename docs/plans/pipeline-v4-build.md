@@ -162,6 +162,8 @@ The run was stopped part way, so it does not settle B9's gates. **The lanes stay
 
 **The answer key has gaps.** 148 of the 900 pages have no expected facts, mostly lab reports: `evals/generator/hospital.py` records only the facts passed to it. A further 69 pages have none because they are copies, so a copy that is read still counts against precision. The precision gate is unchanged, and the report now also shows precision over the labelled pages.
 
+**After tuning from the saved answers, with no new calls.** One row read twice by two lanes is now one record when the faulted reading adds nothing. The first version removed 97 extra facts but lost 14 true ones (13 tasks, 1 prescription), so it was made stricter: when in doubt both readings stay. Recall is unchanged at 467 of 699, precision is 0.390, and field association is 0.970, which only just meets its gate. Most of the 250 repeated rows therefore remain, in view.
+
 **Before any second paid run**, which needs a new yes from the founder:
 
 1. Complete the generator's expected facts, and regenerate the expected files and recorded answers.
@@ -184,6 +186,9 @@ Approved 1 January 2027, with leave to correct wrongly built tests from then on 
 
 - **P1f.** `test_facts_of_words_read_again_meanwhile_are_not_stored` damaged the stored text to imitate a new reading. It now seals new words properly (946c9da6). Its assertions are unchanged.
 - **Router share.** Three tests in `test_pipeline_lane_router_fifth_unit.py` were removed (39f13893): on their pages the sweep's answer was never asked for. The sixth file holds the same cases built correctly. One input shape, two values without a unit between them, is no longer used.
+
+- **Same-row merge.** The owner corrected the setup of two of its own new tests before the code was written (c97f969b), and a type-only edit to `test_pipeline_lane_fourth_unit.py` (1c6fbe80).
+- **Evaluation tests.** 81d3548d overwrote an existing file, `test_foundation_eval_lanes_fifth.py`. It was restored exactly in 5c5e84b7. A new replay test lacked the spend file every real run has (aabc87a6).
 
 ## Merge log
 
@@ -213,3 +218,5 @@ Into `build/pipeline-v4`, in order. Every finding listed was fixed before the me
 | 498 | P1h the paid run's command | Three rounds. Left: prompts over 100,000 tokens cost five times as much on Haiku 5.5 and are not priced |
 | 501 | P2e page events | Lost pages were marked before the revision lock was taken (fixed; the lock has no test of its own). Untested: a lost page with the flag off. Measure 4,000 pages end to end before switching on |
 | none | Accuracy run's order | Found only with #498 and #501 together: pages were extracted as they arrived, so which pages shared a request changed from run to run. The run now extracts once every page is read. Its speed is therefore not progressive mode's speed |
+| none | Evaluation fixes after the paid run | `null` for a left-out field was refused; paid answers a replay never used were missing from the cost, then counted as failed calls; a replay of a replay lost the difference |
+| none | Same-row merge | Three rounds. A faulted reading could fold into another row, a narrower true value could vanish inside a wider one, a morning and an evening result could become one, replacements were counted as new finds, and a complete reading with a wider value could vanish beside one that split it |
