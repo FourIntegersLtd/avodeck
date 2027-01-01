@@ -15,7 +15,8 @@ create table app.focus_job_marks (
   sorted_at timestamptz,
   first_ai_answer_at timestamptz,
   screened_at timestamptz,
-  core_graded_at timestamptz
+  core_graded_at timestamptz,
+  created_at timestamptz not null default now()
 );
 
 create table app.focus_batch_usage (

@@ -2,6 +2,7 @@
 
 The marks are written by SQL, so the tests of them use the local database. Words are made up; no model is called."""
 
+# ruff: noqa: F811  (the fixtures are imported from the read job's tests and named again as arguments)
 from __future__ import annotations
 
 import re

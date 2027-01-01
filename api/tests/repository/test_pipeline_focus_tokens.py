@@ -1,6 +1,7 @@
 """Slice A, P2a: what each batch of the AI read of focused review cost. Counts, tokens and milliseconds only.
 Words are made up; the model is a stand-in."""
 
+# ruff: noqa: F811  (the fixtures are imported from the read job's tests and named again as arguments)
 from __future__ import annotations
 
 from typing import Any

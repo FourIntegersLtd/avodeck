@@ -760,6 +760,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | first_ai_answer_at | When this job stored its first answer; empty if it stored none |
 | screened_at | When this job ended with every entry it is for answered, out of tries or with no words; empty otherwise |
 | core_graded_at | When grading of the must-read entries finished. Always empty: that grading does not exist yet |
+| created_at | When the row was written |
 
 ### focus_batch_usage
 | Field | In plain words |
