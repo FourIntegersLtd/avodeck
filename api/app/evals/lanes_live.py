@@ -57,6 +57,7 @@ from app.core.ai.bedrock import (
 )
 from app.core.ai.kit import AiKit
 from app.core.ai.provenance import atoms
+from app.core.ai.strict import from_strict
 from app.core.config import ANTHROPIC_ENDPOINT, ConfigError, CostGuard, ai_settings
 from app.core.errors import ProcessingPaused
 from app.core.packs import default_library
@@ -422,7 +423,7 @@ class Saved:
             whole = self._next(request_id(request), repeat)
             if whole is None:
                 return Served(False, {}, Usage(), 0.0, [], request)
-            return Served(True, whole[0], whole[1], whole[2], [], None)
+            return Served(True, from_strict(whole[0], request.schema), whole[1], whole[2], [], None)
         pages: list[dict[str, Any]] = []
         taken: list[tuple[int, str]] = []
         left: list[tuple[int, str]] = []
@@ -441,7 +442,9 @@ class Saved:
                 pages.append({**_fitted(output, request.schema), "page_no": page_no})
         text = "\n\n".join(f"=== PAGE {no} ===\n{block}" for no, block in left)
         missing = (replace(request, text=text) if taken else request) if left else None
-        return Served(bool(taken), {"pages": pages} if taken else {}, used, seconds, taken, missing)
+        # A run saved before the direct client did this holds `null` for what was left out.
+        output = from_strict({"pages": pages}, request.schema) if taken else {}
+        return Served(bool(taken), output, used, seconds, taken, missing)
 
 
 # --- the metered client ------------------------------------------------------------------------------

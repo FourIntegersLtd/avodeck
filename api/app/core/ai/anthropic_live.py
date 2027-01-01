@@ -42,7 +42,7 @@ from app.core.ai.bedrock import (
 from app.core.ai.bedrock_live import TOOL_NAME
 from app.core.ai.cell import check_endpoint, check_model
 from app.core.ai.prompt import answer_rule, context_block, document_block, system_text
-from app.core.ai.strict import from_flat, strict_limits, strict_schema
+from app.core.ai.strict import from_flat, from_strict, strict_limits, strict_schema
 from app.core.config import AiSettings
 from app.core.http_retry import parse_retry_after
 
@@ -200,8 +200,8 @@ class LiveAnthropic:
             None,
         )
         self._log_call(request, started, "ok" if output is not None else "no_output", request_id=request_id, **counts)
-        if output is not None and strict and flat:  # before the kit's check against the task's own schema
-            output = from_flat(output, request.schema)
+        if output is not None and strict:  # before the kit's check against the task's own schema
+            output = (from_flat if flat else from_strict)(output, request.schema)
         return ModelResponse(
             output=dict(output) if output is not None else {},
             input_tokens=input_tokens,
