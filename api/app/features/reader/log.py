@@ -17,7 +17,7 @@ from app.features.reader import repo
 
 class ReaderPageReadLog:
     async def has_read(self, conn: AsyncConnection, case_id: uuid.UUID, page_no: int, person_id: uuid.UUID) -> bool:
-        return await repo.has_read(conn, case_id, page_no, person_id)
+        return await PageReads().has_read(conn, case_id, page_no, person_id)
 
     async def read_page_ids(self, conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID) -> set[uuid.UUID]:
         return await repo.citing_read_page_ids(conn, case_id, person_id)

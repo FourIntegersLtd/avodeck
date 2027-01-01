@@ -601,6 +601,12 @@ class AiSettings:
     # Direct API only: send the strict schema with "" for an absent value, so it fits the union-type limit
     # (env AI_STRICT_FLAT_NULLS, `core/ai/strict.py`). Off: the request is as before.
     strict_flat_nulls: bool = False
+    # The token-aware limiter (`core/ai/limiter.py`): tokens a minute (env AI_LIMITER_TPM; unset: no token limit)
+    # and what an output token counts for against it (env AI_OUTPUT_TOKEN_WEIGHT).
+    limiter_tpm: int | None = None
+    output_token_weight: int = 10
+    # The model family of an ID that does not say it (env AI_MODEL_FAMILIES, `core/ai/request_shape.py`).
+    model_families: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
 
     @property
     def cost_guard(self) -> CostGuard:
@@ -741,6 +747,13 @@ def ai_settings(env: Mapping[str, str] | None = None) -> AiSettings:
     primaries = {values[name] for name in MODEL_ROLES.values()}
     overflow = tuple(dict.fromkeys(m for m in listed if m not in primaries))
 
+    families: dict[str, str] = {}
+    for item in env_csv(source, "AI_MODEL_FAMILIES"):
+        model_id, _, family = (part.strip() for part in item.partition("="))
+        if not in_region_model_id(model_id) or not family:
+            raise ConfigError("AI_MODEL_FAMILIES must be <in-region model ID>=<family>, comma-separated")
+        families[model_id] = family
+
     direct = provider == "anthropic"
     return AiSettings(
         region=values["REGION"],
@@ -764,6 +777,9 @@ def ai_settings(env: Mapping[str, str] | None = None) -> AiSettings:
         anthropic_endpoint=ANTHROPIC_ENDPOINT if direct else "",
         strict_flat_nulls=env_bool(source, "AI_STRICT_FLAT_NULLS"),
         overflow_models=overflow,
+        limiter_tpm=number("AI_LIMITER_TPM", 0) if source.get("AI_LIMITER_TPM", "").strip() else None,
+        output_token_weight=number("AI_OUTPUT_TOKEN_WEIGHT", AiSettings.output_token_weight),
+        model_families=MappingProxyType(families),
     )
 
 

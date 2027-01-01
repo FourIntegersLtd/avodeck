@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
-import { pageImage } from "../../foundation/lib/pageImageCache";
+import { forgetPage, pageImage } from "../../foundation/lib/pageImageCache";
 import { errorAction, errorMessage, type ErrorAction } from "../../foundation/lib/errors";
 import { useResource, type Resource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
@@ -187,6 +187,9 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
   const [searchParams] = useSearchParams();
   const factFromUrl = searchParams.get("fact");
   const opened = useRef(Date.now());
+  // The version of the picture on the screen (what "I've read this page" names), and a count to fetch it again.
+  const shownVersion = useRef<string | null>(null);
+  const [pictureRound, setPictureRound] = useState(0);
   const detail = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/pages/{page_no}", { params: { path: { case_id: caseId, page_no: pageNo } } })), [caseId, pageNo], { cache: "reader/Reader#ReadPage:detail" });
   const progress = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/progress", casePath(caseId))), [caseId], { cache: "reader/Reader#ReadPage:progress" });
   // The next page that exists (none after the last page), so Next and J stop there.
@@ -337,7 +340,15 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
     setNotice(null);
     try {
       const dwell_seconds = Math.max(0, Math.round((Date.now() - opened.current) / 1000));
-      const readPage = () => unwrap(api.POST("/v1/cases/{case_id}/pages/{page_no}/read", { params: { path: { case_id: caseId, page_no: pageNo } }, body: { dwell_seconds } }));
+      let changed = false;
+      const readPage = async () => {
+        // Pressed while the picture is still on its way: wait until it is on the screen (PageImage notes it first).
+        if (!shownVersion.current) await pageImage(caseId, pageNo).catch(() => undefined);
+        const source_version_id = shownVersion.current;
+        if (!source_version_id) throw new ApiError(409, "not_shown");
+        const done = await unwrap(api.POST("/v1/cases/{case_id}/pages/{page_no}/read", { params: { path: { case_id: caseId, page_no: pageNo } }, body: { dwell_seconds, source_version_id } }));
+        changed = done.page_changed;
+      };
       if (entryId) {
         try {
           await unwrap(api.POST("/v1/cases/{case_id}/entries/{entry_id}/read", { params: { path: { case_id: caseId, entry_id: entryId } }, body: { dwell_seconds } }));
@@ -348,16 +359,30 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
       } else {
         await readPage();
       }
+      if (changed) {
+        fetchPictureAgain();
+        setNotice(w("read.page_changed"));
+        return;
+      }
       setRead(true);
       noteRead(caseId, pageNo);
       caseProgressChanged(caseId);
       await loadFacts();
       progress.reload();
     } catch (error) {
-      setNotice(errorMessage(error));
+      const unseen = error instanceof ApiError && (error.code === "not_shown" || error.code === "not_seen");
+      if (unseen) fetchPictureAgain();
+      setNotice(error instanceof ApiError && error.code === "not_shown" ? w("read.not_shown") : errorMessage(error));
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Drops the kept picture, so the one now on the server is fetched, shown and noted as sent. */
+  function fetchPictureAgain() {
+    shownVersion.current = null;
+    forgetPage(caseId, pageNo);
+    setPictureRound((n) => n + 1);
   }
 
   /** Goes forward from an entry of the reading order: to the next one the server names, or back to the check. */
@@ -1169,6 +1194,8 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
               <PageImage
                 caseId={caseId}
                 pageNo={pageNo}
+                reload={pictureRound}
+                onShown={(version) => (shownVersion.current = version)}
                 turn={turn}
                 view={view}
                 filter={filter}

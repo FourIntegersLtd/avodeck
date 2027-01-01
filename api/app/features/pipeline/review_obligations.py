@@ -1,4 +1,4 @@
-"""The ledger of what the named expert has to read (migration 0169, ninth review 2). Append-only; ids and keys only.
+"""The ledger of what the named expert has to read (migration 0181, ninth review 2). Append-only; ids and keys only.
 
 An obligation is open while it has no disposition and the named expert has no read of its picture. When the picture is
 replaced, cut in two or set aside as a confirmed copy, the open ones are copied to where the words now are, one
@@ -13,17 +13,10 @@ from dataclasses import dataclass
 
 from psycopg import AsyncConnection
 
+from app.core.contracts.review_obligations import OPEN
+
 PROCESSING = "processing_exception"
 NO_WORDS, OCR_FAILED, EXTRACTION_FAILED, TOO_LONG = "no_words", "ocr_failed", "extraction_failed", "too_long"
-
-# Ninth review 2.5. P1c moves it to `core/contracts/review_obligations.py`. The read's version is looked up through
-# `to_jsonb` because `page_reads.source_version_id` arrives with 0244 (P1b): until then no read satisfies anything.
-_OPEN = (
-    " not exists (select 1 from app.page_review_dispositions d where d.obligation_id = o.id)"
-    " and not exists (select 1 from app.page_reads r join app.cases c on c.id = r.case_id"
-    " and c.named_expert_id = r.person_id where r.case_id = o.case_id and r.page_id = o.page_id"
-    " and r.counts_for_citing and to_jsonb(r) ->> 'source_version_id' = o.source_version_id::text)"
-)
 
 
 @dataclass(frozen=True)
@@ -98,7 +91,7 @@ async def _open(conn: AsyncConnection, case_id: uuid.UUID, where: str, value: uu
     cur = await conn.execute(
         "select o.id, o.origin, o.label_key, o.issue_id, o.run_id, o.entry_id, o.entry_kind, o.entry_first_n,"  # noqa: S608
         " o.entry_last_n, o.text_version_id from app.page_review_obligations o"
-        f" where o.case_id = %s and {where} and {_OPEN} order by o.created_at, o.id",
+        f" where o.case_id = %s and {where} and {OPEN} order by o.created_at, o.id",
         (case_id, value),
     )
     return [_Open(*r) for r in await cur.fetchall()]
@@ -115,7 +108,7 @@ async def _copy(
     text_version_id: uuid.UUID | None,
 ) -> bool:
     """Copies `old` to the version, with its transfer row. False when it could not be given one: the same obligation
-    is there with a parent already."""
+    is there with a parent already, or has ended, and one that has ended cannot stand for this one."""
     fields = {
         "case_id": case_id,
         "page_id": page_id,
@@ -133,13 +126,17 @@ async def _copy(
     made = await add(conn, **fields)  # type: ignore[arg-type]
     if made is None:
         cur = await conn.execute(
-            "select id from app.page_review_obligations where source_version_id = %s and origin = %s"
-            " and issue_id is not distinct from %s and entry_id is not distinct from %s"
-            " and text_version_id is not distinct from %s",
+            "select o.id, d.obligation_id is not null from app.page_review_obligations o"
+            " left join app.page_review_dispositions d on d.obligation_id = o.id"
+            " where o.source_version_id = %s and o.origin = %s"
+            " and o.issue_id is not distinct from %s and o.entry_id is not distinct from %s"
+            " and o.text_version_id is not distinct from %s",
             (version_id, old.origin, old.issue_id, old.entry_id, text_version_id),
         )
         row = await cur.fetchone()
         assert row is not None
+        if row[1]:
+            return False
         made = uuid.UUID(str(row[0]))
     cur = await conn.execute(
         "insert into app.page_review_obligation_transfers (case_id, from_obligation_id, to_obligation_id, kind)"

@@ -34,6 +34,7 @@ from app.core.contracts.pipeline import (
 )
 from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.db import Database
+from tests.support.page_versions import read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -231,7 +232,7 @@ async def test_today_shows_pages_to_read_and_pages_to_type(
     assert (to_type["screen"], to_type["count"]) == ("S10", len(UNREADABLE))
     assert all(i["label_key"].startswith("reader.") for i in (to_read, to_type))
 
-    assert (await client.post(url(world, "pages/1/read"), json={"dwell_seconds": 20})).status_code == 200
+    assert (await client.post(url(world, "pages/1/read"), json=read_body(world["case"], 1, 20))).status_code == 200
     assert (
         await client.put(url(world, f"pages/{UNREADABLE[0]}/transcription"), json={"text": TEXT})
     ).status_code == 202

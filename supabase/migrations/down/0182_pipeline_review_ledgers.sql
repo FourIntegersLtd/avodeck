@@ -1,4 +1,4 @@
--- 0170 down: the ledger goes; stale and not-eligible answers become `not_read`, their tries kept.
+-- 0182 down: the ledger goes; stale and not-eligible answers become `not_read`, their tries kept.
 
 set role app_migrator;
 set lock_timeout = '3s';

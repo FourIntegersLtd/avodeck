@@ -12636,6 +12636,12 @@ export interface components {
         ReadIn: {
             /** Dwell Seconds */
             dwell_seconds: number;
+            /**
+             * Source Version Id
+             * Format: uuid
+             * @description The version of the page picture that was shown (its ETag).
+             */
+            source_version_id: string;
         };
         /** ReadOut */
         ReadOut: {
@@ -12644,6 +12650,11 @@ export interface components {
              * Format: date-time
              */
             first_read_at: string;
+            /**
+             * Page Changed
+             * @description The page's picture has changed since the one that was read.
+             */
+            page_changed: boolean;
             /** Page No */
             page_no: number;
             /** Read */

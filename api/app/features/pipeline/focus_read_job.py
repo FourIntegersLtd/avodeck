@@ -55,6 +55,7 @@ from app.features.pipeline import (
     focus_read_repo,
     focus_repo,
     focus_runs,
+    page_versions,
     repo,
     review_obligations,
     steplog,
@@ -222,6 +223,8 @@ async def read_focus_entries(ctx: JobContext) -> None:
         if kit is not None and not stop.now:
             async with ctx.transaction() as conn:
                 stop.now = stop.now or not await _wanted(conn, ctx.case_id, version.id)
+                if not stop.now:  # the words sent, and the versions claimed, are of one moment
+                    await page_versions.lock_pages(conn, [row.page_id for row in batch])
                 items = [] if stop.now else await _items(conn, ctx.case_id, services, batch)
                 with_words = {item.entry_id for item in items}
                 for row in [] if stop.now else batch:
@@ -279,20 +282,19 @@ async def read_focus_entries(ctx: JobContext) -> None:
         if done.paused is not None:
             log.warning("a batch of entries has no AI read for case %s: %s", ctx.case_id, done.paused)
         async with ctx.transaction() as conn:
-            stale.update(
-                await focus_read_repo.store_batch(
-                    conn,
-                    ctx.case_id,
-                    version.id,
-                    batch,
-                    done.reads,
-                    models,
-                    batch_id=claim.batch_id,
-                    unused=(done.unanswered | (claim.entry_ids - sent)) - billed,
-                    prompt_version=task.prompt_version,
-                    job_id=ctx.job_id,
-                )
+            went_stale = await focus_read_repo.store_batch(
+                conn,
+                ctx.case_id,
+                version.id,
+                batch,
+                done.reads,
+                models,
+                batch_id=claim.batch_id,
+                unused=(done.unanswered | (claim.entry_ids - sent)) - billed,
+                prompt_version=task.prompt_version,
+                job_id=ctx.job_id,
             )
+            stale.update(went_stale or ())
             if batch_run is not None and claim.entry_ids:
                 if done.reads:
                     await focus_runs.answered(conn, ctx.case_id, batch_run, ctx.job_id, claim.batch_id, len(done.reads))

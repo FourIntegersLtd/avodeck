@@ -1,5 +1,5 @@
 """Slice A: the review obligation ledger, its transfers and dispositions, and the reconciliation ledger
-(migrations 0169 and 0170, ninth review 2, 4.1 and 4.3). Made-up words."""
+(migrations 0181 and 0182, ninth review 2, 4.1 and 4.3). Made-up words."""
 
 from __future__ import annotations
 
@@ -214,6 +214,24 @@ async def test_duplicate_transfers_only_when_picture_and_words_both_match(
     assert [r[4] for r in obligations(w, copy)] == (["transferred"] if moves else [None])
 
 
+async def test_a_copy_kept_after_all_does_not_end_the_obligation_it_gave_away(w: World) -> None:
+    """The copy gave its obligation to the page kept; then the two swap places. The obligation stays open where it is:
+    the copy's own one has ended already and cannot take it back."""
+    first, second = w.pages[0], w.pages[1]
+    for page in (first, second):
+        await w.version(page, "ingest:1", "a")
+        await w.text(page, "zzalpha")
+    version = w.rows("select id from app.page_source_versions where page_id = %s", first)[0][0]
+    await owe(w, first, uuid.UUID(str(version)), "processing_exception", label_key="extraction_failed")
+    confirm_copy(w, first, second)
+    async with w.job() as conn:
+        assert await review_obligations.transfer_duplicate(conn, w.case_id, first, second) is True
+    async with w.job() as conn:
+        assert await review_obligations.transfer_duplicate(conn, w.case_id, second, first) is False
+    assert [r[4] for r in obligations(w, first)] == ["transferred"]
+    assert [r[4] for r in obligations(w, second)] == [None]
+
+
 async def test_text_change_alone_transfers_nothing(w: World) -> None:
     page = w.pages[0]
     version = await w.version(page)
@@ -285,6 +303,11 @@ async def test_reconcile_job_fills_ledger_and_is_idempotent(w: World) -> None:
         " from app.pages where id = %s",
         (w.pages[1],),
     )
+    await reconcile(w)
+    assert w.rows("select reconciled_at, pages_reconciled from app.case_review_ledgers where case_id = %s") == [
+        (None, 1)
+    ], "the entries of two pages were never looked for, so what is owed for them is not known"
+    w.listed(w.pages[0], w.pages[2])
     await reconcile(w)
     found = ledger(w)
     columns = w.rows(
