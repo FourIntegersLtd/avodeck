@@ -20,7 +20,6 @@ from tests.repository.test_pipeline_streaming_ingest import (  # noqa: F401 - fi
     audited,
     cut_only,
     die_at,
-    eicar,
     emailed,
     flag,
     h,
@@ -33,10 +32,9 @@ from tests.repository.test_pipeline_streaming_ingest import (  # noqa: F401 - fi
     run_again,
     scans,
     storage,
-    text_pdf,
     zipped,
 )
-from tests.repository.test_pipeline_support import Harness
+from tests.repository.test_pipeline_support import Harness, eicar, text_pdf
 
 pytestmark = pytest.mark.anyio
 
