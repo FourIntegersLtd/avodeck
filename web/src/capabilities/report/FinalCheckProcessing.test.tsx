@@ -58,3 +58,46 @@ test.each(["processing_changed", "not_signable"] as const)("a 409 %s at signing 
   await waitFor(() => expect(screen.queryByRole("button", { name: SUBMIT })).toBeNull());
   expect(screen.getByRole("list", { name: M["report.check.open_title"]! })).toBeInTheDocument();
 });
+
+test("the reason for a refusal stays while the report is checked again by itself", async () => {
+  serve("launch", { check: finalCheck({ processing: { revision: 4, open: [] } }) });
+  let looked = 0;
+  let asked = 0;
+  server.use(
+    http.get("/v1/cases/:caseId/report/final-check/latest", () => {
+      looked += 1;
+      return Response.json(finalCheck({ current: looked === 1, ready: looked === 1, processing: { revision: 3 + looked, open: [] } }));
+    }),
+    http.post("/v1/cases/:caseId/report/final-check", () => {
+      asked += 1;
+      return Response.json({ job_id: "77777777-7777-4777-8777-777777777777" }, { status: 202 });
+    }),
+    http.post("/v1/cases/:caseId/report/sign", () => apiError(409, "processing_changed")),
+  );
+  const { user } = renderAt(url);
+  await user.click(await screen.findByRole("checkbox", { name: /^I have read the whole report/ }));
+  await user.click(screen.getByRole("button", { name: SUBMIT }));
+  await waitFor(() => expect(asked).toBe(1));
+  await screen.findByText(M["report.check.running"]!);
+  expect(screen.getByText(M["report.sign.error.processing_changed"]!)).toBeInTheDocument();
+});
+
+test("nothing is said to be put right while something is still open", async () => {
+  const open = [{ code: "open_conflict", count: 1, pages: [12] }];
+  serve("launch", { check: finalCheck({ ready: false, processing: { revision: 4, open } }) });
+  renderAt(`/cases/${CASE_A}/sign`);
+  await screen.findByRole("list", { name: M["report.check.open_title"]! });
+  // the profile answers after the check does
+  await new Promise((done) => setTimeout(done, 50));
+  expect(screen.queryByText(M["report.sign.missing.check"]!)).toBeNull();
+});
+
+test("a long list of open pages shows the first fifty and the true total", async () => {
+  const pages = Array.from({ length: 1200 }, (_, n) => n + 1);
+  const open = [{ code: "failed_page_unchecked", count: pages.length, pages }];
+  serve("launch", { check: finalCheck({ ready: false, processing: { revision: 4, open } }) });
+  renderAt(url);
+  const list = await screen.findByRole("list", { name: M["report.check.open_title"]! });
+  expect(within(list).getAllByRole("link")).toHaveLength(50);
+  expect(within(list).getByText(/first 50 of 1,200 pages/)).toBeInTheDocument();
+});

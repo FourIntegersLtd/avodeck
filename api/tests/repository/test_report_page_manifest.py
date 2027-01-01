@@ -16,6 +16,7 @@ import pytest
 from psycopg import AsyncConnection, AsyncCursor
 
 from app.features.report import manifest as manifests
+from tests.fixtures.report.focus import read_via_entry
 from tests.fixtures.report.manifest import (
     check_page,
     cite_page,
@@ -26,7 +27,7 @@ from tests.fixtures.report.manifest import (
     region,
 )
 from tests.fixtures.report.world import Reads, World, build
-from tests.support.contracts import add_report_version
+from tests.support.contracts import add_fact, add_report_version
 from tests.support.packs import BOTH
 from tests.support.seed import Seed
 
@@ -101,6 +102,8 @@ async def test_the_manifest_takes_the_same_number_of_queries_for_10_and_200_page
             reads.rows.add((w.case, page, n, w.expert))
         version = add_report_version(admin, w.case)
         cite_page(admin, w, w.pages[0], w.plan, version)
+        for page in [r[1] for r in reads.rows if r[0] == w.case and r[2] > 3][: size // 2]:  # many cited pages
+            cite_page(admin, w, page, add_fact(admin, w.case, page, status="verified", value="zz"), version)
         counted: list[str] = []
         found = await build_for(api_dsn, w, reads, counted)
         assert len(found.rows) == size
@@ -199,7 +202,11 @@ async def test_a_failed_page_is_disclosed_and_never_cited(
     own_eyes(admin, world.case, world.pages[2], world.expert, "partly_legible")
     found = await build_for(api_dsn, world, reads)
     row = found.rows[2]
-    assert (row.limitation, row.relied, row.citable_facts) == (True, False, 0)
+    assert (row.limitation, row.relied) == (True, False)
+    assert manifests.signable(found) == []
+    cite_page(admin, world, world.pages[2], world.unread, draft)  # a real citation
+    item = (await opened(api_dsn, world, reads))["failed_page_cited"]
+    assert (item.count, item.pages) == (1, [3])
     said = " ".join(manifests.statement_lines(found, "en"))
     assert "could not be processed automatically: 3" in said
 
@@ -213,3 +220,46 @@ def test_report_code_reads_no_other_slices_table() -> None:
     source = Path(manifests.__file__).read_text()
     text = " ".join(str(n.value) for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Constant))
     assert [t for t in theirs if re.search(rf"\bapp\.{t}\b", text)] == []
+
+
+async def test_the_statement_counts_only_the_latest_whole_page_check(
+    admin: psycopg.Connection, api_dsn: str, world: World, reads: Reads, draft: uuid.UUID
+) -> None:
+    processed(admin, world)
+    rid = region(admin, world.pages[0])
+    admin.execute(
+        "insert into app.own_eyes_checks (case_id, page_id, person_id, revision, image_sha256, outcome, region_id)"
+        " values (%s, %s, %s, 0, %s, 'partly_legible', %s)",
+        (world.case, world.pages[0], world.expert, "b" * 64, rid),
+    )
+    for person_id in (world.expert, world.assistant):
+        own_eyes(admin, world.case, world.pages[1], person_id, "legible")
+        own_eyes(admin, world.case, world.pages[1], person_id, "illegible")
+    lines = manifests.statement_lines(await build_for(api_dsn, world, reads), "en")
+    by_eye = [line for line in lines if "by eye" in line or "assisting" in line]
+    assert len(by_eye) == 2, by_eye  # one for the expert, one for the assistant
+    assert all(line.endswith("illegible: 2") for line in by_eye), by_eye
+
+
+async def test_a_region_replaced_by_a_later_run_is_neither_open_nor_disclosed(
+    admin: psycopg.Connection, api_dsn: str, world: World, reads: Reads, draft: uuid.UUID
+) -> None:
+    processed(admin, world)
+    undecided, disclosed = region(admin, world.pages[0]), region(admin, world.pages[1])
+    disposition(admin, world.case, world.pages[1], world.expert, disclosed, "unresolved_disclosed")
+    admin.execute("update app.page_regions set superseded_at = now() where id = any(%s)", ([undecided, disclosed],))
+    found = await build_for(api_dsn, world, reads)
+    assert manifests.signable(found) == []
+    assert "unresolved" not in " ".join(manifests.statement_lines(found, "en"))
+    assert [r.limitation for r in found.rows] == [False, False, False]
+
+
+async def test_a_page_read_through_an_entry_is_counted_once(
+    admin: psycopg.Connection, api_dsn: str, world: World, reads: Reads, draft: uuid.UUID
+) -> None:
+    processed(admin, world)
+    read_via_entry(admin, world.case, world.pages[2], world.expert)
+    reads.rows.add((world.case, world.pages[2], 3, world.expert))
+    said = " ".join(manifests.statement_lines(await build_for(api_dsn, world, reads), "en"))
+    assert "I read 2 pages in full" in said and "1 page as read from an entry" in said
+    assert "I have read 2 pages" in said and "I have read 3 pages" not in said
