@@ -137,19 +137,41 @@ async def add_pack_terms(
         return cur.rowcount
 
 
-async def retire_pack_terms(conn: AsyncConnection, issue_id: uuid.UUID, pack: MergedPack, wording: str) -> int:
+async def retire_pack_terms(
+    conn: AsyncConnection, issue_id: uuid.UUID, pack: MergedPack, wording: str
+) -> dict[str, str | None]:
     """After an issue is reworded: the pack's rows for a topic and word the new wording does not bring in go back to
     unticked (removed, and marked `retired` so rewording back can tell them from words the expert unticked), so
     confirming does not search for them. Words the expert or the model added, and a row the new
-    wording still brings in, stay as they were. Words belong to one issue, so no other issue is touched."""
+    wording still brings in, stay as they were. Words belong to one issue, so no other issue is touched.
+    Returns each word (in lower case) that was ticked on a row taken away, with how it was chosen: see `keep_ticks`."""
     rows = pack_term_rows(pack, wording)
     cur = await conn.execute(
-        "update app.focus_terms set status = 'removed', retired = true where issue_id = %s and origin = 'pack'"
-        " and status in ('suggested', 'accepted') and (pack_topic_key, lower(term)) not in"
-        " (select * from unnest(%s::text[], %s::text[])) returning id",
+        "with gone as (select id, lower(term) as word, status, chosen from app.focus_terms where issue_id = %s"
+        " and origin = 'pack' and status in ('suggested', 'accepted') and (pack_topic_key, lower(term)) not in"
+        " (select * from unnest(%s::text[], %s::text[])) for update)"
+        " update app.focus_terms t set status = 'removed', retired = true from gone where t.id = gone.id"
+        " returning gone.word, gone.status, gone.chosen",
         (issue_id, [topic for topic, _ in rows], [term["text"].lower() for _, term in rows]),
     )
-    return len(await cur.fetchall())
+    return {word: chosen for word, status, chosen in await cur.fetchall() if status == "accepted"}
+
+
+async def keep_ticks(
+    conn: AsyncConnection, issue_id: uuid.UUID, pack: MergedPack, wording: str, words: dict[str, str | None]
+) -> list[uuid.UUID]:
+    """A word the expert ticked under a topic the new wording left, and that another topic still brings in, stays
+    ticked on that topic's rows, so a reword never stops a search the wording still asks for. Returns those rows."""
+    left = [(topic, word) for topic, term in pack_term_rows(pack, wording) if (word := term["text"].lower()) in words]
+    if not left:
+        return []
+    cur = await conn.execute(
+        "update app.focus_terms t set status = 'accepted', chosen = k.chosen, retired = false"
+        " from unnest(%s::text[], %s::text[], %s::text[]) as k (topic, word, chosen) where t.issue_id = %s"
+        " and t.pack_topic_key = k.topic and lower(t.term) = k.word and t.status <> 'accepted' returning t.id",
+        ([topic for topic, _ in left], [word for _, word in left], [words[word] for _, word in left], issue_id),
+    )
+    return [row[0] for row in await cur.fetchall()]
 
 
 def same_words(wordings: Iterable[str | None], other: Iterable[str | None]) -> bool:

@@ -859,10 +859,13 @@ async def update_issue(
     pack = await _pack(request, conn, case_id)
     if body.remove is not True:
         wording = body.text or row["confirmed_text"] or row["text_verbatim"]
+        gone: dict[str, str | None] = {}
         if body.text is not None:
-            await focus.retire_pack_terms(conn, issue_id, pack, wording)  # the old wording's words go
+            gone = await focus.retire_pack_terms(conn, issue_id, pack, wording)  # the old wording's words go
         # the issue is now the expert's to use: the pack's words for its wording come with it (none are added twice)
         await focus.add_pack_terms(conn, case_id, issue_id, pack, wording)
+        for term_id in await focus.keep_ticks(conn, issue_id, pack, wording, gone):
+            await audit.record(conn, action="focus.term_changed", target=f"focus_term:{term_id}", case_id=case_id)
     await audit.record(conn, action="focus.issue_changed", target=f"focus_issue:{issue_id}", case_id=case_id)
     out = await _one(conn, case_id, pack, issue_id)
     response.headers["etag"] = etag(out.version)
@@ -1167,7 +1170,10 @@ async def add_focus_words(
             "insert into app.focus_terms (case_id, issue_id, term, origin, status, chosen, created_at)"
             " select i.case_id, i.id, %s, 'expert', 'accepted', 'typed', clock_timestamp() from app.focus_issues i"
             " where i.case_id = %s and i.status <> 'removed' and not exists (select 1 from app.focus_terms t"
-            " where t.issue_id = i.id and lower(t.term) = lower(%s)) order by i.number returning id",
+            " where t.issue_id = i.id and lower(t.term) = lower(%s)) order by i.number"
+            # the same word typed elsewhere at this moment: theirs is the row
+            " on conflict (issue_id, coalesce(pack_topic_key, ''), lower(term)) do update set status = 'accepted',"
+            " chosen = 'typed', retired = false where app.focus_terms.status <> 'accepted' returning id",
             (word, case_id, word),
         )
         for term_id in ticked + [r[0] for r in await cur.fetchall()]:
