@@ -363,6 +363,9 @@ def practice_letters():
     ins.text(ins.ml, "GENERAL PRACTITIONER'S REPORT (GPR) - LIFE INSURANCE APPLICATION", "Sans-B", 12, lead=18)
     ins.text(ins.ml, "Insurer: Meridian Life (invented)   Ref: ML-77120-AS   Completed 14/06/2017 by Dr R Patel", "Sans", 9, lead=16)
     ins.printed_date(date(2017, 6, 14))
+    for finding, value in [("Blood pressure", "132/80"), ("Blood pressure", "136/84"), ("Blood pressure", "138/86"),
+                           ("Height", "165 cm"), ("Weight", "68 kg"), ("BMI", "25.0")]:
+        ins.fact("examination", value, finding=finding)     # dated by month only
     qa = [("Length of time patient known to practice", "Registered 2003-2014 and since September 2016."),
           ("Current conditions", "Essential hypertension, well controlled on amlodipine 5 mg. Hypothyroidism on levothyroxine 75 micrograms."),
           ("Most recent blood pressure readings", "05/2017 132/80; 11/2016 136/84; 05/2016 (previous practice) 138/86."),

@@ -39,6 +39,20 @@
               "kind": "prescription",
               "last_word_id": "p1w138",
               "specialty": null
+            },
+            {
+              "author_role": null,
+              "first_word_id": "p1w167",
+              "kind": "examination",
+              "last_word_id": "p1w168",
+              "specialty": null
+            },
+            {
+              "author_role": null,
+              "first_word_id": "p1w172",
+              "kind": "examination",
+              "last_word_id": "p1w173",
+              "specialty": null
             }
           ],
           "facts": [
@@ -99,13 +113,39 @@
                 "p1w137",
                 "p1w138"
               ]
+            },
+            {
+              "clinician_role": null,
+              "fields": {
+                "date": "2024-08-20",
+                "finding": "Body weight"
+              },
+              "kind": "examination",
+              "value": "61.8 kg",
+              "word_ids": [
+                "p1w167",
+                "p1w168"
+              ]
+            },
+            {
+              "clinician_role": null,
+              "fields": {
+                "date": "2024-02-12",
+                "finding": "Blood pressure"
+              },
+              "kind": "examination",
+              "value": "138/84 mmHg",
+              "word_ids": [
+                "p1w172",
+                "p1w173"
+              ]
             }
           ],
           "printed_dates": [],
           "references_out": [],
           "source_type": "primary_care_record"
         },
-        "output_tokens": 378
+        "output_tokens": 520
       },
       {
         "input_tokens": 827,
@@ -139,6 +179,20 @@
               "first_word_id": "p1w136",
               "kind": "prescription",
               "last_word_id": "p1w138",
+              "specialty": null
+            },
+            {
+              "author_role": null,
+              "first_word_id": "p1w167",
+              "kind": "examination",
+              "last_word_id": "p1w168",
+              "specialty": null
+            },
+            {
+              "author_role": null,
+              "first_word_id": "p1w172",
+              "kind": "examination",
+              "last_word_id": "p1w173",
               "specialty": null
             }
           ],
@@ -200,13 +254,39 @@
                 "p1w137",
                 "p1w138"
               ]
+            },
+            {
+              "clinician_role": null,
+              "fields": {
+                "date": "2024-08-20",
+                "finding": "Body weight"
+              },
+              "kind": "examination",
+              "value": "61.8 kg",
+              "word_ids": [
+                "p1w167",
+                "p1w168"
+              ]
+            },
+            {
+              "clinician_role": null,
+              "fields": {
+                "date": "2024-02-12",
+                "finding": "Blood pressure"
+              },
+              "kind": "examination",
+              "value": "138/84 mmHg",
+              "word_ids": [
+                "p1w172",
+                "p1w173"
+              ]
             }
           ],
           "printed_dates": [],
           "references_out": [],
           "source_type": "primary_care_record"
         },
-        "output_tokens": 378
+        "output_tokens": 520
       }
     ]
   }

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import random
+import re
 from datetime import date
 
 from reportlab.lib.units import mm
@@ -238,6 +239,8 @@ def optician_letter(doc_id, *, dated: date, findings, request):
     d.y -= 14
     d.text(d.ml, "A. Kowalski MCOptom", "Serif", 10)
     _f(d, "letter", findings[:60], quote=findings.split(".")[0], when=dated)
+    for finding, value in re.findall(r"(Intraocular pressures) (R \d+ L \d+ mmHg)", findings):
+        _f(d, "examination", value, quote=f"{finding} {value}", when=dated, finding=finding)
     return d
 
 
@@ -306,6 +309,9 @@ def ecg(doc_id, *, recorded: date, time, rate, pr, qrs, qt, qtc, interp, where):
     d.y = top - gh - 8 * mm
     d.printed_date(recorded)
     _f(d, "result", interp, when=recorded, test="ECG", rate=rate)
+    for test, value in [("Vent rate", f"{rate} BPM"), ("PR int", f"{pr} ms"), ("QRS dur", f"{qrs} ms"),
+                        ("QT/QTc", f"{qt}/{qtc} ms")]:
+        _f(d, "result", value, quote=f"{test} {value}", when=recorded, test=test)
     return d
 
 
@@ -377,6 +383,8 @@ def riverside_letter(doc_id, *, dated: date, service, clinician, sessions, summa
         d.para(d.ml + 4 * mm, v, W - d.ml - d.mr - 4 * mm, "Sans", 9.5)
         d.y -= 3
     _f(d, "letter", f"{service} discharge", quote=outcome.split(".")[0], when=dated)
+    for finding, value in re.findall(r"(Weight) ([\d.]+ kg)", summary):
+        _f(d, "examination", value, quote=f"{finding} {value}", when=dated, finding=finding)
     return d
 
 

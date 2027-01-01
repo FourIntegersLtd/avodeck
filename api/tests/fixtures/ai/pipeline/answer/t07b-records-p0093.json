@@ -18,6 +18,13 @@
               "kind": "letter",
               "last_word_id": "p1w47",
               "specialty": null
+            },
+            {
+              "author_role": null,
+              "first_word_id": "p1w50",
+              "kind": "examination",
+              "last_word_id": "p1w54",
+              "specialty": null
             }
           ],
           "facts": [
@@ -33,6 +40,22 @@
                 "p1w46",
                 "p1w47"
               ]
+            },
+            {
+              "clinician_role": null,
+              "fields": {
+                "date": "2022-09-12",
+                "finding": "Intraocular pressures"
+              },
+              "kind": "examination",
+              "value": "R 23 L 22 mmHg",
+              "word_ids": [
+                "p1w50",
+                "p1w51",
+                "p1w52",
+                "p1w53",
+                "p1w54"
+              ]
             }
           ],
           "printed_dates": [
@@ -41,7 +64,7 @@
           "references_out": [],
           "source_type": "letters"
         },
-        "output_tokens": 109
+        "output_tokens": 189
       }
     ]
   }

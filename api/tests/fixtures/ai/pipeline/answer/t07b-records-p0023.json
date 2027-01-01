@@ -18,9 +18,72 @@
               "kind": "letter",
               "last_word_id": "p1w49",
               "specialty": null
+            },
+            {
+              "author_role": null,
+              "first_word_id": "p1w77",
+              "kind": "prescription",
+              "last_word_id": "p1w79",
+              "specialty": null
+            },
+            {
+              "author_role": null,
+              "first_word_id": "p1w88",
+              "kind": "prescription",
+              "last_word_id": "p1w90",
+              "specialty": null
+            },
+            {
+              "author_role": null,
+              "first_word_id": "p1w95",
+              "kind": "prescription",
+              "last_word_id": "p1w97",
+              "specialty": null
             }
           ],
           "facts": [
+            {
+              "clinician_role": null,
+              "fields": {
+                "date": "2019-03-14",
+                "dose": "1g four times a day when required"
+              },
+              "kind": "prescription",
+              "value": "Paracetamol 500mg tablets",
+              "word_ids": [
+                "p1w77",
+                "p1w78",
+                "p1w79"
+              ]
+            },
+            {
+              "clinician_role": null,
+              "fields": {
+                "date": "2019-03-14",
+                "dose": "5mg once daily"
+              },
+              "kind": "prescription",
+              "value": "Amlodipine 5mg tablets",
+              "word_ids": [
+                "p1w88",
+                "p1w89",
+                "p1w90"
+              ]
+            },
+            {
+              "clinician_role": null,
+              "fields": {
+                "date": "2019-03-14",
+                "dose": "75mcg once daily"
+              },
+              "kind": "prescription",
+              "value": "Levothyroxine 75 micrograms",
+              "word_ids": [
+                "p1w95",
+                "p1w96",
+                "p1w97"
+              ]
+            },
             {
               "clinician_role": null,
               "fields": {
@@ -56,7 +119,7 @@
           ],
           "source_type": "hospital"
         },
-        "output_tokens": 150
+        "output_tokens": 385
       }
     ]
   }
