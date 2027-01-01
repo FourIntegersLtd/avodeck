@@ -16,12 +16,11 @@ import pytest
 
 from app.core.ai.bedrock import ModelRequest, ModelRequestRefused, ModelResponse
 from app.core.ai.kit import AiKit
+from app.core.config import PipelineBatchSettings as BatchSettings
 from app.core.contracts import page_states
 from app.core.contracts.pipeline import extract_page_text
-from app.core.config import PipelineBatchSettings as BatchSettings
 from app.core.errors import ProcessingPaused
-from app.features.pipeline import lane_extract, lane_report, repo, words
-from app.features.pipeline import batches
+from app.features.pipeline import batches, lane_extract, lane_report, repo, words
 from app.features.pipeline.batches import BatchRunClosed
 from tests.repository import test_pipeline_lane_findings as findings
 from tests.repository import test_pipeline_lane_fixes as fixes
@@ -169,12 +168,21 @@ async def test_a_pause_stores_the_answers_already_received(
         async with world(model, [RESULT]):
             pass
     assert kept == [1]
-    found = admin.execute(
-        "select r.reason from app.page_regions r join app.pages p on p.id = r.page_id"
-        " where p.bundle_id = (select bundle_id from app.cases where id = %s) and r.superseded_at is null",
-        (cases[0],),
-    ).fetchall()
-    assert ("not_asked",) in found  # what was not asked is left open, with why
+    bundle = "p.bundle_id = (select bundle_id from app.cases where id = %s)"
+    if lane == 1:  # what was not asked is left open, with why
+        found = admin.execute(
+            f"select r.reason from app.page_regions r join app.pages p on p.id = r.page_id where {bundle}"  # noqa: S608
+            " and r.superseded_at is null",
+            (cases[0],),
+        ).fetchall()
+        assert ("not_asked",) in found
+    else:  # the sweep was answered before the pause: the lane row records the second look that was due
+        found = admin.execute(
+            "select r.action::text, r.reasons::text[] from app.page_stage_results r"
+            f" join app.pages p on p.id = r.page_id where {bundle} and r.stage = 'lane1'",  # noqa: S608
+            (cases[0],),
+        ).fetchall()
+        assert [a for a, _ in found] == ["escalate"] and "refused_value" in found[0][1]
 
 
 # --- 4: a page break between two page batches --------------------------------------------------------
@@ -212,7 +220,7 @@ THREE = [
 
 def three(lane: int, page: wiring.Page) -> list[dict[str, Any]]:
     def own(**fields: str) -> dict[str, Any]:
-        found = page.fact("prescription", **fields)
+        found = page.fact("prescription", 0, **fields)
         return {**found, "entry_anchor": found["record_anchor"]}
 
     if "Amlodipine" in page.text:
@@ -383,7 +391,7 @@ async def test_with_the_flag_off_facts_carry_nothing_of_the_lanes(world: Opener)
             pages_ = wiring.pages_in(request.text)
             found = []
             for p in pages_:
-                fact = {
+                fact: dict[str, Any] = {
                     "kind": "result",
                     "clinician_role": None,
                     "fields": {},

@@ -2,14 +2,18 @@
 
 set role app_migrator;
 
-drop function if exists app.forget_page_results(uuid[]);
-
 delete from app.stage_timings where stage in ('lane1', 'lane2', 'lane3', 'sweep');
 alter table app.stage_timings
   drop constraint stage_timings_stage_check,
   add constraint stage_timings_stage_check
     check (stage in ('split', 'ocr', 'sort', 'duplicates', 'missing', 'embed'));
+delete from app.page_stage_results r using app.page_stage_results later
+ where later.page_id = r.page_id and later.stage = r.stage and later.stage_version = r.stage_version
+   and later.reading > r.reading;
 alter table app.page_stage_results
+  drop constraint if exists page_stage_results_page_stage_reading_key,
+  add constraint page_stage_results_page_id_stage_stage_version_key unique (page_id, stage, stage_version),
+  drop column if exists reading,
   drop constraint if exists page_stage_results_lane_check,
   drop constraint if exists page_stage_results_counts_check,
   drop constraint if exists page_stage_results_flagged_check,
@@ -26,6 +30,7 @@ alter table app.page_stage_results
   drop column if exists flagged_word_ids,
   drop column if exists failed,
   drop column if exists lane_reached;
+alter table app.pages drop column if exists reading;
 drop type if exists app.lane_action;
 drop type if exists app.lane_reason;
 drop type if exists app.lane_reason_group;
