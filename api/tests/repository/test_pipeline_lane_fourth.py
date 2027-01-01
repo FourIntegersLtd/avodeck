@@ -44,7 +44,7 @@ def ranged(lane: int, page: wiring.Page) -> list[dict[str, Any]]:
     """Potassium, with the normal range where the page prints one; sodium beside it where it is there."""
     found = []
     if "5.9" in page.text:
-        fields = {"test": "Potassium", "value": "5.9", "unit": "mmol"}
+        fields: dict[str, Any] = {"test": "Potassium", "value": "5.9", "unit": "mmol"}
         if "3.5-5.3" in page.text:
             fields["reference_range"] = "3.5-5.3"
         found.append(page.fact("result", **fields))
