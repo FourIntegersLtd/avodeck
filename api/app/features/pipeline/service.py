@@ -1280,7 +1280,9 @@ def _new_facts(
                 kind=str(f["kind"]),
                 fields=extract.checked_fields(str(f["kind"]), fields, f["word_ids"], ordered, struck, when, pack),
                 value=str(f["value"]),
-                word_ids=date_repair.cited_with(f["word_ids"], extra, ordered, apart=apart) if extra else list(f["word_ids"]),
+                word_ids=date_repair.cited_with(f["word_ids"], extra, ordered, apart=apart)
+                if extra
+                else list(f["word_ids"]),
                 bbox=extract.box(f["word_ids"], polygons, width, height),
                 event_date=when,
                 date_basis=basis,
@@ -2379,7 +2381,9 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                 if got is None:
                     continue
                 cited = (
-                    date_repair.cited_with(fact.word_ids, got.cite, ordered, apart=fact.from_lanes) if got.cite else None
+                    date_repair.cited_with(fact.word_ids, got.cite, ordered, apart=fact.from_lanes)
+                    if got.cite
+                    else None
                 )
                 if await repo.set_fact_event_date(
                     conn,
