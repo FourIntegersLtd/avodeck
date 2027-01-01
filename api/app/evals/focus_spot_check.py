@@ -8,10 +8,20 @@ no shares. No product code may import it (`tests/guards/test_foundation_evals_bo
 
 from __future__ import annotations
 
+import argparse
+import json
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
 
-from app.evals.focus_routes import Bundle
+from app.core.packs import REPO
+from app.evals import focus_routes
+from app.evals.focus_routes import Bundle, Row
+from app.features.pipeline import focus_read
+
+OUT = REPO / "evals" / "focus-spot-check.md"
 
 ISSUE = "i1"  # a bundle holds one issue
 GRADES = ("clear", "may", "none", "cannot_assess")
@@ -89,3 +99,64 @@ def render(results: Sequence[Result]) -> str:
             marked = [f"{row} (planted)" if row in each.planted else row for row in each.ids[category]]
             lines.append(f"- {category}: {' '.join(marked) or 'no rows'}")
     return "\n".join(lines) + "\n"
+
+
+# The stored answers ---------------------------------------------------------------------------------------------
+
+
+def prompt_version() -> str:
+    return focus_read.PROMPT_VERSION
+
+
+def graded(bundle: Bundle, rows: Sequence[Row], answer: Mapping[str, Any]) -> dict[str, str]:
+    """The only contact with the product's parser and checks: row id to a grade or `failed`."""
+    ids = {uuid.uuid5(uuid.NAMESPACE_URL, row["id"]): row for row in rows}
+    items = [focus_read.Item(key, key, focus_routes._entry(row).words) for key, row in ids.items()]
+    reads = focus_read.checked(items, answer, [reason.key for reason in bundle.pack.focus_raise_reasons()])
+    return {row["id"]: reads[key].grade if key in reads else FAILED for key, row in ids.items()}
+
+
+def spot(bundle: Bundle) -> Result:
+    """The bundle's stored answers (`ai_read/<topic>.json` beside it, or why there are none to use)."""
+    path = bundle.folder / "ai_read" / f"{bundle.topic}.json"
+    if not path.exists():
+        return not_run(bundle, "no recorded answers")
+    try:
+        data = json.loads(path.read_text())
+        version = data["prompt_version"]
+        batches = [([str(i) for i in batch["rows"]], batch["answer"]) for batch in data["batches"]]
+    except (ValueError, KeyError, TypeError):
+        return not_run(bundle, "the answers file cannot be read")
+    if version != prompt_version():
+        return not_run(bundle, "the recorded answers are for another prompt")
+    if data.get("hand_made") is True:
+        source = HAND_MADE
+    elif model := data.get("model_id"):
+        source = f"recorded answers of the model {model}"
+    else:
+        return not_run(bundle, "the answers do not say where they came from")
+    rows = {row["id"]: row for row in bundle.rows}
+    if any(i not in rows for ids, _ in batches for i in ids):
+        return not_run(bundle, "the answers name a row the bundle does not hold")
+    verdicts: dict[str, str] = {}
+    for ids, answer in batches:
+        for row, verdict in graded(bundle, [rows[i] for i in ids], answer).items():
+            if verdicts.get(row) not in GRADES:  # a retry may mend a failure; a stored grade is not asked again
+                verdicts[row] = verdict
+    return result(bundle, verdicts, source)
+
+
+# The command ---------------------------------------------------------------------------------------------------
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m app.evals.focus_spot_check", description=__doc__)
+    parser.add_argument("--out", type=Path, default=OUT, help="where to write the report")
+    out = parser.parse_args(argv).out
+    out.write_text(render([spot(focus_routes.load(path)) for path in focus_routes.bundle_files()]))
+    print(f"wrote {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,5 +1,5 @@
 # Avodeck API and worker (one Poetry project, Python 3.12). Run from api/ or via the root Makefile.
-.PHONY: help install start worker test test-parallel test-unit guards test-feature lint typecheck packs openapi schemathesis eval eval-links eval-focus eval-focus-vectors ci
+.PHONY: help install start worker test test-parallel test-unit guards test-feature lint typecheck packs openapi schemathesis eval eval-links eval-focus eval-focus-spot-check eval-focus-vectors ci
 
 # pytest on the given paths; no tests collected (exit 5) passes until those tests exist.
 # TODO: once the first rule test lands in tests/guards, make `guards` fail on exit 5.
@@ -82,6 +82,9 @@ eval-links:     ## T-11 links recall@10 with the in-process models (MODELS_DIR; 
 
 eval-focus:     ## focused review searches over the planted bundles; offline and free, counts and row ids only
 	poetry run python -m app.evals.focus_routes
+
+eval-focus-spot-check:  ## write ../evals/focus-spot-check.md from the recorded answers; offline and free
+	poetry run python -m app.evals.focus_spot_check
 
 # After a bundle row or a pack word changes. Free, in this process; commit the vectors.npz it writes.
 eval-focus-vectors:  ## embed the planted bundles with the pinned model (MODELS_DIR; scripts/fetch_models.py)
