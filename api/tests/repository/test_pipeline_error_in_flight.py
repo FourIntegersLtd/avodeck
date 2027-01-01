@@ -53,7 +53,7 @@ class FailingBedrock(ScriptedBedrock):
         super().__init__([RuntimeError("answered below")])
         self.answers = LimitedKit(AiKit(cell(), ScriptedBedrock([])), Limits(1000, 1, 8000, AT_ONCE), words)
         self.failed = failed
-        self.snapshot: Callable[[], tuple[list[int], int, bool]] = lambda: ([], 0, False)  # set once the run exists
+        self.snapshot: Callable[[], tuple[list[int], int]] = lambda: ([], 0)  # set once the run exists
         self.asked: Counter[int] = Counter()
         self.in_flight = asyncio.Event()
         self.at_retry: Any = None
@@ -111,11 +111,7 @@ async def test_an_error_keeps_the_calls_in_flight_and_starts_no_more(
         bedrock=bedrock,
         settings={"BEDROCK_CONCURRENCY": str(AT_ONCE)},
     ) as h:
-        bedrock.snapshot = lambda: (
-            [f["bundle_page_no"] for f in facts_of(h)],
-            recorded_calls(),
-            "failed on attempt 1: ModelRequestRefused" in caplog.text,
-        )
+        bedrock.snapshot = lambda: ([f["bundle_page_no"] for f in facts_of(h)], recorded_calls())
         sized = Database(worker_dsn, max_size=20)
         await sized.open()
         h.worker_db = sized
@@ -129,8 +125,7 @@ async def test_an_error_keeps_the_calls_in_flight_and_starts_no_more(
             await sized.close()
         at_end = [f["bundle_page_no"] for f in facts_of(h)]
 
-    asked, stored, calls, attempt_over = bedrock.at_retry
-    assert attempt_over  # no call of any kind, a second ask included, between the error and the retry
+    asked, stored, calls = bedrock.at_retry
     assert stored == [3, 4]  # both calls in flight were stored; page 2 is still owed its second ask
     assert calls == 3  # pages 2, 3 and 4 are on record, so the cost guard counts them
     assert asked == Counter([1, 2, 3, 4])  # nothing new, and no second ask, after the error

@@ -89,6 +89,7 @@ async def test_nothing_a_page_says_and_no_error_message_reaches_any_record(
         for r in caplog.records
         if r.name.startswith("app.")  # our own loggers; botocore's debug lines carry hex that can contain "5919"
     )
+    everything = re.sub(r"\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", "<id>", everything)  # so can a random id
     for secret in (SECRET_NAME, "Testpatient", "Jane", "943 476", "9434765919", "5919"):
         assert secret not in everything
 
