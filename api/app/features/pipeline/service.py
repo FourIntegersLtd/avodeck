@@ -40,6 +40,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mappin
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
+from itertools import takewhile
 from pathlib import Path
 from typing import Any
 
@@ -707,24 +708,94 @@ async def _opened_words(
     ]
 
 
-def _same_words(wanted: Sequence[str], value: str | None, words: Sequence[tuple[str, str]]) -> list[str] | None:
-    """The ids of the first unbroken run of `words` that reads exactly as `wanted` once both are cut
-    into rule 2's atoms (`provenance.atoms`: "1.5" is not "15", "<60" is not "60"), and in which the
-    fact's value still passes the provenance check."""
+def _places(wanted: Sequence[str], words: Sequence[tuple[str, str]]) -> Iterator[tuple[int, int]]:
+    """Each unbroken run of `words`, as (first, last) place, that reads exactly as `wanted` once both are cut
+    into rule 2's atoms (`provenance.atoms`: "1.5" is not "15", "<60" is not "60")."""
     target = provenance.atoms(" ".join(wanted))
     if not target:
-        return None
-    texts = dict(words)
+        return
+    marks = list(takewhile(lambda text: not provenance.atoms(text), reversed(wanted)))[::-1]
     for start in range(len(words)):
         for end in range(start, len(words)):
             found = provenance.atoms(" ".join(text for _, text in words[start : end + 1]))
-            if len(found) >= len(target):
+            if found == target:  # the words with no atoms at the end of `wanted` ("-") go with it, in their order
+                for text in marks:
+                    if end + 1 >= len(words) or words[end + 1][1] != text:
+                        break
+                    end += 1
+                yield start, end
                 break
-        if found == target:
-            ids = [word_id for word_id, _ in words[start : end + 1]]
-            if value is None or provenance.supported(value, ids, texts):
-                return ids
+            if len(found) > len(target):  # not `>=`: a "%" in a word of its own changes an atom, not their number
+                break
+
+
+def _same_words(wanted: Sequence[str], value: str | None, words: Sequence[tuple[str, str]]) -> list[str] | None:
+    """The ids of the first such run in which the fact's value still passes the provenance check."""
+    texts = dict(words)
+    for start, end in _places(wanted, words):
+        ids = [word_id for word_id, _ in words[start : end + 1]]
+        if value is None or provenance.supported(value, ids, texts):
+            return ids
     return None
+
+
+def _moved_words(
+    word_ids: Sequence[str], value: str | None, old: Sequence[tuple[str, str]], new: Sequence[tuple[str, str]]
+) -> list[str] | None:
+    """Where the words `word_ids` of the old reading stand in the new one, or None when that cannot be told. A fact
+    whose words stand apart moves run by run, in the same order on the page; every run must have one possible place.
+    Its value must then be shown by one run, or be all the runs read one after another (as the expert checked it)."""
+    order = {word_id: n for n, (word_id, _) in enumerate(old)}
+    if any(w not in order for w in word_ids):
+        return None
+    runs: list[list[int]] = []
+    for n in sorted(order[w] for w in word_ids):
+        if runs and n == runs[-1][-1] + 1:
+            runs[-1].append(n)
+        else:
+            runs.append([n])
+    unchanged = [t for _, t in old] == [t for _, t in new]  # the same text: every word is where it was
+    if len(runs) < 2:
+        if unchanged:
+            same = [new[n][0] for n in runs[0]] if runs else []
+            if same and (value is None or provenance.supported(value, same, dict(new))):
+                return same
+        return _same_words([old[order[w]][1] for w in word_ids], value, new)
+    if unchanged:
+        placed = [(run[0], run[-1]) for run in runs]
+    else:
+        choices: list[list[tuple[int, int]]] = []
+        for run in runs:
+            by_end: dict[int, tuple[int, int]] = {}
+            for start, end in _places([old[n][1] for n in run], new):
+                best = by_end.get(end)
+                if best is None or abs(end - start + 1 - len(run)) < abs(end - best[0] + 1 - len(run)):
+                    by_end[end] = (start, end)
+            choices.append(list(by_end.values()))
+        # The earliest and the latest places that keep the order: they agree only when there is just one way.
+        earliest: list[tuple[int, int]] = []
+        for options in choices:
+            after = earliest[-1][1] if earliest else -1
+            here = min((o for o in options if o[0] > after), key=lambda o: o[1], default=None)
+            if here is None:
+                return None
+            earliest.append(here)
+        latest: list[tuple[int, int]] = []
+        for options in reversed(choices):
+            before = latest[-1][0] if latest else len(new)
+            latest.append(max((o for o in options if o[1] < before), key=lambda o: o[0]))
+        if latest[::-1] != earliest:
+            return None
+        placed = earliest
+    groups = [[new[n][0] for n in range(start, end + 1)] for start, end in placed]
+    ids = [word_id for group in groups for word_id in group]
+    if value is None:
+        return ids
+    texts = dict(new)
+    shown = [a for group in groups for a in provenance.atoms(" ".join(texts[w] for w in group))]
+    if provenance.supported(value, ids, texts):
+        return ids
+    return ids if not provenance.has_hidden_characters(value) and provenance.atoms(value) == shown else None
 
 
 def _moved_fields(
@@ -735,21 +806,32 @@ def _moved_fields(
     new: Mapping[str, str],
 ) -> dict[str, list[str]]:
     """Each field's words in the new reading, for a fact whose words `word_ids` now read as `found`: the new words
-    holding the same atoms of that run as the field's old ones did."""
+    holding the same atoms as the field's old ones did. A word with no atoms of its own ("<", "%") is placed by what
+    it says and the atoms before it, and also goes with a neighbour whose atom it changes."""
 
-    def places(ids: Sequence[str], texts: Mapping[str, str]) -> dict[str, set[int]]:
-        out, start = {}, 0
+    def places(ids: Sequence[str], texts: Mapping[str, str]) -> dict[str, set[object]]:
+        out: dict[str, set[object]] = {}
+        start = 0
         for word_id in ids:
             end = start + len(provenance.atoms(texts[word_id]))
-            out[word_id], start = set(range(start, end)), end
+            out[word_id] = set(range(start, end)) or {(start, texts[word_id].strip())}
+            start = end
         return out
+
+    def joins(first: str, second: str) -> bool:
+        a, b = provenance.atoms(new[first]), provenance.atoms(new[second])
+        return (not a or not b) and provenance.atoms(f"{new[first]} {new[second]}") != a + b
 
     before, after = places(word_ids, old), places(found, new)
     moved = {}
     for name, ids in fields.items():
         cited = set().union(*(before.get(i, set()) for i in ids))
-        if here := [i for i in found if after[i] & cited]:
-            moved[name] = here
+        here = {i for i in found if after[i] & cited}
+        for first, second in zip(found, found[1:], strict=False):
+            if (first in here or second in here) and joins(first, second):
+                here |= {first, second}
+        if here:
+            moved[name] = [i for i in found if i in here]
     return moved
 
 
@@ -771,13 +853,13 @@ async def _settle(
     logged: list[tuple[uuid.UUID, list[str], list[str]]] = []
     lost: list[uuid.UUID] = []
     for fact_id, word_ids, value, fields in await repo.checked_facts(conn, case_id, page_id, crypto):
-        wanted = [old[w] for w in word_ids if w in old]
-        found = _same_words(wanted, value, new) if len(wanted) == len(word_ids) else None
+        found = _moved_words(word_ids, value, before, new)
         if found is None:
             lost.append(fact_id)
         else:
             box = extract.box(found, polygons, page.width, page.height) if placed else None
-            moved[fact_id] = (found, box, _moved_fields(fields, word_ids, old, found, dict(new)))
+            in_order = [w for w, _ in before if w in word_ids]
+            moved[fact_id] = (found, box, _moved_fields(fields, in_order, old, found, dict(new)))
             logged.append((fact_id, word_ids, found))
     await repo.settle_facts(conn, page_id, moved)
     if logged:
@@ -1141,9 +1223,12 @@ def _new_facts(
     pack: Any,
     who: Any,
     received: date,
+    *,
+    from_lanes: bool = False,
 ) -> list[repo.NewFact]:
     """The page's facts to store, one for each of `kept` (already checked against their words): result rows checked,
-    dates repaired and judged, fields kept only where the page supports them."""
+    dates repaired and judged, fields kept only where the page supports them. A fact `from_lanes` may cite words that
+    stand apart, so its date never adds the words in between."""
     width, height = size
     facts: list[repo.NewFact] = []
     results = pack.focus_rule_facts().results
@@ -1183,7 +1268,9 @@ def _new_facts(
                 kind=str(f["kind"]),
                 fields=extract.checked_fields(str(f["kind"]), fields, f["word_ids"], ordered, struck, when, pack),
                 value=str(f["value"]),
-                word_ids=(date_repair.cited_with(f["word_ids"], extra, ordered) if extra else list(f["word_ids"])),
+                word_ids=date_repair.cited_with(f["word_ids"], extra, ordered, apart=from_lanes)
+                if extra
+                else list(f["word_ids"]),
                 bbox=extract.box(f["word_ids"], polygons, width, height),
                 event_date=when,
                 date_basis=basis,
@@ -2211,7 +2298,11 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                 )
                 if got is None:
                     continue
-                cited = date_repair.cited_with(fact.word_ids, got.cite, ordered) if got.cite else None
+                cited = (
+                    date_repair.cited_with(fact.word_ids, got.cite, ordered, apart=fact.from_lanes)
+                    if got.cite
+                    else None
+                )
                 if await repo.set_fact_event_date(
                     conn,
                     ctx.case_id,
