@@ -9,22 +9,8 @@ from app.features.reader import schemas
 from app.features.reader.schemas import TranscriptEntryOut, TranscriptList
 
 ALLOWED = {
-    "id",
-    "page_no",
-    "kind",
-    "kind_label",
-    "folded",
-    "author_role",
-    "author_label",
-    "specialty",
-    "event_date",
-    "date_basis",
-    "lines",
-    "results",
-    "result_labels",
-    "section",
-    "before",
-    "after",
+    "id", "page_no", "kind", "kind_label", "folded", "author_role", "author_label", "specialty", "event_date",
+    "date_basis", "lines", "results", "result_labels", "section", "before", "after",
     "unsure",
 }  # before and after: the words printed around the entry on its page, in no entry
 # unsure: where the computer was not sure of a printed word (a place in the lines, held to that below)  # fmt: skip

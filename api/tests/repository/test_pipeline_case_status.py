@@ -84,7 +84,9 @@ async def sweep(h: Harness) -> None:
 
 def end_jobs(h: Harness, status: str, code: str | None = None) -> None:
     """Every bundle job of the case ends this way without running (the queue's own rows are left alone)."""
-    h.admin.execute("update app.jobs set status = 'running' where case_id = %s and status = 'queued'", (h.case_id,))
+    h.admin.execute(
+        "update app.jobs set status = 'running' where case_id = %s and status = 'queued'", (h.case_id,)
+    )
     h.admin.execute(
         "update app.jobs set status = %s, error_code = %s where case_id = %s and status = 'running'",
         (status, code, h.case_id),

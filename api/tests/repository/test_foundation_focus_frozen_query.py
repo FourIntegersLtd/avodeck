@@ -40,18 +40,20 @@ def listed(admin: psycopg.Connection) -> dict[uuid.UUID, tuple[object, ...]]:
             return found
 
 
-def test_it_lists_only_cases_left_off_without_anyone_pressing_the_switch(seed: Seed, admin: psycopg.Connection) -> None:
+def test_it_lists_only_cases_left_off_without_anyone_pressing_the_switch(
+    seed: Seed, admin: psycopg.Connection
+) -> None:
     expert = seed.person()
     org = seed.org(kind="personal", members={expert: "owner"})
     frozen, pressed, on, unused, deleted = (seed.case(org, expert, status="active") for _ in range(5))
     for case in (frozen, pressed, on, deleted):
         confirmed(admin, case, expert)
+    admin.execute("update app.focus_case_choices set enabled = (case_id = %s) where case_id = any(%s)", (on, [
+        frozen, pressed, on, unused, deleted
+    ]))
     admin.execute(
-        "update app.focus_case_choices set enabled = (case_id = %s) where case_id = any(%s)",
-        (on, [frozen, pressed, on, unused, deleted]),
-    )
-    admin.execute(
-        "insert into app.audit_log (person_id, action, target, case_id) values (%s, 'focus.choice_changed', %s, %s)",
+        "insert into app.audit_log (person_id, action, target, case_id) values (%s, 'focus.choice_changed',"
+        " %s, %s)",
         (expert, f"focus_choice:{pressed}", pressed),
     )
     admin.execute("set session_replication_role = replica")

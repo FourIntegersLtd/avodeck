@@ -268,7 +268,9 @@ def launch_page(written: str) -> dict[str, Any]:
 
 def stored_fields(page: dict[str, Any], words: list[tuple[str, str]] = WORDS) -> dict[str, Any]:
     fact = page["facts"][0]
-    return extract.checked_fields(fact["kind"], fact["fields"], fact["word_ids"], words, set(), None, launch_packs()[0])
+    return extract.checked_fields(
+        fact["kind"], fact["fields"], fact["word_ids"], words, set(), None, launch_packs()[0]
+    )
 
 
 @pytest.mark.parametrize("written", ["null", "Null"])
