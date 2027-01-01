@@ -25,7 +25,6 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from app.core.config import focus_obligations_on
 from app.core.contracts import ai_calls, focus, opinions, profile, questions
 from app.core.contracts.case_identity import court_number
 from app.core.contracts.case_names import party_names
@@ -672,13 +671,11 @@ async def review_scope(
         if origin in origins
     ]
     out += [Para(line) for line in closing]
-    if focus_obligations_on():
-        look = await _pages_and_reads(conn, case_id, reads, opened_pages)
-        found = await appendix_lines(
-            conn, case_id, pack, page_nos=look.numbers, seen=look.seen, read=look.read, aside=look.aside
-        )
-        out += [Para(line) for line in found]
-    return out
+    look = await _pages_and_reads(conn, case_id, reads, opened_pages)
+    found = await appendix_lines(
+        conn, case_id, pack, page_nos=look.numbers, seen=look.seen, read=look.read, aside=look.aside
+    )
+    return out + [Para(line) for line in found]
 
 
 async def served_screening_appendix(
@@ -691,7 +688,7 @@ async def served_screening_appendix(
     """The screening appendix as it is kept with a version and shown once that version is served
     (`screening_appendix`). Signing stores it, the last moment a version takes new rows, so it says what the sealed
     files say and nothing later changes it. None when there is no such appendix."""
-    if not focus_obligations_on() or await review_scope_active(conn, case_id) is None:
+    if await review_scope_active(conn, case_id) is None:
         return None
     look = await _pages_and_reads(conn, case_id, reads, opened_pages)
     return await appendix_lines(
@@ -707,7 +704,7 @@ async def sign_off_screening(
     opened_pages: OpenedPages = served_page_ids,
 ) -> SignOff | None:
     """What the sign-off screen says about the screening; None while there is no screening appendix."""
-    if not focus_obligations_on() or await review_scope_active(conn, case_id) is None:
+    if await review_scope_active(conn, case_id) is None:
         return None
     look = await _pages_and_reads(conn, case_id, reads, opened_pages)
     return await sign_off(conn, case_id, pack, page_nos=look.numbers, seen=look.seen, aside=look.aside)

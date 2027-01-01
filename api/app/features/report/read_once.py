@@ -2,18 +2,27 @@
 
 The final check's rules each load what they need through the shared contracts (the confirmed focus, the entries, the
 piles, the must-read core), so one answer asked the database for the same whole lists several times. `ReadOnce` stands
-in for the request's connection while that answer is put together: a `select` with the same words and values goes to
-the database once, and every reader gets all of its rows. Anything else goes through and forgets what was read, so a
-change is seen by what is read after it.
+in for the request's connection while that answer is put together: a read (a `select`, or a `with` that names no
+change or lock) with the same words and values goes to the database once, and every reader gets all of its rows.
+Anything else goes through and forgets what was read, so a change is seen by what is read after it.
 
 For one read-only answer only. Signing reads again after it has waited for a lock, and must not use it.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from psycopg import AsyncConnection
+
+# In a `with`, any of these words may be a change or a row lock, so the statement is not remembered.
+_MAY_CHANGE = re.compile(r"\b(insert|update|delete|merge|share)\b", re.I)
+
+
+def _reads(query: str) -> bool:
+    start = query.lstrip().lower()
+    return start.startswith("select") or start.startswith("with") and not _MAY_CHANGE.search(query)
 
 
 class _Rows:
@@ -62,7 +71,7 @@ class ReadOnce:
         self._answers: dict[tuple[str, str, Any], tuple[list[Any], Any]] = {}
 
     async def execute(self, query: str, params: Any = None) -> Any:
-        if not query.lstrip().lower().startswith("select"):
+        if not _reads(query):
             self._answers.clear()
             return await self._conn.execute(query, params)
         return await self.shaped(query, params, None)

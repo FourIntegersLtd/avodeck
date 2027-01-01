@@ -15,6 +15,9 @@ reads them here.
   still unread, whether or not the copy has been undone, and down a chain of copies to the nearest page not
   quarantined. It is the copy's obligation that is open again, on the copy's current picture, until the named expert
   reads the copy. Nothing is written: let the page kept back and it owes the read again.
+- A copy that is undone (or put back to a suggestion, or confirmed as a copy of some other page that was not given the
+  duty) has its reading back at once, whatever was read of the page it was a copy of, until the named expert reads it.
+  The page it was given to keeps it too. Nothing is written.
 - What a removed page owed is asked of every page that holds its words and can be read. A page is removed when it is
   quarantined, split or replaced by a clearer copy. Pages are joined by links followed both ways: a confirmed copy and
   its original, a split page and its halves, a replaced page and its replacement (a suggested or superseded copy is no
@@ -46,6 +49,8 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 from psycopg import AsyncConnection
+
+from app.core.contracts.focus import core_basis
 
 # The jobs after which the pipeline reconciles a case again (`compare_copies`), and the focus sort, which changes what
 # is core.
@@ -167,6 +172,7 @@ class _Ledger:
         self._pages = {p.page_id: p for p in pages}
         self._split = {p.half_of for p in pages if p.half_of is not None}
         self._replaced = {p.page_id for p in pages if p.replaced_by is not None}
+        self._copy_of = {p.page_id: p.copy_of for p in pages if p.copy_of is not None}
         self._links = _links(pages)
         self._successors: dict[uuid.UUID, list[uuid.UUID]] = {}  # the replacement, or the halves
         for p in pages:
@@ -190,15 +196,25 @@ class _Ledger:
             return r.read_own is None and self.removed(r.page_id, r.quarantined)
         if r.disposition != "transferred" or r.read_own or r.read_current:  # `page_removed` is the expert's last word
             return False
+        if self.undone(r):  # it is this page's own again, whatever became of the pages it went to
+            if not self.removed(r.page_id, r.quarantined):
+                return False
+            return not r.moved_to or any(self.lost(to) for to in r.moved_to)
         # it has come back here and can be met here
         if r.copied_to and r.current_id is not None and not self.removed(r.page_id, r.quarantined):
             return False
         return _unsettled(r, self.lost)
 
+    def undone(self, r: _Row) -> bool:
+        """It was given to a page kept, and its page is no longer a confirmed copy of any page that was given it."""
+        return bool(r.copied_to) and self._copy_of.get(r.page_id) not in {self.page_of(to) for to in r.copied_to}
+
     def came_back(self, r: _Row) -> bool:
-        """The page kept is quarantined with it unread, so it is this copy's again. Whether the copy is itself
-        quarantined is for the caller."""
-        return bool(r.copied_to) and r.current_id is not None and all(self.lost(to) for to in r.copied_to)
+        """The copy is undone, or the page kept is quarantined with it unread, so it is this page's again. Whether the
+        page is itself quarantined is for the caller."""
+        if not r.copied_to or r.current_id is None:
+            return False
+        return self.undone(r) or all(self.lost(to) for to in r.copied_to)
 
     def unread(self, r: _Row) -> bool:
         """Something here is still to be read, on a page quarantined or not."""
@@ -389,13 +405,18 @@ async def open_obligations(conn: AsyncConnection, case_id: uuid.UUID) -> list[Op
 async def ledger_state(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
     """Whether the case is reconciled: it has a ledger row with `reconciled_at`, every page of it was reconciled, and
     no pipeline run has finished since. The job that reconciled (`reconciled_job_id`) does so as its last step, so its
-    own end comes after and does not count. Anything else, no row included, is False: never when in doubt."""
+    own end comes after and does not count. It must also have been reconciled under today's answer to what is core
+    (`core_basis`): focused review on or off, the confirmed focus and the pack's rules. Anything else, no row
+    included, is False: never when in doubt."""
+    basis = await core_basis(conn, case_id)
+    if basis.startswith("unset:"):
+        return False
     cur = await conn.execute(
         "select 1 from app.case_review_ledgers l where l.case_id = %s and l.reconciled_at is not null"
-        " and l.pages_reconciled = l.pages_total"
+        " and l.pages_reconciled = l.pages_total and l.core_basis = %s"
         " and not exists (select 1 from app.jobs j where j.case_id = l.case_id and j.kind = any(%s)"
         " and j.id is distinct from l.reconciled_job_id and j.finished_at > l.reconciled_at)",
-        (case_id, list(PIPELINE_RUN_KINDS)),
+        (case_id, basis, list(PIPELINE_RUN_KINDS)),
     )
     return await cur.fetchone() is not None
 
@@ -451,8 +472,9 @@ async def sign_off_counts(conn: AsyncConnection, case_id: uuid.UUID) -> SignOffC
 class ObligationRecord:
     """One obligation and what became of it. `read_at` is the named expert's first counting read of its picture;
     `disposition` is `transferred` or `page_removed`; `moved_to` the pages its copies are on. `quarantined_at` is when
-    its page was quarantined, empty unless it is now. `came_back`: it was handed to a page kept that has since been
-    removed unread, so it is this page's again, `read_at` includes a read of this page's current picture, and it must
+    its page was quarantined, empty unless it is now. `came_back`: it was handed to a page kept, and the copy has since
+    been undone or that page removed unread, so it is this page's again, `read_at`
+    includes a read of this page's current picture, and it must
     not be told as moved. `replaced_by`: the pages that replaced its page, empty if none."""
 
     id: uuid.UUID
@@ -527,7 +549,7 @@ async def given_away(conn: AsyncConnection, case_id: uuid.UUID) -> GivenAway:
 
     def unread(obligation_id: uuid.UUID) -> bool:
         r = by_id[obligation_id]
-        if r.disposition is None or r.read_own or r.read_current:
+        if r.disposition is None or r.read_own or r.read_current or ledger.undone(r):
             return r.read_own is None and r.read_current is None
         return r.disposition != "transferred" or _unsettled(r, unread)
 

@@ -19,7 +19,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from app.core.ai import provenance
-from app.core.config import env_bool, focus_obligations_on, pipeline_progressive_ready
+from app.core.config import env_bool, pipeline_progressive_ready
 from app.core.contracts.document_words import (
     Correction,
     apply_corrections,
@@ -301,11 +301,9 @@ async def is_named_expert(conn: AsyncConnection, case_id: uuid.UUID, person_id: 
 
 
 async def owed(conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID, version_id: uuid.UUID) -> bool:
-    """With `FOCUS_OBLIGATIONS` on: whether this person is the named expert and that picture has an open obligation.
+    """Whether this person is the named expert and that picture has an open obligation.
     A read that names no picture, or was made before they became the named expert, never ends one, so the page must be
     read again."""
-    if not focus_obligations_on():
-        return False
     if not await is_named_expert(conn, case_id, person_id):
         return False
     return any(o.source_version_id == version_id for o in await open_obligations(conn, case_id))

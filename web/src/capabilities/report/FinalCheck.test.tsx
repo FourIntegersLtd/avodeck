@@ -367,7 +367,6 @@ test.each([
 });
 
 describe("the focused review's checks (decision 0048)", () => {
-  const pages = (from: number, count: number) => Array.from({ length: count }, (_, i) => ({ screen: "S09", item: String(from + i) }));
   const failing = (over: Parameters<typeof checkResult>[0]) => finalCheck({ passed: false, results: [checkResult({ text: null, outcome: "failed", count: 1, ...over })] });
   const card = (key: string) => screen.findByRole("listitem", { name: M[`report.check.name.${key}`]! });
 
@@ -379,12 +378,6 @@ describe("the focused review's checks (decision 0048)", () => {
     expect(within(row).getByText(M["report.check.explain.draft_current.older_wording"]!)).toBeInTheDocument();
     expect(within(row).queryByText(M["report.check.explain.draft_current"]!)).toBeNull();
     expect(M["report.check.out_of_date"]).not.toMatch(/^Your report has changed/); // it may be our wording that changed
-  });
-
-  test("the entries that must be read are called what the reading screens call them", () => {
-    expect(M["report.check.name.core_read_in_full"]).toBe("You have read every entry you must read in full");
-    for (const key of ["", ".pages_unlisted"]) expect(M[`report.check.explain.core_read_in_full${key}`]).toMatch(/^There are entries you must read in full whatever your issues are\./);
-    expect(M["report.check.explain.core_read_in_full.sort_again_needed"]).toContain("the dates you will read in full");
   });
 
   test("words unticked for the expert are said in plain words, with what to do (R9-04)", () => {
@@ -409,47 +402,10 @@ describe("the focused review's checks (decision 0048)", () => {
     expect(screen.queryByRole("link", { name: M["report.check.fix"]! })).toBeNull();
   });
 
-  test.each<PackRun>(["launch", "fixture"])("must-read entries show how many were read and a link to every page still to read (%s)", async (run) => {
-    const fixes = pages(12, 3);
-    serve(run, { check: failing({ key: "core_read_in_full", count: 3, checked: 1204, total: 1208, unit: "entry", fix: fixes[0], fixes }) });
-    const { container, user } = renderAt(url);
-    const row = await card("core_read_in_full");
-    expect(within(row).getByText(M["report.check.explain.core_read_in_full"]!)).toBeInTheDocument();
-    expect(within(row).getByText("1,204 of 1,208 entries")).toBeInTheDocument();
-    expect(within(row).getByRole("link", { name: M["report.check.fix"]! })).toHaveAttribute("href", `/cases/${CASE_A}/read/12`);
-    await user.click(within(row).getByText("See the 3 pages still to read"));
-    const list = within(row).getByRole("list", { name: M["report.check.pages_label"]! });
-    expect(within(list).getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual(
-      [12, 13, 14].map((n) => [`Page ${n}`, `/cases/${CASE_A}/read/${n}`]),
-    );
-    if (run === "fixture") expect(document.body.textContent).not.toMatch(launchWords());
-    expect(await axeViolations(container)).toEqual([]);
-  });
-
-  test("more pages than the list holds are said, not left out in silence", async () => {
-    const fixes = pages(1, 50);
-    serve("launch", { check: failing({ key: "core_read_in_full", count: 73, checked: 0, total: 90, unit: "entry", fix: fixes[0], fixes }) });
-    const { user } = renderAt(url);
-    const row = await card("core_read_in_full");
-    await user.click(within(row).getByText("See the 73 pages still to read"));
-    expect(within(within(row).getByRole("list", { name: M["report.check.pages_label"]! })).getAllByRole("link")).toHaveLength(50);
-    expect(within(row).getByText("These are the first 50 of 73 pages. Read these, then check your report again to see the rest.")).toBeInTheDocument();
-  });
-
-  test("one page still to read needs no list: the one action opens it", async () => {
-    const fixes = pages(7, 1);
-    serve("launch", { check: failing({ key: "core_read_in_full", checked: 0, total: 1, unit: "entry", fix: fixes[0], fixes }) });
-    renderAt(url);
-    const row = await card("core_read_in_full");
-    expect(within(row).getByText("0 of 1 entry")).toBeInTheDocument();
-    expect(within(row).getAllByRole("link")).toHaveLength(1);
-  });
-
   test.each([
     ["words_confirmed", null, { screen: "issues", item: "confirm" }, "/issues"],
-    ["core_read_in_full", "pages_unlisted", { screen: "S09", item: "7" }, "/read/7"],
-    ["core_read_in_full", "sorting", { screen: "S07", item: "processing" }, "/preparing"],
-    ["core_read_in_full", "sort_again_needed", { screen: "issues", item: "confirm" }, "/issues"],
+    ["obligations_read", "sorting", { screen: "S07", item: "processing" }, "/preparing"],
+    ["obligations_read", "sort_again_needed", { screen: "issues", item: "confirm" }, "/issues"],
     ["spot_check_done", "sort_again_needed", { screen: "issues", item: "confirm" }, "/issues"],
     ["spot_check_done", "words_waiting", { screen: "S09", item: "spot_check" }, "/read/reading-order?group=none"],
     ["spot_check_done", null, { screen: "S09", item: "spot_check" }, "/read/reading-order?group=none"],
@@ -482,14 +438,14 @@ describe("the focused review's checks (decision 0048)", () => {
   });
 
   test("the checks say what the reader says: entries with no link found", () => {
-    const said = Object.entries(M).filter(([key]) => /^report\.check\.(name|explain)\.(core_read|spot_check|review_scope)/.test(key));
+    const said = Object.entries(M).filter(([key]) => /^report\.check\.(name|explain)\.(obligations_read|spot_check|review_scope)/.test(key));
     expect(said.length).toBeGreaterThan(5);
     expect(said.filter(([, text]) => /spot.?check|sample|did not match/i.test(text))).toEqual([]);
     expect(M["report.check.name.spot_check_done"]).toMatch(/entries with no link found/);
   });
 
-  test("the three checks keep the server's order: read, stated, spot check", async () => {
-    const keys = ["core_read_in_full", "review_scope_stated", "spot_check_done"];
+  test("the three checks keep the server's order: stated, spot check, read", async () => {
+    const keys = ["review_scope_stated", "spot_check_done", "obligations_read"];
     serve("launch", { check: finalCheck({ results: keys.map((key) => checkResult({ key, text: null, checked: 5, total: 5, unit: "entry" })) }) });
     const { user } = renderAt(url);
     await user.click(await screen.findByRole("button", { name: "See what passed" }));

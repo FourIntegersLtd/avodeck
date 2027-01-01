@@ -1,5 +1,5 @@
 # ruff: noqa: F401, F811 - imported fixtures are arguments
-"""Slice F, what the report says about the AI screening (P5b, flag `FOCUS_OBLIGATIONS`).
+"""Slice F, what the report says about the AI screening (P5b).
 
 The "What I reviewed" appendix says, page by page, why each page had to be read and which read satisfied it, lists
 the pages the screening marked `may` that the expert did not open, and the pages an earlier run flagged `clear` and
@@ -43,7 +43,7 @@ from tests.http.test_report_focus_scope import (
 )
 from tests.support.db import ClientFor
 from tests.support.focus import add_focus_issue, add_focus_version
-from tests.support.review_rows import set_copy, set_quarantine
+from tests.support.review_rows import set_copy, set_quarantine, stamp_basis
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -53,11 +53,6 @@ EARLIER = "Flagged by an earlier screening, not by the final one: pages {}."
 INCOMPLETE = "The list of pages that had to be read was not complete when this was written."
 SERVE = {"served_on": "2026-01-10", "sent_via": "post"}
 SIGN = {"declaration_confirmed": True}
-
-
-@pytest.fixture
-def obligations_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("FOCUS_OBLIGATIONS", "true")
 
 
 @pytest.fixture
@@ -204,6 +199,7 @@ class Screen:
             " pages_reconciled = excluded.pages_reconciled",
             (self.w.case, dt.datetime.now(dt.UTC) if reconciled else None, 3 if reconciled else 0),
         )
+        stamp_basis(self.admin, self.w.case)
 
 
 @pytest.fixture
@@ -255,7 +251,6 @@ def threshold(monkeypatch: pytest.MonkeyPatch, share: float | None) -> None:
 # obligation rows ------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.usefixtures("obligations_on")
 async def test_each_origin_has_a_row_naming_the_read_that_satisfied_it_and_its_time(
     client_for: ClientFor,
     worker_db: Database,
@@ -277,7 +272,6 @@ async def test_each_origin_has_a_row_naming_the_read_that_satisfied_it_and_its_t
     assert INCOMPLETE not in found
 
 
-@pytest.mark.usefixtures("obligations_on")
 async def test_an_unread_page_shows_its_number_and_nothing_about_why(
     client_for: ClientFor,
     worker_db: Database,
@@ -292,7 +286,6 @@ async def test_an_unread_page_shows_its_number_and_nothing_about_why(
     assert not any("zz_reason" in line or "linked to" in line for line in rows_of(found))
 
 
-@pytest.mark.usefixtures("obligations_on")
 async def test_a_transferred_obligation_and_a_removed_page_say_so(
     client_for: ClientFor,
     admin: psycopg.Connection,
@@ -311,6 +304,7 @@ async def test_a_transferred_obligation_and_a_removed_page_say_so(
         "insert into app.page_review_dispositions (obligation_id, case_id, kind) values (%s, %s, 'transferred')",
         (old, screen.w.case),
     )
+    set_copy(admin, screen.page(1), screen.page(2))  # a duty is given only to the page a confirmed copy is of
     Seed(admin).session(screen.w.expert)
     with admin.transaction():
         admin.execute("select set_config('app.person_id', %s, true)", (str(screen.w.expert),))
@@ -331,7 +325,6 @@ async def test_a_transferred_obligation_and_a_removed_page_say_so(
     ]
 
 
-@pytest.mark.usefixtures("obligations_on")
 async def test_a_page_quarantined_before_it_was_read_is_said_to_be_removed_not_read(
     client_for: ClientFor,
     admin: psycopg.Connection,
@@ -353,7 +346,6 @@ async def test_a_page_quarantined_before_it_was_read_is_said_to_be_removed_not_r
     ]
 
 
-@pytest.mark.usefixtures("obligations_on")
 async def test_a_copy_that_owes_again_is_not_said_to_have_moved(
     client_for: ClientFor, worker_db: Database, screen: Screen, admin: psycopg.Connection
 ) -> None:
@@ -368,6 +360,7 @@ async def test_a_copy_that_owes_again_is_not_said_to_have_moved(
         "insert into app.page_review_dispositions (obligation_id, case_id, kind) values (%s, %s, 'transferred')",
         (given, screen.w.case),
     )
+    set_copy(admin, screen.page(3), screen.page(2))
     set_quarantine(admin, screen.page(2))
     today = long_date(screen.pack.language, screen.pack.date_order, dt.datetime.now(ZoneInfo(screen.pack.timezone)))
     removed = f"Page 2: closed on {today} because the page was removed."
@@ -381,7 +374,6 @@ async def test_a_copy_that_owes_again_is_not_said_to_have_moved(
     ]
 
 
-@pytest.mark.usefixtures("obligations_on")
 async def test_a_copy_of_a_page_removed_unread_is_listed_as_its_own_to_read(
     client_for: ClientFor, worker_db: Database, screen: Screen, admin: psycopg.Connection
 ) -> None:
@@ -401,7 +393,6 @@ async def test_a_copy_of_a_page_removed_unread_is_listed_as_its_own_to_read(
     ]
 
 
-@pytest.mark.usefixtures("obligations_on")
 async def test_a_page_replaced_before_it_was_read_is_said_to_be_replaced(
     client_for: ClientFor, worker_db: Database, screen: Screen, admin: psycopg.Connection
 ) -> None:
@@ -422,7 +413,6 @@ async def test_a_page_replaced_before_it_was_read_is_said_to_be_replaced(
     ]
 
 
-@pytest.mark.usefixtures("obligations_on")
 async def test_a_clearer_copy_read_and_then_given_a_new_picture_is_not_called_unread_on_the_old_pages_line(
     client_for: ClientFor, worker_db: Database, screen: Screen, admin: psycopg.Connection
 ) -> None:
@@ -441,7 +431,6 @@ async def test_a_clearer_copy_read_and_then_given_a_new_picture_is_not_called_un
     ]
 
 
-@pytest.mark.usefixtures("obligations_on")
 async def test_a_clearer_copy_quarantined_unread_has_a_line_saying_it_was_removed(
     client_for: ClientFor, worker_db: Database, screen: Screen, admin: psycopg.Connection
 ) -> None:
@@ -459,7 +448,6 @@ async def test_a_clearer_copy_quarantined_unread_has_a_line_saying_it_was_remove
     ]
 
 
-@pytest.mark.usefixtures("obligations_on")
 async def test_each_half_of_a_split_clearer_copy_has_its_own_line(
     client_for: ClientFor, worker_db: Database, screen: Screen, admin: psycopg.Connection
 ) -> None:
@@ -476,7 +464,6 @@ async def test_each_half_of_a_split_clearer_copy_has_its_own_line(
     ]
 
 
-@pytest.mark.usefixtures("obligations_on")
 async def test_it_says_when_the_list_was_not_complete(
     client_for: ClientFor,
     worker_db: Database,
@@ -487,7 +474,6 @@ async def test_it_says_when_the_list_was_not_complete(
     assert INCOMPLETE in await lines(client_for, worker_db, screen.w)
 
 
-@pytest.mark.usefixtures("obligations_on")
 async def test_a_page_read_but_not_in_its_present_picture_is_not_called_unread(
     client_for: ClientFor, worker_db: Database, screen: Screen
 ) -> None:
@@ -499,7 +485,6 @@ async def test_a_page_read_but_not_in_its_present_picture_is_not_called_unread(
     ]
 
 
-@pytest.mark.usefixtures("obligations_on")
 async def test_an_obligation_carried_to_a_new_picture_says_so(
     client_for: ClientFor, admin: psycopg.Connection, worker_db: Database, screen: Screen
 ) -> None:
@@ -523,7 +508,6 @@ async def test_an_obligation_carried_to_a_new_picture_says_so(
     ]
 
 
-@pytest.mark.usefixtures("obligations_on")
 @pytest.mark.parametrize(
     ("label", "why"),
     [
@@ -543,7 +527,6 @@ async def test_a_page_the_screening_gave_no_grade_for_says_which(
 # may, earlier screening, clear share --------------------------------------------------------------------------------
 
 
-@pytest.mark.usefixtures("obligations_on")
 async def test_a_may_page_not_opened_is_listed_by_number_and_a_read_one_is_not(
     client_for: ClientFor,
     worker_db: Database,
@@ -558,7 +541,6 @@ async def test_a_may_page_not_opened_is_listed_by_number_and_a_read_one_is_not(
     assert "Pages the screening marked as possibly linked to an issue that I did not open (1 page): 3." in found
 
 
-@pytest.mark.usefixtures("obligations_on")
 @pytest.mark.parametrize("finished", [True, False], ids=["finished", "abandoned"])
 async def test_a_clear_page_an_earlier_run_flagged_and_the_final_one_did_not_is_listed(
     client_for: ClientFor,
@@ -581,7 +563,6 @@ async def test_a_clear_page_an_earlier_run_flagged_and_the_final_one_did_not_is_
     assert EARLIER.format("3") in found
 
 
-@pytest.mark.usefixtures("obligations_on")
 async def test_before_serving_an_unread_page_is_not_said_to_have_been_flagged_earlier(
     client_for: ClientFor, worker_db: Database, screen: Screen
 ) -> None:
@@ -599,7 +580,6 @@ async def test_before_serving_an_unread_page_is_not_said_to_have_been_flagged_ea
     assert EARLIER.format("3") in served
 
 
-@pytest.mark.usefixtures("obligations_on")
 async def test_with_one_screening_nothing_is_said_of_an_earlier_one(
     client_for: ClientFor, admin: psycopg.Connection, worker_db: Database, screen: Screen
 ) -> None:
@@ -610,7 +590,6 @@ async def test_with_one_screening_nothing_is_said_of_an_earlier_one(
     assert not any("earlier screening" in line for line in await lines(client_for, worker_db, screen.w))
 
 
-@pytest.mark.usefixtures("obligations_on")
 async def test_only_the_final_focus_version_is_counted(
     client_for: ClientFor, worker_db: Database, screen: Screen, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -630,7 +609,6 @@ async def test_only_the_final_focus_version_is_counted(
     assert any("marked 1 of the 1 entries" in line for line in found)
 
 
-@pytest.mark.usefixtures("obligations_on")
 async def test_a_may_page_set_aside_is_not_listed(
     client_for: ClientFor, admin: psycopg.Connection, worker_db: Database, screen: Screen
 ) -> None:
@@ -641,7 +619,6 @@ async def test_a_may_page_set_aside_is_not_listed(
     assert not any("possibly linked" in line for line in await lines(client_for, worker_db, screen.w))
 
 
-@pytest.mark.usefixtures("obligations_on")
 @pytest.mark.parametrize(
     ("share", "warned"), [(0.4, True), (0.5, False), (0.6, False), (None, False)], ids=["above", "equal", "below", "no"]
 )
@@ -690,7 +667,6 @@ def second_issue(screen: Screen) -> uuid.UUID:
     return second
 
 
-@pytest.mark.usefixtures("obligations_on")
 async def test_the_served_appendix_groups_unopened_may_pages_by_issue_and_counts_each_once(
     client_for: ClientFor, worker_db: Database, screen: Screen, reads: Reads, app: FastAPI
 ) -> None:
@@ -711,25 +687,26 @@ async def test_the_served_appendix_groups_unopened_may_pages_by_issue_and_counts
     assert "Pages the screening marked as possibly linked to an issue that I did not open (1 page): 3." in served
 
 
-# flag off and served ------------------------------------------------------------------------------------------------
+# focused review off, and served ------------------------------------------------------------------------------
 
 
-async def test_with_the_flag_off_the_appendix_is_unchanged(
+async def test_with_focused_review_off_the_report_says_nothing_of_the_screening(
     client_for: ClientFor,
+    admin: psycopg.Connection,
     worker_db: Database,
     screen: Screen,
 ) -> None:
-    entry = screen.entry(3)
-    before = await lines(client_for, worker_db, screen.w)
+    """What the pipeline stored about the screening stays out of a report that is not a focused review."""
     screen.owe(1, "core", "period")
-    run = screen.run()
-    screen.grade(run, 3, "may", entry)
+    screen.grade(screen.run(), 3, "may", screen.entry(3))
+    assert ROWS_HEAD in await lines(client_for, worker_db, screen.w)
 
-    assert await lines(client_for, worker_db, screen.w) == before
-    assert ROWS_HEAD not in before
+    admin.execute("update app.feature_flags set enabled = false where key = 'focus_filter' and scope = 'cell'")
+
+    assert await lines(client_for, worker_db, screen.w) == []
+    assert "screening" not in await check_now(client_for, worker_db, screen.w)
 
 
-@pytest.mark.usefixtures("obligations_on")
 async def test_a_served_versions_appendix_is_stored_and_never_changes(
     client_for: ClientFor,
     admin: psycopg.Connection,
@@ -780,9 +757,7 @@ async def test_the_final_check_holds_no_issue_origin_or_grade_for_an_unread_page
     client_for: ClientFor,
     worker_db: Database,
     screen: Screen,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("FOCUS_OBLIGATIONS", "true")
     screen.owe(3, "ai_positive", "zz_reason", issue=screen.issue())
     screen.grade(screen.run(), 3, "clear")
     await build_now(client_for, worker_db, screen.w)
@@ -800,7 +775,6 @@ async def test_the_final_check_holds_no_issue_origin_or_grade_for_an_unread_page
 async def test_the_final_check_counts_the_unopened_may_pages_and_numbers_them_only(
     client_for: ClientFor, worker_db: Database, screen: Screen, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("FOCUS_OBLIGATIONS", "true")
     threshold(monkeypatch, 0.4)
     run = screen.run()
     grade_issues(screen, run, 3, {screen.issue(): "may"})
@@ -814,9 +788,8 @@ async def test_the_final_check_counts_the_unopened_may_pages_and_numbers_them_on
 
 
 async def test_with_no_threshold_the_final_check_has_no_share(
-    client_for: ClientFor, worker_db: Database, screen: Screen, monkeypatch: pytest.MonkeyPatch
+    client_for: ClientFor, worker_db: Database, screen: Screen
 ) -> None:
-    monkeypatch.setenv("FOCUS_OBLIGATIONS", "true")
     screen.grade(screen.run(), 2, "clear")
     await build_now(client_for, worker_db, screen.w)
 
@@ -825,21 +798,11 @@ async def test_with_no_threshold_the_final_check_has_no_share(
     assert found["screening"] == {"may_pages": []}
 
 
-async def test_with_the_flag_off_the_final_check_has_no_screening(
-    client_for: ClientFor, worker_db: Database, screen: Screen
-) -> None:
-    screen.grade(screen.run(), 3, "may")
-    await build_now(client_for, worker_db, screen.w)
-
-    assert "screening" not in await check_now(client_for, worker_db, screen.w)
-
-
 async def test_may_pages_the_pack_requires_are_not_said_to_be_optional(
     client_for: ClientFor, worker_db: Database, screen: Screen, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Where `may` has to be read, its pages are among those still to read, and the screen's "You can still sign" is
     not said of them."""
-    monkeypatch.setenv("FOCUS_OBLIGATIONS", "true")
     monkeypatch.setattr(MergedPack, "ai_screening", lambda self: AiScreening(("clear", "may"), None))
     screen.grade(screen.run(), 3, "may")
     await build_now(client_for, worker_db, screen.w)
@@ -848,10 +811,9 @@ async def test_may_pages_the_pack_requires_are_not_said_to_be_optional(
 
 
 async def test_only_the_named_expert_is_told_what_they_did_not_open(
-    client_for: ClientFor, worker_db: Database, screen: Screen, monkeypatch: pytest.MonkeyPatch
+    client_for: ClientFor, worker_db: Database, screen: Screen
 ) -> None:
     """Nobody else can see which pages the expert opened, so anyone else would be given a wrong count."""
-    monkeypatch.setenv("FOCUS_OBLIGATIONS", "true")
     screen.grade(screen.run(), 3, "may")
     await build_now(client_for, worker_db, screen.w)
     assert "screening" in await check_now(client_for, worker_db, screen.w)

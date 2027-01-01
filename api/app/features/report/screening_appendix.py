@@ -1,4 +1,4 @@
-"""What the "What I reviewed" appendix says about the AI screening (flag `FOCUS_OBLIGATIONS`).
+"""What the "What I reviewed" appendix says about the AI screening.
 
 Why each page had to be read and which read satisfied it, the pages the screening marked `may` that the expert did not
 open, the pages an earlier run marked `clear` and the final one did not, and the clear-share warning. Facts and counts
@@ -131,8 +131,9 @@ async def appendix_lines(
     language = pack.language
     out: list[str] = []
     issues = {i.id: i.number for i in await focus.focus_issues(conn, case_id)}
+    complete = await ledger_state(conn, case_id)  # before the history, as its contract says
     history = await obligation_history(conn, case_id)
-    if not await ledger_state(conn, case_id):
+    if not complete:
         out.append(word(language, "screening_incomplete"))
     if history:
         out.append(word(language, "screening_rows_head"))
@@ -180,7 +181,7 @@ def _row(
     language = pack.language
     page = page_nos.get(o.page_id, 0)
     # removed for good, or quarantined before the expert read it: either way it is gone from the records, not read
-    owes = o.disposition is None or o.came_back  # a copy whose page kept was removed unread owes it itself
+    owes = o.disposition is None or o.came_back  # a copy undone, or whose page kept was removed unread, owes it itself
     unread_quarantined_at = o.quarantined_at if owes and o.read_at is None else None
     removed = o.disposed_at if o.disposition == "page_removed" else unread_quarantined_at
     if removed is not None:

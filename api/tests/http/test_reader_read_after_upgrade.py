@@ -1,6 +1,6 @@
 """Slice B: a page read before the upgrade that is owed again (ninth review 2.5 and 4.1). Such a read names no picture,
-so it ends no obligation: with `FOCUS_OBLIGATIONS` on, the page says it is not read to the named expert, who can then
-read it again. Everyone else's answer, and everything with the flag off, is as before. Made-up pages."""
+so it ends no obligation: the page says it is not read to the named expert, who can then
+read it again. Everyone else's answer is as before. Made-up pages."""
 
 from __future__ import annotations
 
@@ -42,11 +42,6 @@ async def storage(auth_env: dict[str, str]) -> AsyncIterator[CaseFileStorage]:
 @pytest.fixture
 def app(api_db: Database, auth_env: dict[str, str], storage: CaseFileStorage) -> FastAPI:
     return build_app(api_db, auth_env, storage=storage, crypto=CRYPTO)
-
-
-@pytest.fixture(autouse=True)
-def flag_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("FOCUS_OBLIGATIONS", "true")
 
 
 @pytest.fixture
@@ -106,14 +101,6 @@ async def test_a_colleagues_answer_does_not_change(
 ) -> None:
     owe(admin, world["case"], world["page"], world["version"])
     assert await says_read(await client_for(world["colleague"]), world) is True
-
-
-async def test_with_the_flag_off_the_old_read_still_counts(
-    client_for: Any, admin: psycopg.Connection, world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv("FOCUS_OBLIGATIONS")
-    owe(admin, world["case"], world["page"], world["version"])
-    assert await says_read(await client_for(world["expert"]), world) is True
 
 
 def becomes_named_expert(admin: psycopg.Connection, w: dict[str, Any], person: Any) -> None:

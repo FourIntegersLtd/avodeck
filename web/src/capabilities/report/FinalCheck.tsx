@@ -45,9 +45,11 @@ function useResultName() {
 /** What the link to put a check right says: the issues screen by its own name, since that is where to go. */
 const fixLabel = (fix: FixAt | null | undefined) => (fix?.screen === "issues" ? w("check.fix_issues") : w("check.fix"));
 const UNITS = ["fact", "quote", "page", "question", "guideline", "figure", "entry"] as const;
+/** The code's words, which differ when the same code sends the expert to the issues. */
+const said = (r: Result) => (r.code === "checking_stopped" && (r.fixes[0] ?? r.fix)?.screen === "issues" ? `${r.code}_issues` : r.code);
 /** The pack's own line for a check, else the screen's line for a core check (none for a check it does not know).
  * `size`: how many entries the check of the entries with no link found asks for, as the server says. */
-const explanation = (r: Result, size: number) => r.explain ?? ((r.code && t(`report.check.explain.${r.key}.${r.code}`, { size }, "")) || t(`report.check.explain.${r.key}`, { size }, ""));
+const explanation = (r: Result, size: number) => r.explain ?? ((r.code && t(`report.check.explain.${r.key}.${said(r)}`, { size }, "")) || t(`report.check.explain.${r.key}`, { size }, ""));
 
 /** "214 facts" or "1,231 of 1,231 pages"; just the number for a unit this screen has no word for. */
 function counted(r: Result, locale: string): string | null {
@@ -180,7 +182,7 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
   else if (!check || !check.current) unmet.push({ key: "check", text: w("sign.missing.check"), ...reportLink });
   for (const r of failed.filter((f) => f.key !== "expert_details_complete" && f.key !== "signature_ready")) {
     const fix = r.fixes[0] ?? r.fix;
-    unmet.push({ key: r.key, text: nameOf(r), to: fix ? fixPath(fix, caseId) : null, link: fixLabel(fix) });
+    unmet.push({ key: r.key, text: r.code === "still_checking" ? w("check.still.title") : nameOf(r), to: fix ? fixPath(fix, caseId) : null, link: fixLabel(fix) });
   }
 
   return (
@@ -204,19 +206,19 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
       {(failed.length > 0 || notRun.length > 0) && (
         <ul className="rp-fixes">
           {failed.map((r) =>
-            r.key === "required_contents_present" && report.data ? (
+            r.code === "still_checking" ? (
+              <li key={r.key} aria-label={w("check.still.title")}>
+                <Callout title={w("check.still.title")} icon={<AlertIcon />}>
+                  <p>{w("check.still.body")}</p>
+                </Callout>
+              </li>
+            ) : r.key === "required_contents_present" && report.data ? (
               <Contents key={r.key} caseId={caseId} result={r} items={report.data.checklist.items} />
             ) : (
               <Failed key={r.key} caseId={caseId} result={r} size={size} declarations={declarations} />
             ),
           )}
-          {notRun.map((r) => r.code === "still_checking" ? (
-            <li key={r.key} aria-label={w("check.still.title")}>
-              <Callout title={w("check.still.title")} icon={<AlertIcon />}>
-                <p>{w("check.still.body")}</p>
-              </Callout>
-            </li>
-          ) : (
+          {notRun.map((r) => (
             <li key={r.key} aria-label={nameOf(r)}>
               <Callout title={<Titled lead={w("check.unchecked_title")} name={nameOf(r)} />} icon={<AlertIcon />}>
                 <p>{w("check.not_run")}</p>
@@ -389,13 +391,13 @@ function Titled({ lead, name }: { lead: string; name: string }) {
   );
 }
 
-/** The pages still to read (of the entries to read in full, or owed to the named expert), folded: the server links to at most the first fifty. */
+/** The pages the named expert still has to read, folded: the server links to at most the first fifty. */
 function PagesToRead({ caseId, result }: { caseId: string; result: Result }) {
   const locale = useLocale();
   const total = result.count.toLocaleString(locale);
   return (
     <details className="rp-fold">
-      <summary>{result.key === "obligations_read" ? w("check.obligation_pages", { total, count: result.count }) : w("check.pages_see", { total })}</summary>
+      <summary>{w("check.obligation_pages", { total, count: result.count })}</summary>
       <div className="av-stack">
         {result.count > result.fixes.length && <p>{w("check.pages_first", { shown: result.fixes.length, total })}</p>}
         <ul className="rp-pages" aria-label={w("check.pages_label")}>
@@ -412,7 +414,8 @@ function Failed({ caseId, result, size, declarations, lead = w("check.failed_tit
   const nameOf = useResultName();
   const locale = useLocale();
   const fix = result.fixes[0] ?? result.fix;
-  const pages = result.key === "obligations_read" || (result.key === "core_read_in_full" && result.count > 1);
+  // with a code, its one place is not a page: the sort to wait for, or the issues to confirm again
+  const pages = result.key === "obligations_read" && !result.code;
   // The server counts the places to go, and one page can be two of them (read it, type it in). The reading screen
   // counts pages, so this card does too (FR-05).
   const left = result.unit === "page" && result.total != null && result.checked != null ? Math.max(0, result.total - result.checked) : 0;

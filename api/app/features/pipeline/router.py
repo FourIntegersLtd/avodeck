@@ -63,6 +63,7 @@ from app.core.config import cost_guard, pipeline_progressive_ready
 from app.core.contracts import record_entries
 from app.core.contracts.instructing_parties import instructing_party_contacts
 from app.core.contracts.pipeline import PROCESS_BUNDLE, PROCESS_PAGES
+from app.core.contracts.review_obligations import ledger_state
 from app.core.crypto import CaseCrypto
 from app.core.errors import ApiError
 from app.core.http import CurrentScope, DbConn, IfMatch, etag, router, stale
@@ -113,7 +114,13 @@ from app.features.pipeline.schemas import (
     Split,
     SplitAsk,
 )
-from app.features.pipeline.service import REPAIR_FACT_DATES, REPROCESS_CASE, SCAN_DOCUMENT
+from app.features.pipeline.service import (
+    COMPARE_COPIES,
+    RECONCILE_REVIEW,
+    REPAIR_FACT_DATES,
+    REPROCESS_CASE,
+    SCAN_DOCUMENT,
+)
 from app.features.pipeline.together import together
 
 log = logging.getLogger(__name__)
@@ -782,6 +789,17 @@ async def log_request(
     return RequestLogged(id=request_id, mailto=_mailto(body.to, body.subject, body.body))
 
 
+async def _followed_job(conn: DbConn, case_id: uuid.UUID) -> dict[str, object] | None:
+    """The job screen 07 shows, and so the one its buttons speak of: the latest bundle job, or, once that is done,
+    a compare or reconcile that stopped and left the case unreconciled (the sweep does not queue it twice)."""
+    row = await repo.latest_processing(conn, case_id, (SCAN_DOCUMENT, PROCESS_BUNDLE, PROCESS_PAGES, REPROCESS_CASE))
+    if row is None or row["status"] == "done":
+        stopped = await repo.stopped_reconcile(conn, case_id, (COMPARE_COPIES, RECONCILE_REVIEW))
+        if stopped is not None and not await ledger_state(conn, case_id):
+            return stopped
+    return row
+
+
 @pipeline_router.get("/{case_id}/process", response_model=Processing)
 async def processing(
     case_id: uuid.UUID,
@@ -791,7 +809,7 @@ async def processing(
     """The latest processing job, so screen 07 can follow it after an upload (architecture 5.3). An upload
     is scanned first and the scan queues the bundle job, so the screen follows the newest until it ends. `sort` says
     since when the records are being sorted for the focused review, for the screens that wait for it."""
-    row = await repo.latest_processing(conn, case_id, (SCAN_DOCUMENT, PROCESS_BUNDLE, PROCESS_PAGES, REPROCESS_CASE))
+    row = await _followed_job(conn, case_id)
     sort = await repo.sort_under_way(conn, case_id)
     return Processing(
         job=None if row is None else ProcessingJob(**row),  # type: ignore[arg-type]
@@ -838,14 +856,22 @@ async def retry_processing(
     conn: DbConn,
 ) -> ProcessingRetried:
     """Try again: puts the case's failed processing jobs back on the queue (failed to queued). Finished
-    pages are never read again. Nothing failed is not an error: the answer is a count of 0."""
+    pages are never read again. Nothing failed is not an error: the answer is a count of 0. When the job screen 07
+    shows is a stopped compare or reconcile, only that job goes back, and when that job is done, none does: an older
+    failed one the screen never showed may read pages again and cost money."""
     registry = wiring.registry()
-    kinds = (SCAN_DOCUMENT, PROCESS_BUNDLE, PROCESS_PAGES, REPROCESS_CASE)
+    kinds = (SCAN_DOCUMENT, PROCESS_BUNDLE, PROCESS_PAGES, REPROCESS_CASE, COMPARE_COPIES, RECONCILE_REVIEW)
     requeued = 0
     live = await repo.has_live_bundle_job(conn, case_id)
     blocked = False
     limited = False
-    for job_id, name in await repo.failed_job_ids(conn, case_id, kinds):
+    failed = await repo.failed_job_ids(conn, case_id, kinds)
+    shown = await _followed_job(conn, case_id)
+    if shown is not None and shown["status"] == "done":
+        failed = []  # a second press, or a screen left open: the one job it was about is back on the queue, or done
+    elif shown is not None and shown["kind"] in (COMPARE_COPIES, RECONCILE_REVIEW):
+        failed = [(job_id, name) for job_id, name in failed if job_id == shown["id"]]
+    for job_id, name in failed:
         kind = registry.kinds[name]
         if live and kind.changes_case:
             blocked = True  # the running job holds the case's lock: a job queued now could only wait

@@ -19,11 +19,21 @@ from app.core.contracts.review_obligations import (
     sign_off_counts,
 )
 from app.core.db import Database
+from tests.repository.test_pipeline_focus_job import choose, focus_on  # noqa: F401 - a fixture
 from tests.repository.test_pipeline_review_ledger import h, read, storage  # noqa: F401 - fixtures
 from tests.repository.test_pipeline_support import Harness
 from tests.support.case_rows import CaseWorld, fill_every_case_table
 from tests.support.db import scope_for
-from tests.support.review_rows import add_read, give_to_copy, new_page_version, owe, set_copy, set_quarantine
+from tests.support.focus import add_focus_version
+from tests.support.review_rows import (
+    add_read,
+    give_to_copy,
+    new_page_version,
+    owe,
+    set_copy,
+    set_quarantine,
+    stamp_basis,
+)
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -53,6 +63,7 @@ def ledger(
         " pages_reconciled) values (%s, now(), case when %s then now() - interval '1 hour' end, %s, %s, %s)",
         (case, reconciled, total, total, done),
     )
+    stamp_basis(admin, case)
 
 
 def finished_job(admin: psycopg.Connection, seed: Seed, case: uuid.UUID, kind: str, ago: str = "1 minute") -> None:
@@ -117,6 +128,89 @@ async def test_what_finished_before_or_changes_no_pages_leaves_it_reconciled(
     other = seed.case(seed.org(members={expert: "owner"}), expert)
     finished_job(admin, seed, other, "process_bundle")
     assert await reconciled(api_db, case, expert) is True
+
+
+# Migration 0188: reconciled means reconciled under today's answer to what is core -------------------------------
+
+PERIOD: dict[str, object] = {"issues": [], "terms": [], "period_start": "2019-01-01", "period_end": "2019-12-31"}
+
+
+def switch(admin: psycopg.Connection, case: uuid.UUID, on: bool) -> None:
+    choose(admin, case, on)
+
+
+@pytest.mark.usefixtures("focus_on")
+@pytest.mark.parametrize("on", [True, False], ids=["switched on", "switched off"])
+async def test_a_case_switched_since_it_was_reconciled_is_not_reconciled(
+    api_db: Database, admin: psycopg.Connection, made: tuple[uuid.UUID, uuid.UUID], on: bool
+) -> None:
+    case, expert = made
+    add_focus_version(admin, case, 1, expert, PERIOD)
+    switch(admin, case, not on)
+    ledger(admin, case)
+    assert await reconciled(api_db, case, expert) is True
+    switch(admin, case, on)
+    assert await reconciled(api_db, case, expert) is False
+    stamp_basis(admin, case)
+    assert await reconciled(api_db, case, expert) is True
+
+
+async def test_the_staff_flag_switching_on_leaves_it_not_reconciled(
+    api_db: Database, admin: psycopg.Connection, made: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    case, expert = made
+    add_focus_version(admin, case, 1, expert, PERIOD)
+    switch(admin, case, True)
+    ledger(admin, case)  # the flag is off
+    assert await reconciled(api_db, case, expert) is True
+    admin.execute("insert into app.feature_flags (key, scope, enabled) values ('focus_filter', 'cell', true)")
+    try:
+        assert await reconciled(api_db, case, expert) is False
+    finally:
+        admin.execute("delete from app.feature_flags where key = 'focus_filter' and scope = 'cell'")
+
+
+async def test_a_ledger_from_before_the_column_is_not_trusted(
+    api_db: Database, admin: psycopg.Connection, made: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    case, expert = made
+    admin.execute(
+        "insert into app.case_review_ledgers (case_id, initialised_at, reconciled_at, pages_total, pages_versioned,"
+        " pages_reconciled) values (%s, now(), now(), 3, 3, 3)",
+        (case,),
+    )
+    assert await reconciled(api_db, case, expert) is False
+
+
+@pytest.mark.usefixtures("focus_on")
+async def test_with_focused_review_on_and_no_period_it_is_never_reconciled(
+    api_db: Database, admin: psycopg.Connection, made: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    case, expert = made
+    switch(admin, case, True)
+    ledger(admin, case)
+    assert await reconciled(api_db, case, expert) is False
+
+
+@pytest.mark.usefixtures("focus_on")
+async def test_a_new_period_or_new_always_core_rules_leave_it_not_reconciled(
+    api_db: Database, admin: psycopg.Connection, made: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    case, expert = made
+    switch(admin, case, True)
+    add_focus_version(admin, case, 1, expert, PERIOD)
+    ledger(admin, case)
+    assert await reconciled(api_db, case, expert) is True
+    add_focus_version(admin, case, 2, expert, {**PERIOD, "period_start": "2018-01-01"})
+    assert await reconciled(api_db, case, expert) is False
+    stamp_basis(admin, case)
+    assert await reconciled(api_db, case, expert) is True
+    admin.execute(  # worked out under what the pack always showed before
+        "update app.case_review_ledgers set core_basis = regexp_replace(core_basis, '[^:]*$', 'zz_old_rules')"
+        " where case_id = %s",
+        (case,),
+    )
+    assert await reconciled(api_db, case, expert) is False
 
 
 REVIEW_TABLES = (
@@ -352,6 +446,7 @@ async def test_a_copy_that_owes_again_is_open_listed_and_not_counted_until_it_is
     version, kept_version = (new_page_version(admin, case, page) for page in (copy, kept))
     given = owe(admin, case, copy, version)
     give_to_copy(admin, case, given, kept, kept_version)
+    set_copy(admin, copy, kept)  # a confirmed copy: one no longer confirmed owes whatever the page kept does
     set_quarantine(admin, kept)
 
     async def seen() -> tuple[object, ...]:

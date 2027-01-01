@@ -1,12 +1,8 @@
-"""Slice F: the final check built on the review obligations (flag `FOCUS_OBLIGATIONS`; ninth review 4.3, and 7.4 rows
-(s) and (t)).
+"""Slice F: the final check built on the review obligations (ninth review 4.3, and 7.4 rows (s) and (t)).
 
-- Flag off: the checks and their results are what they were.
-- Flag on and the ledger reconciled: one open obligation blocks the check and signing, naming page numbers and a count
-  and nothing else about the page; a read of the current version of the page by the named expert unblocks it.
-- Flag on and not reconciled (no ledger row, never reconciled, pages left over, a run finished since): today's check
-  decides, and `obligations_read` is `not_run` with the code `still_checking`. An empty table is not "nothing to read".
-- Both run where both apply, and the stricter wins.
+- One open obligation blocks the check and signing, naming page numbers and a count and nothing else about the page;
+  a read of the current version of the page by the named expert unblocks it.
+- A case that is not reconciled (`test_report_obligations_only.py`) blocks: an empty table is not "nothing to read".
 - A stored result goes stale when an obligation, a read or a reconciliation arrives after it.
 """
 
@@ -21,7 +17,7 @@ import psycopg
 import pytest
 
 from app.core.storage import CaseFileStorage
-from tests.fixtures.report.focus import add_core, confirm_focus, draw_sample
+from tests.fixtures.report.focus import confirm_focus, draw_sample
 from tests.fixtures.report.world import CLEAN, Reads, World, make_ready, store_signature
 from tests.http.test_report_focus_second_pass import (  # noqa: F401
     SIGN,
@@ -39,7 +35,7 @@ from tests.http.test_report_focus_second_pass import (  # noqa: F401
     world,
 )
 from tests.support.db import ClientFor
-from tests.support.review_rows import set_copy, set_quarantine
+from tests.support.review_rows import set_copy, set_quarantine, stamp_basis
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -47,11 +43,6 @@ pytestmark = pytest.mark.anyio
 KEY = "obligations_read"
 MARKER = "zz_label_marker"
 Steps = dict[str, Callable[[], Any]]
-
-
-@pytest.fixture
-def on(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("FOCUS_OBLIGATIONS", "true")
 
 
 @pytest.fixture
@@ -63,7 +54,7 @@ async def ready(
     reads: Reads,  # noqa: F811
     storage: CaseFileStorage,  # noqa: F811
 ) -> World:
-    """A report ready to sign: every page read, as today's check sees it."""
+    """A report ready to sign: every page read."""
     await make_ready(seed, admin, aconn, world, reads, read_all=True, body=CLEAN)
     await store_signature(storage, admin, world)
     return world
@@ -77,6 +68,7 @@ def ledger(admin: psycopg.Connection, w: World, *, reconciled: bool = True, done
         " pages_reconciled = excluded.pages_reconciled",
         (w.case, reconciled, done),
     )
+    stamp_basis(admin, w.case)
 
 
 def version(admin: psycopg.Connection, w: World, page: uuid.UUID) -> uuid.UUID:
@@ -144,27 +136,9 @@ async def checked(steps: Steps) -> dict[str, Any]:  # noqa: F811
     return run
 
 
-# flag off -------------------------------------------------------------------------------------------------------
-
-
-async def test_with_the_flag_off_open_obligations_change_nothing(
-    client_for: ClientFor,
-    admin: psycopg.Connection,
-    ready: World,
-    steps: Steps,  # noqa: F811
-) -> None:
-    ledger(admin, ready)
-    owe(admin, ready, ready.pages[2])
-    run = await checked(steps)
-    assert found(run) is None and found(run, "all_pages_read") is not None
-    assert run["passed"] is True and run["current"] is True, failures(run)
-    assert (await sign(client_for, ready)).status_code == 200
-
-
 # (s) reconciled -------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.usefixtures("on")
 async def test_one_open_obligation_blocks_with_its_page_and_count(
     client_for: ClientFor,
     admin: psycopg.Connection,
@@ -174,7 +148,7 @@ async def test_one_open_obligation_blocks_with_its_page_and_count(
     ledger(admin, ready)
     owe(admin, ready, ready.pages[2])
     run = await checked(steps)
-    assert failures(run) == {KEY}  # today's check passes: the stricter wins
+    assert failures(run) == {KEY}
     result = found(run)
     assert result is not None and result["count"] == 1
     assert result["fixes"] == [{"screen": "S09", "item": "3"}]
@@ -183,7 +157,6 @@ async def test_one_open_obligation_blocks_with_its_page_and_count(
     assert unsigned(admin, ready)
 
 
-@pytest.mark.usefixtures("on")
 async def test_a_read_of_the_current_version_unblocks(
     client_for: ClientFor,
     admin: psycopg.Connection,
@@ -198,7 +171,6 @@ async def test_a_read_of_the_current_version_unblocks(
     assert (await sign(client_for, ready)).status_code == 200
 
 
-@pytest.mark.usefixtures("on")
 async def test_with_none_open_the_check_passes_and_signing_is_allowed(
     client_for: ClientFor,
     admin: psycopg.Connection,
@@ -212,7 +184,6 @@ async def test_with_none_open_the_check_passes_and_signing_is_allowed(
     assert (await sign(client_for, ready)).status_code == 200
 
 
-@pytest.mark.usefixtures("on")
 async def test_two_obligations_on_one_page_count_once(
     admin: psycopg.Connection,
     ready: World,
@@ -227,28 +198,6 @@ async def test_two_obligations_on_one_page_count_once(
     assert result["fixes"] == [{"screen": "S09", "item": "1"}, {"screen": "S09", "item": "3"}]
 
 
-@pytest.mark.usefixtures("on", "flag")
-async def test_the_new_check_passes_but_todays_focused_check_blocks(
-    client_for: ClientFor,
-    admin: psycopg.Connection,
-    ready: World,
-    reads: Reads,  # noqa: F811
-    steps: Steps,  # noqa: F811
-) -> None:
-    ledger(admin, ready)
-    focus_version = confirm_focus(admin, ready.case, ready.expert)
-    draw_sample(admin, ready.case, focus_version, ready.expert, [])
-    add_core(admin, ready.case, focus_version, ready.pages[2])
-    reads.rows.discard((ready.case, ready.pages[2], 3, ready.expert))
-    run = await checked(steps)
-    assert failures(run) == {"core_read_in_full"}
-    assert found(run) is not None and found(run)["outcome"] == "passed"  # type: ignore[index]
-    refused = await sign(client_for, ready)
-    assert refused.status_code == 409 and code(refused) == "final_check_failed", refused.text
-    assert unsigned(admin, ready)
-
-
-@pytest.mark.usefixtures("on")
 async def test_a_quarantined_page_no_longer_blocks_signing_but_another_owed_page_still_does(
     client_for: ClientFor,
     admin: psycopg.Connection,
@@ -269,7 +218,6 @@ async def test_a_quarantined_page_no_longer_blocks_signing_but_another_owed_page
     assert (await sign(client_for, ready)).status_code == 200
 
 
-@pytest.mark.usefixtures("on")
 async def test_undoing_a_quarantine_after_the_check_passed_refuses_signing(
     client_for: ClientFor,
     admin: psycopg.Connection,
@@ -286,7 +234,6 @@ async def test_undoing_a_quarantine_after_the_check_passed_refuses_signing(
     assert unsigned(admin, ready)
 
 
-@pytest.mark.usefixtures("on")
 async def test_a_confirmed_copy_of_a_page_removed_unread_blocks_signing_until_read(
     client_for: ClientFor,
     admin: psycopg.Connection,
@@ -314,7 +261,7 @@ async def test_a_confirmed_copy_of_a_page_removed_unread_blocks_signing_until_re
 
 
 def _no_row(admin: psycopg.Connection, seed: Seed, w: World) -> None:
-    pass
+    admin.execute("delete from app.case_review_ledgers where case_id = %s", (w.case,))
 
 
 def _never_reconciled(admin: psycopg.Connection, seed: Seed, w: World) -> None:
@@ -338,45 +285,9 @@ NOT_RECONCILED = [
 ]
 
 
-@pytest.mark.usefixtures("on")
-@pytest.mark.parametrize("state", NOT_RECONCILED)
-async def test_not_reconciled_todays_check_decides_and_the_new_one_has_not_run(
-    client_for: ClientFor,
-    seed: Seed,
-    admin: psycopg.Connection,
-    ready: World,
-    steps: Steps,  # noqa: F811
-    state: Callable[[psycopg.Connection, Seed, World], None],
-) -> None:
-    state(admin, seed, ready)  # and no obligation at all: an empty table is not "nothing to read"
-    run = await checked(steps)
-    result = found(run)
-    assert result is not None and (result["outcome"], result["code"]) == ("not_run", "still_checking")
-    assert result["fixes"] == [] and result["count"] == 0
-    assert KEY not in {r["key"] for r in run["passed_checks"]}
-    assert found(run, "all_pages_read")["outcome"] == "passed"  # type: ignore[index]
-    assert (await sign(client_for, ready)).status_code == 200
-
-
-@pytest.mark.usefixtures("on")
-async def test_not_reconciled_todays_check_still_blocks(
-    client_for: ClientFor,
-    admin: psycopg.Connection,
-    ready: World,
-    reads: Reads,  # noqa: F811
-    steps: Steps,  # noqa: F811
-) -> None:
-    reads.rows.discard((ready.case, ready.pages[2], 3, ready.expert))
-    run = await checked(steps)
-    assert failures(run) == {"all_pages_read"}
-    refused = await sign(client_for, ready)
-    assert refused.status_code == 409 and code(refused) == "final_check_failed", refused.text
-
-
 # asked again at signing, and stale ------------------------------------------------------------------------------
 
 
-@pytest.mark.usefixtures("on")
 async def test_an_obligation_made_after_the_check_is_refused_by_the_server_at_signing(
     client_for: ClientFor,
     admin: psycopg.Connection,
@@ -392,7 +303,6 @@ async def test_an_obligation_made_after_the_check_is_refused_by_the_server_at_si
     assert unsigned(admin, ready)
 
 
-@pytest.mark.usefixtures("on")
 async def test_an_obligation_made_while_the_report_is_being_signed_is_refused(
     client_for: ClientFor,
     admin: psycopg.Connection,
@@ -420,7 +330,6 @@ async def test_an_obligation_made_while_the_report_is_being_signed_is_refused(
     assert unsigned(admin, ready)
 
 
-@pytest.mark.usefixtures("on")
 async def test_a_read_made_after_the_check_makes_it_stale(
     client_for: ClientFor,
     admin: psycopg.Connection,
@@ -435,13 +344,18 @@ async def test_a_read_made_after_the_check_makes_it_stale(
     assert (await latest(client_for, ready))["current"] is False
 
 
-@pytest.mark.usefixtures("on")
 async def test_a_reconciliation_after_the_check_makes_it_stale(
     client_for: ClientFor,
+    seed: Seed,
     admin: psycopg.Connection,
     ready: World,
     steps: Steps,  # noqa: F811
+    flag: uuid.UUID,  # noqa: F811
 ) -> None:
+    # focused review on: with it off no ledger is asked for, so a reconciliation changes nothing
+    version_id = confirm_focus(admin, ready.case, ready.expert)
+    draw_sample(admin, ready.case, version_id, ready.expert, [])
+    _no_row(admin, seed, ready)
     assert (await checked(steps))["current"] is True
     ledger(admin, ready)
     assert (await latest(client_for, ready))["current"] is False
@@ -450,7 +364,6 @@ async def test_a_reconciliation_after_the_check_makes_it_stale(
 # what an unread page gives away ---------------------------------------------------------------------------------
 
 
-@pytest.mark.usefixtures("on")
 async def test_the_result_says_no_origin_issue_or_grade_of_an_unread_page(
     client_for: ClientFor,
     admin: psycopg.Connection,
