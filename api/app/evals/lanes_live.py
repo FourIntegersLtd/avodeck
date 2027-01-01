@@ -1,10 +1,12 @@
-"""The one paid run (work package P1h): the real `process_bundle` job over the synthetic corpus, lanes, sweep and
-progressive readiness on, OCR recorded, on the scratch database, against the direct Anthropic API (synthetic data
-only, ADR 0036), under a money limit.
+"""A live run: the real `process_bundle` job over the synthetic corpus, OCR recorded, on the scratch database,
+against the direct Anthropic API (synthetic data only, ADR 0036), under a money limit. Each needs the founder's yes.
 
     python -m app.evals.run --task lanes-live --max-pounds 20 --out FILE --scratch-dir DIR --confirm-paid
     (add --resume SAVED to carry on a stopped run: saved answers are served first, only the rest is paid for, and
     what SAVED spent counts toward the same --max-pounds)
+
+`--pipeline v4` (the default) turns lanes, sweep and progressive readiness on; `--pipeline old` turns them off.
+`--sample-pages N` reads the same N labelled pages whichever pipeline runs, so that two runs can be compared.
 
 `--recorded` instead of `--confirm-paid` answers from the committed recordings (or `--replay FILE`, from a saved
 run) and never builds a client that can reach the network. Recorded answers are written from the expected facts:
@@ -530,8 +532,12 @@ class MeteredClient:
         *,
         resume: Saved | None = None,
         header: Mapping[str, Any] | None = None,
+        plain_resend: bool = False,
     ) -> None:
         self.inner, self.meter, self.saver = inner, meter, saver
+        # The old pipeline's schema is over strict mode's limits: as in production, its first call is refused (a
+        # free 400) and sent again without strict. The lanes' schemas are within them, so there a refusal stops it.
+        self.plain_resend = plain_resend
         self.ledger, self.resume = ledger, resume
         self.endpoint = inner.endpoint
         self.records: list[dict[str, Any]] = []
@@ -586,7 +592,7 @@ class MeteredClient:
             call = _CALL.get()
             if call is not None:
                 call.requests += 1
-                if call.requests > 1 and call.first:  # the client's own resend: the strict schema was refused
+                if call.requests > 1 and call.first and not self.plain_resend:  # the client resends a refused schema
                     self.meter.stopped = "first_call_refused"
                     raise ProcessingPaused("model_unavailable")
             return _Watched(send(**params), call)
@@ -1206,7 +1212,7 @@ async def execute(
         **({"carried_from": resume.name} if resume else {}),
     }  # fmt: skip
     saved = Saved(resume, resume=True) if resume else None
-    client = MeteredClient(inner, meter, saver, ledger, resume=saved, header=header)
+    client = MeteredClient(inner, meter, saver, ledger, resume=saved, header=header, plain_resend=pipeline == "old")
     if replay is not None:
         for charge in replay_charges(replay):
             client.carry_charge(charge)
@@ -1288,7 +1294,6 @@ async def execute(
             waiting = (waiting | (begun - finished)) - skipped
             state["read"] = sorted(finished - skipped - waiting)
             state["not_finished"] = sorted(waiting)
-            state["paid_for"] = sorted(asked)
         saver.write({"type": "state", **state})
         unanswered = getattr(inner, "unanswered", 0)
         stopped = stopped or ("unanswered_in_replay" if unanswered else None)
