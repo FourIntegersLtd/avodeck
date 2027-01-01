@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from psycopg import AsyncConnection
 
-from app.core.contracts.review_obligations import UNENDED
+from app.core.contracts.review_obligations import UNENDED, handed_on
 
 PROCESSING = "processing_exception"
 AI_POSITIVE = "ai_positive"
@@ -89,11 +89,13 @@ async def open_on_version(conn: AsyncConnection, case_id: uuid.UUID, source_vers
     return [o.id for o in await _open(conn, case_id, "o.source_version_id = %s", source_version_id)]
 
 
-async def _open(conn: AsyncConnection, case_id: uuid.UUID, where: str, value: uuid.UUID) -> list[_Open]:
+async def _open(
+    conn: AsyncConnection, case_id: uuid.UUID, where: str, value: uuid.UUID | list[uuid.UUID], which: str = UNENDED
+) -> list[_Open]:
     cur = await conn.execute(
         "select o.id, o.origin, o.label_key, o.issue_id, o.run_id, o.entry_id, o.entry_kind, o.entry_first_n,"  # noqa: S608
         " o.entry_last_n, o.text_version_id from app.page_review_obligations o"
-        f" where o.case_id = %s and {where} and {UNENDED} order by o.created_at, o.id",
+        f" where o.case_id = %s and {where} and {which} order by o.created_at, o.id",
         (case_id, value),
     )
     return [_Open(*r) for r in await cur.fetchall()]
@@ -188,7 +190,12 @@ async def carry_to_split(
     halves: dict[uuid.UUID, uuid.UUID] = {page: version for page, version in await cur.fetchall()}
     if not child_page_ids or len(halves) < len(set(child_page_ids)):
         return
-    for old in await _open(conn, case_id, "o.page_id = %s", parent_page_id):
+    # those it gave to a page kept go too while unread there: they come back to the halves, not to a page that is gone
+    given = await handed_on(conn, case_id, parent_page_id)
+    owed = await _open(conn, case_id, "o.page_id = %s", parent_page_id)
+    if given:
+        owed += await _open(conn, case_id, "o.id = any(%s)", given, "true")
+    for old in owed:
         moved = [
             await _copy(conn, case_id, old, page, halves[page], "carried_to_split", text_version_id=None)
             for page in child_page_ids
