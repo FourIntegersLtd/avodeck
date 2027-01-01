@@ -17,6 +17,7 @@ from app.core.contracts import fact_dates, record_entries
 from app.core.contracts.fact_flags import flag_for_recheck
 from app.core.contracts.fact_values import open_value, seal_value, sealing_ready, value_columns
 from app.core.contracts.focus import READ_FOCUS, SCORE_FOCUS
+from app.core.contracts.page_states import lock_if_progressive
 from app.core.contracts.pipeline import PROCESS_BUNDLE
 from app.core.contracts.served import cited_in_served_sql
 from app.core.crypto import CaseCrypto, key_provider_from_env
@@ -550,11 +551,12 @@ async def pages_without_language(conn: AsyncConnection, case_id: uuid.UUID, min_
 async def batch_write_allowed(conn: AsyncConnection, batch_id: uuid.UUID, page_id: uuid.UUID) -> bool:
     """The first statement of every page write of a page-batch child (ADR 0038, F64). False means: write nothing.
 
-    Lock order: the batch's run row `for share` (a purge takes the case's run rows `for update` and so waits for the
+    Lock order: the revision locks of a case processed progressively, the batch's run row `for share` (a purge takes the case's run rows `for update` and so waits for the
     write), then the page row `for share` (a quarantine confirm takes it `for update`). The quarantine status is
     read in a later statement, once both locks are held, so a confirm that committed meanwhile is seen. Refused
     when the run is missing or closed, or the page is gone, outside the batch's page range, superseded, set aside as
     quarantined or a confirmed or deleted quarantine."""
+    await lock_if_progressive(conn)
     cur = await conn.execute(
         "select 1 from app.pipeline_batches b join app.pipeline_runs r on r.job_id = b.run_job_id"
         " where b.id = %s and r.closed_at is null and r.state <> 'closed' for share of r",

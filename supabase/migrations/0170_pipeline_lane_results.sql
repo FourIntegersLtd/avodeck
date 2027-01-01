@@ -150,8 +150,8 @@ $$;
 revoke all on function app.lock_bundle_revisions() from public, app_api, app_worker;
 grant execute on function app.lock_bundle_revisions() to app_worker;
 
--- A job's fact write takes those locks before it locks any fact row. Only for a case processed progressively.
-create function app.facts_revision_lock() returns trigger
+-- A job's page or fact write takes those locks before it locks any row. Only for a case processed progressively.
+create function app.job_revision_lock() returns trigger
   language plpgsql
   set search_path = ''
 as $$
@@ -165,7 +165,9 @@ begin
 end
 $$;
 create trigger facts_revision_lock before insert or update on app.facts
-  for each statement execute function app.facts_revision_lock();
+  for each statement execute function app.job_revision_lock();
+create trigger pages_revision_lock before update on app.pages
+  for each statement execute function app.job_revision_lock();
 
 -- Processing revisions ---------------------------------------------------------------------------
 

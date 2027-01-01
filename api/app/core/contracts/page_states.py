@@ -6,8 +6,9 @@ supersedes regions calls `record_region_changes`; `resolve_fact` and `advance_pa
 
 Lock order: the revision lock comes before any page, region or fact row lock. A person's request takes its own
 case's (`current_revision(..., for_write=True)`, `resolve_fact`). A job takes that of every live case on its bundle,
-in id order (`lock_bundle_revisions`); the recording functions, `advance_pages` and a job's fact write on a case
-processed progressively do it by themselves. A job that updates pages or regions before any of those calls it first.
+in id order (`lock_bundle_revisions`); the recording functions, `advance_pages` and a job's page update or fact
+write on a case processed progressively do it by themselves. A job that locks a page (`for share`) or changes
+regions before any of those calls it first.
 
 A revision's `number` is what is compared. Its `hash` is for the audit trail and is one of two kinds:
 - full manifest (`record_revision`): sha256 of every page state, fact version and live region of the case.
@@ -94,6 +95,14 @@ async def lock_bundle_revisions(conn: AsyncConnection) -> None:
     """Worker only: the revision lock of every live case on the job's bundle, in id order, until the transaction
     ends."""
     await conn.execute("select app.lock_bundle_revisions()")
+
+
+async def lock_if_progressive(conn: AsyncConnection) -> None:
+    """`lock_bundle_revisions` when the job's case is processed progressively; otherwise no lock."""
+    await conn.execute(
+        "select app.lock_bundle_revisions() from app.cases"
+        " where id = app.current_job_case_id() and processing_state is not null"
+    )
 
 
 async def _lock_for_write(conn: AsyncConnection, case_id: uuid.UUID) -> None:
