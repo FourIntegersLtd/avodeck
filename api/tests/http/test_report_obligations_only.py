@@ -50,14 +50,6 @@ from tests.support.seed import Seed
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture(autouse=True, params=[None, "false", "true"], ids=["unset", "set to false", "set to true"])
-def no_flag(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    if request.param is None:
-        monkeypatch.delenv("FOCUS_OBLIGATIONS", raising=False)
-    else:
-        monkeypatch.setenv("FOCUS_OBLIGATIONS", request.param)
-
-
 async def test_an_open_obligation_blocks_signing(
     client_for: ClientFor,
     admin: psycopg.Connection,

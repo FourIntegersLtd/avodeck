@@ -9,6 +9,9 @@
 # NEW_REF   what is about to be merged                   (default origin/build/focus-obligations)
 # PACKAGES  branches merged on top of NEW_REF in scratch (default none; one that conflicts stops the run)
 # WORK      scratch directory                            (default a new mktemp directory)
+# It rehearses the upgrade that went live on 1 January 2027. The flag passes mean something only for a NEW_REF from before
+# P6a removed FOCUS_OBLIGATIONS: after it nothing reads the flag, so they all say the same.
+#
 # SKIP_TESTS=1 leaves out the four test-suite runs
 set -euo pipefail
 
