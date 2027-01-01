@@ -419,7 +419,7 @@ class _Run:
         return answer_id, result
 
     def add(self, page: _Page, facts: Sequence[PointedFact]) -> None:
-        merged = merge.merge_page([page.facts, facts], self.rules, page.order)
+        merged = merge.merge_page([page.facts, facts], self.rules, page.order, merge.date_reader(self.pack))
         page.facts, page.duplicates = merged.facts, merged.possible_duplicates
 
     def pointed_page(self, page: _Page, answer: sweep_ask.SweepAnswer) -> dict[str, Any]:
@@ -481,7 +481,7 @@ class _Run:
                     _tally(tally, swept.offered)
                     swept_ids = [answer_id] if swept.facts else []
                     self.add(page, swept.facts)
-                recovered = len(page.facts) - held
+                recovered = max(0, len(page.facts) - held)  # a poor reading may have given way
                 codes.update(dict.fromkeys(u.code for u in answer.unknown))
                 where = {i: o.occurrence_id for o in page.found for i in o.word_ids}
                 unusable = [_unusable(u, where, self.pack, self.rules) for u in answer.unknown]
@@ -537,7 +537,7 @@ class _Run:
                 "reasons": why,
                 "groups": sorted({r.group for r in decision.reasons}),
                 "facts": len(page.facts),
-                "added": len(page.facts) - before,
+                "added": max(0, len(page.facts) - before),  # the columns take no negative number
                 "regions_raised": len(raised),
                 "regions_open": len(open_regions),
                 "sweep_recovered": recovered,
@@ -639,7 +639,10 @@ class _Run:
                 end = max(before, key=lambda fact: max(map(_position, fact.word_ids), default=0)).entry_anchor or ""
                 previous = [_held_as_pointed(f) for f in before if f.entry_anchor == end]
                 links = merge.continues(
-                    previous, [replace(_held_as_pointed(f), entry_anchor=end) for _, f in top], heading
+                    previous,
+                    [replace(_held_as_pointed(f), entry_anchor=end) for _, f in top],
+                    heading,
+                    merge.date_reader(self.pack),
                 )
             anchors: dict[str, list[uuid.UUID]] = {}
             for j, (fact_id, fact) in enumerate(top):
@@ -656,6 +659,7 @@ class _Run:
         texts: Mapping[str, str],
         matched: set[int],
         subsets: bool = True,
+        date_of: merge.DateOf = merge.as_text,
     ) -> bool:
         """A fact the case holds is left exactly as it is: the same record is not written beside it, nor is a new
         reading of the words of one the expert has checked, changed or refused. Word IDs are only compared where the
@@ -679,7 +683,7 @@ class _Run:
                 if _values({k: f.value for k, f in fact.fields.items()}) == _values(old.fields):
                     return True
                 continue
-            if merge.same_record(_held_as_pointed(old), fact, self.rules):
+            if merge.same_record(_held_as_pointed(old), fact, self.rules, date_of):
                 return True
             if old.status != "suggested":
                 if old.occurrence_id == fact.occurrence_id or cited <= theirs or theirs <= cited:
@@ -751,6 +755,7 @@ class _Run:
         # Compared as it would be stored: a field the checks leave out is not in a held fact either.
         matched: set[int] = set()
         places = list(range(len(merged)))
+        date_of = merge.date_reader(self.pack)
         for subsets in (False, True):  # every exact match first: a subset never takes the place of one
             places = [
                 i
@@ -761,6 +766,7 @@ class _Run:
                     page.loaded.texts,
                     matched,
                     subsets,
+                    date_of,
                 )
             ]
         facts = [checked[i] for i in places]
