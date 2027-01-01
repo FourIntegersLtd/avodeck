@@ -5,13 +5,13 @@ The single source of truth for building Part B of `docs/chatgpt-audit-review.md`
 - The parent session plans, dispatches, reviews, fixes small findings and merges. It writes no slice code.
 - Each package is one cloud session (Sonnet 5.6; P0a to P0d ran on Sonnet 5.5) on its own branch. No cap on cloud sessions (founder, 2027-01-01).
 - Packages merge into `build/pipeline-v4`, not `main`. Package PRs stay drafts, so CI skips them; the parent runs each slice's tests, guards, lint and spec check before merging, with a merge commit so the test-first history survives. The full CI runs once, on the last PR from `build/pipeline-v4` to `main` (founder, 2027-01-01).
-- The founder has handed every decision inside this plan to the parent (2027-01-01). Paid runs still need an explicit yes.
+- The founder has handed every decision inside this plan to the parent (2027-01-01). Paid runs: the founder allowed them on 2027-01-01, on the direct Anthropic API only (never Bedrock), and asked for as few as possible. We do **one** run, described under Phase 3.
 - Everything new sits behind `PIPELINE_LANES` and `PIPELINE_PROGRESSIVE_READY`, both off by default.
 - Full briefs are in `docs/plans/pipeline-v4-briefs/`. A later package's brief is written when it is unblocked, because it depends on what was merged before it.
 
 ## Limits
 
-- No paid live model run without the founder's yes for that run. Phase 3 is a gate.
+- One paid live run only (Phase 3), direct Anthropic API, synthetic data, stopped at £20. A second run needs a new yes from the founder.
 - Never read `.env` files or secrets, commit `supabase/config.toml`, force push, or run tests against ports 55322 or 56322. No patient text in logs. Bedrock London in-region model IDs only.
 - Never change a test to make code pass. If a test looks wrong, stop that package and tell the founder.
 - If one package is blocked, carry on with every package that does not depend on it.
@@ -122,7 +122,16 @@ Migration numbers: P0b 0168 and 9024; P2s 0169, 0170 and 9025; P1f 0171; P2a 017
 
 ## Phase 3: founder gates
 
-Paid runs 1 to 4 (plan step 5), then tuning (step 7). Nothing here starts without an explicit yes for that run.
+**One paid run replaces runs 1 to 4** (founder, 2027-01-01: as few as possible). It is run 4: everything on, the whole 900-page synthetic corpus, recorded OCR, direct Anthropic API, after Phases 1 and 2 are merged.
+
+- **Cost:** about £6 to £13 (B8 modelled model and sweep spend, scaled to 900 pages). Hard stop at £20.
+- **It must report:** recall and precision, per kind, per lane and blended; source type; field association; router recall from the blind sample; sweep recall; escalation rate; tokens, cost and latency per lane. One run must save every count needed, because it will not be repeated.
+- **What we give up:** the baseline refresh (run 1) and the separate prompt arms (run 2). B9's gates are fixed numbers, so they can still be judged. The comparisons with run 1 cannot, and a failure is harder to pin on one part.
+- **Before it:** the same command passes end to end on recorded answers. Router observability is reported from the recordings only, and is re-measured on this run's own misses.
+- **Still needed:** the founder's answer on loading `api/.env` into the command.
+- Direct API results show accuracy and cost. They do not show Bedrock London speed or quotas.
+
+Then tuning (step 7) from the saved results, without new paid calls.
 
 ## Merge log
 
