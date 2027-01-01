@@ -48,7 +48,7 @@ def one_by_one(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(focus_read_job, "AT_ONCE", 1)
 
 
-def before_call(monkeypatch: pytest.MonkeyPatch, reader: Reader, number: int, act: Callable[[], None]) -> None:
+def before_call(monkeypatch: pytest.MonkeyPatch, reader: Reader, number: int, act: Callable[[], object]) -> None:
     """Runs `act` while the model is being asked for the `number`th time."""
     answer = reader.invoke
 
