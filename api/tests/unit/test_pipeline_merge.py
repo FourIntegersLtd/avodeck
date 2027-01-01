@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from app.features.pipeline import merge
 from app.features.pipeline.lane_types import FieldValue, PointedFact, UnresolvedRegion
@@ -118,7 +118,7 @@ def test_a_diagnosis_as_history_and_as_assessment_in_two_places_and_on_one_line(
             fact("diagnosis", (9, 10), place, diagnosis=("asthma", (10,)), status=("current", (9,)), answer="a2"),
         )
     history = fact("diagnosis", (1, 2), diagnosis=("asthma", (2,)), status=("history", (1,)))
-    elsewhere = fact("diagnosis", (9, 10), "w9", diagnosis=("asthma", (10,)), status=("history", (1,)))
+    elsewhere = fact("diagnosis", (9, 10), "w9", diagnosis=("asthma", (10,)), status=("history", (9,)))
     kept_apart(history, elsewhere)
 
 
@@ -181,7 +181,11 @@ def test_a_proven_field_is_never_dropped() -> None:
     later = fact("prescription", (1, 2), drug=("aspirin", (1,)), frequency=("daily", (2,)), answer="a2")
     for answers in (([first], [later]), ([later], [first])):
         (one,) = merged(*answers).facts
-        assert set(one.fields) == {"drug", "quantity", "frequency"}
+        assert {name: (v.value, v.word_ids) for name, v in one.fields.items()} == {
+            "drug": ("aspirin", words(1)),
+            "quantity": ("28", words(3)),
+            "frequency": ("daily", words(2)),
+        }
 
 
 def test_incomplete_clears_when_a_later_answer_supplies_the_mandatory_field() -> None:
@@ -213,6 +217,51 @@ def test_marks_with_no_letters_or_numbers_are_not_all_equal() -> None:
     later = fact("result", (1, 3), test=("Na", (1,)), flag=("↓", (3,)), answer="a2")
     (one,) = merged([first], [later]).facts
     assert [v.value for v in one.conflicts["flag"]] == ["↑", "↓"]
+
+
+def test_signs_and_ranges_are_part_of_a_value() -> None:
+    for one, other in (("+ve", "-ve"), ("½ tablet", "1-2 tablet"), ("1-2", "1 2")):
+        kept_apart(
+            fact("result", (1, 2), test=("culture", (1,)), value=(one, (2,))),
+            fact("result", (1, 3), test=("culture", (1,)), value=(other, (3,)), answer="a2"),
+        )
+    first = fact("prescription", (1, 2), drug=("aspirin", (1,)), quantity=("1-2", (2,)))
+    later = fact("prescription", (1, 3), drug=("aspirin", (1,)), quantity=("½", (3,)), answer="a2")
+    assert set(merged([first], [later]).facts[0].conflicts) == {"quantity"}
+
+
+def test_number_format_case_and_dash_style_do_not_make_values_differ() -> None:
+    for one, other in (("1,000 mg", "1000MG"), ("5.0", "5"), ("1-2", "1–2"), ("aspirin.", "Aspirin")):
+        first = fact("prescription", (1, 2), drug=("aspirin", (1,)), quantity=(one, (2,)))
+        later = fact("prescription", (1, 3), drug=("aspirin", (1,)), quantity=(other, (3,)), answer="a2")
+        assert merged([first], [later]).facts[0].conflicts == {}
+
+
+def test_a_record_cites_every_word_its_fields_cite_in_reading_order() -> None:
+    first = fact("prescription", (3,), "w3", drug=("aspirin", (3,)))
+    later = fact("prescription", (2, 3, 7), "w3", drug=("aspirin", (3,)), frequency=("daily", (2, 7)), answer="a2")
+    assert merged([first], [later]).facts[0].word_ids == words(2, 3, 7)
+    assert merged([later], [first]).facts[0].word_ids == words(2, 3, 7)
+
+
+def test_clinician_roles_that_differ_are_a_conflict() -> None:
+    first = replace(fact("action", (1,), action=("repeat", (1,))), clinician_role="doctor")
+    later = replace(fact("action", (1,), action=("repeat", (1,)), answer="a2"), clinician_role="nurse")
+    unknown = fact("action", (1,), action=("repeat", (1,)), answer="a3")
+    page = merged([first], [unknown], [later])
+    assert page.facts[0].clinician_role == "doctor"
+    assert page.facts[0].conflicts == {"clinician_role": (FieldValue("doctor", ()), FieldValue("nurse", ()))}
+    assert merged([first], [unknown], [later], [first], [unknown], [later]) == page
+    assert merged([unknown], [later]).facts[0].clinician_role == "nurse"
+
+
+def test_one_record_placed_in_two_occurrences_over_the_same_words_is_nominated() -> None:
+    first = fact("prescription", (1, 2), "w1", drug=("aspirin", (1,)), dose=("75 mg", (2,)))
+    later = fact("prescription", (1, 2), "w2", drug=("aspirin", (1,)), dose=("75 mg", (2,)), answer="a2")
+    elsewhere = fact("prescription", (8, 9), "w8", drug=("aspirin", (8,)), dose=("75 mg", (9,)), answer="a2")
+    page = merged([first], [later, elsewhere])
+    assert page.facts == (first, later, elsewhere)
+    assert page.possible_duplicates == ((0, 1),)
 
 
 def test_an_ocr_difference_is_never_corrected_to_force_a_match() -> None:
@@ -258,6 +307,17 @@ def test_merging_in_steps_is_the_same_as_at_once() -> None:
     a, b, c = _three_answers()
     assert merged(merged(a, b).facts, c) == merged(a, b, c)
     assert merged(merged(a).facts, b) == merged(a, b)
+
+
+def test_an_incomplete_record_merges_the_same_in_steps_at_once_and_twice() -> None:
+    a = [fact("prescription", (1,), drug=("aspirin", (1,)), incomplete=True)]
+    b = [fact("prescription", (1,), drug=("aspirin", (1,)), incomplete=True, answer="a2")]
+    c = [fact("prescription", (1, 2), drug=("aspirin", (1,)), frequency=("daily", (2,)), answer="a3")]
+    page = merged(a, b, c)
+    assert not page.facts[0].incomplete
+    assert merged(merged(a, b).facts, c) == page
+    assert merged(a, b, c, a, b, c) == page
+    assert merged(merged(a, b).facts) == merged(a, b) == merged(a, b, a, b)
 
 
 def test_source_answers_are_recorded() -> None:
