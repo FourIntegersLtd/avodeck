@@ -3,7 +3,9 @@
 The single source of truth for building Part B of `docs/chatgpt-audit-review.md` with decisions 0049 and 0050. Update it after every merge. If you have lost the context, read this file and carry on from the status lines.
 
 - The parent session plans, dispatches, reviews, fixes small findings and merges. It writes no slice code.
-- Each package is one cloud session (Sonnet 5.6; P0a to P0d ran on Sonnet 5.5) on its own branch. At most four at once.
+- Each package is one cloud session (Sonnet 5.6; P0a to P0d ran on Sonnet 5.5) on its own branch. No cap on cloud sessions (founder, 2027-01-01).
+- Packages merge into `build/pipeline-v4`, not `main`. Package PRs stay drafts, so CI skips them; the parent runs each slice's tests, guards, lint and spec check before merging, with a merge commit so the test-first history survives. The full CI runs once, on the last PR from `build/pipeline-v4` to `main` (founder, 2027-01-01).
+- The founder has handed every decision inside this plan to the parent (2027-01-01). Paid runs still need an explicit yes.
 - Everything new sits behind `PIPELINE_LANES` and `PIPELINE_PROGRESSIVE_READY`, both off by default.
 - Full briefs are in `docs/plans/pipeline-v4-briefs/`. A later package's brief is written when it is unblocked, because it depends on what was merged before it.
 
@@ -26,21 +28,25 @@ Statuses: not started, running, in review, merged, blocked.
 
 | Package | Branch | Owner | Needs | Status |
 |---|---|---|---|---|
-| P0a miss profile | `slice/0-miss-profile` | foundation-owner | none | running (cloud session started 2027-01-01) |
-| P0b stage timings | `slice/a-stage-timings` | pipeline-owner, foundation-owner for the named files | none | running (cloud session started 2027-01-01) |
-| P0c recall gate | `slice/0-recall-gate` | foundation-owner | none | running (cloud session started 2027-01-01) |
-| P0d scanner wake and worker sandbox | `slice/0-scan-wake` | foundation-owner | none | running (cloud session started 2027-01-01) |
-| P1e pack additions | `slice/0-lane-packs` | foundation-owner | P0a | not started |
-| P1a point, don't write | `slice/a-point-schema` | pipeline-owner | P0a, P1e | not started |
-| P1b recall sweep | `slice/a-recall-sweep` | pipeline-owner | P0a, P1e | not started |
-| P1c merge, never replace | `slice/a-merge-rules` | pipeline-owner | P0a, P1e | not started |
-| P1d lane router | `slice/a-lane-router` | pipeline-owner, foundation-owner for config | P0a, P1e | not started |
-| P2a streaming and page states | `slice/a-streaming` | pipeline-owner | P1a to P1d | not started |
-| P2b reader states | `slice/b-page-states` | reader-owner | P2a's contract | not started |
-| P2c report manifest | `slice/f-page-manifest` | report-owner | P2a's contract | not started |
-| P2d capacity simulation | `slice/0-capacity-sim` | foundation-owner | P1d | not started |
+| P0a miss profile | `slice/0-miss-profile` | foundation-owner | none | running |
+| P0b stage timings | `slice/a-stage-timings` | pipeline-owner, foundation-owner for the named files | none | findings to fix (PR 481; the founder's delegation covers the corrected test) |
+| P0c recall gate | `slice/0-recall-gate` | foundation-owner | none | in review (PR 482) |
+| P0d scanner wake and worker sandbox | `slice/0-scan-wake` | foundation-owner | none | in review (PR 484) |
+| P1e pack additions | `slice/0-lane-packs` | foundation-owner | none | running |
+| P1a point, don't write | `slice/a-point-schema` | pipeline-owner | P1e's slot names | running |
+| P1b recall sweep | `slice/a-recall-sweep` | pipeline-owner | P1e's slot names | running |
+| P1c merge, never replace | `slice/a-merge-rules` | pipeline-owner | P1e's slot names | running |
+| P1d lane router | `slice/a-lane-router` | pipeline-owner, foundation-owner for config | P1e's slot names | running |
+| P1f wiring | `slice/a-lane-wiring` | pipeline-owner, foundation-owner for named files | P1a to P1e, P2s | not started |
+| P2s storage and page-state contract | `slice/a-page-state-contract` | pipeline-owner, foundation-owner for named files | none | running |
+| P2a streaming | `slice/a-streaming` | pipeline-owner | P1f | not started |
+| P2b reader states | `slice/b-page-states` | reader-owner | P2s | not started |
+| P2c report manifest | `slice/f-page-manifest` | report-owner | P2s | not started |
+| P2d capacity simulation | `slice/0-capacity-sim` | foundation-owner | none | running |
 
-P1e goes first in Phase 1 because the other four read its pack slots. P1a and P1c both change `service.py`, so the second to merge rebases onto the first.
+P1a to P1d are pure modules that touch no shared file, so they run at the same time, coded against the slot names in P1e's brief. P2s owns every database change. P1f then connects them in `service.py` behind `PIPELINE_LANES`. Where the file lists below differ from a brief, the brief is right.
+
+Migration numbers: P0b 0168 and 9024; P2s 0169, 0170 and 9025; P1f 0171; P2a 0172; P2b 0244, 0245 and 9026; P2c 0623, 0624 and 9027.
 
 ### P0a. Miss profile
 - **Files:** `api/app/evals/miss_profile.py`, `api/app/evals/recorded_run.py`, `api/tests/unit/test_foundation_miss_profile*.py`, `evals/miss-profile.md`.
