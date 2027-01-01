@@ -14,20 +14,20 @@ from app.core.ai.bedrock import ModelRequest, ServiceBusy
 from app.core.contracts import page_states
 from app.core.errors import ProcessingPaused
 from app.features.pipeline import lane_extract, lanes, progressive, repo, service
+from tests.repository import test_pipeline_progressive as base
 from tests.repository.test_pipeline_progressive import (
     Opener,
     World,
     born_digital,
     long_page,
     scanned_pdf,
-    storage,  # noqa: F401 - a fixture the `world` fixture needs
     support_scope,
     texts,
     until,
-    world,  # noqa: F401 - the fixture
 )
 
 pytestmark = pytest.mark.anyio
+storage, world = base.storage, base.world
 
 
 async def _queue_read_again(w: World, page_numbers: list[int]) -> None:
@@ -148,7 +148,10 @@ async def test_the_tail_keeps_the_latest_printed_date_of_the_whole_bundle(world:
 # --- 6: a pause in extraction stops the reader ------------------------------------------------------------
 
 
-async def test_after_extraction_pauses_only_the_pages_in_flight_are_read(world: Opener) -> None:
+async def test_after_extraction_pauses_only_the_pages_in_flight_are_read(
+    world: Opener, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service, "ocr_concurrency", lambda services: 2)
     pages = {n: long_page(f"tag{n}") for n in range(1, 13)}
     async with world(texts=pages, lanes=True) as w:
         paused: list[bool] = []
