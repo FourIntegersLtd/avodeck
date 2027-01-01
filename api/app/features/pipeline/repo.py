@@ -2005,7 +2005,7 @@ def _progress(row: tuple[object, ...] | None) -> dict[str, object] | None:
 async def stopped_reconcile(
     conn: AsyncConnection, case_id: uuid.UUID, kinds: tuple[str, ...]
 ) -> dict[str, object] | None:
-    """The newest failed job of these kinds (they only compare and reconcile) with none queued, running or done since."""
+    """The newest failed job of these kinds (compare and reconcile only) with none queued, running or done since."""
     cur = await conn.execute(
         "select id, kind, status, step, pct, eta_seconds, step_done, step_total, error_code, updated_at"
         " from app.jobs j where case_id = %(case)s and kind = any(%(kinds)s) and status = 'failed'"

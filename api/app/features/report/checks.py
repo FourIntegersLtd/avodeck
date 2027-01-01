@@ -665,8 +665,8 @@ async def _all_pages_read(i: Reading, r: Result) -> Result:
 async def _obligations_read(i: Reading, r: Result) -> Result:
     """No page is still to be read by the named expert (ninth review 4.3): one place for each page with an open
     obligation, by number only (seventh review C.3). With focused review on, until the case is reconciled the list may
-    not be complete, an empty one included, so it fails: `still_checking` while a job that will finish it is queued or running, otherwise
-    `checking_stopped`, with the place to put it right.
+    not be complete, an empty one included, so it fails: `still_checking` while a job that will finish it is queued or
+    running, otherwise `checking_stopped`, with the place to put it right.
 
     A focused review never passes on a sort that has not finished: with no must-read period set by the expert, or
     no search on record (decision 0048), the core is not known; while a sort runs or after it failed, neither is
