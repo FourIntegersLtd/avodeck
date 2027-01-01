@@ -581,6 +581,7 @@ async def set_image(
 
 async def mark_lost(conn: AsyncConnection, page_id: uuid.UUID) -> None:
     """A page no parser child could cut or draw: listed as unreadable, image still unset so a later run cuts it."""
+    await page_states.lock_bundle_revisions(conn)  # lock order: before any row is touched
     cur = await conn.execute(
         "update app.pages set unreadable = true where id = %s returning state, text_source is null", (page_id,)
     )
