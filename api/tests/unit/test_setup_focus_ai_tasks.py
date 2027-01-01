@@ -90,7 +90,8 @@ def test_pack_words_for_an_issue_come_from_the_topics_its_wording_triggers(
     assert found, "the first topic's own trigger must find its words"
     assert {key for key, _ in found} >= {topic["key"]}
     own = [term for key, term in found if key == topic["key"]]
-    assert own == list(dict.fromkeys(str(t) for t in topic["terms"]))  # type: ignore[attr-defined]
+    written = [t["text"] if isinstance(t, dict) else t for t in topic["terms"]]  # type: ignore[attr-defined]
+    assert own == list(dict.fromkeys(written))
     assert focus.pack_terms(pack, "Nothing here matches any pack topic xyzzy.") == []
 
 

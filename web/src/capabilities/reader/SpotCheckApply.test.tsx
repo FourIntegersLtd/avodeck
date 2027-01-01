@@ -14,7 +14,7 @@ const C = `/v1/cases/${CASE_ID}`;
 const AT = `/cases/${CASE_ID}/read/reading-order?group=none`;
 const USE = { name: "Use these words and sort again" };
 const WAITS = /^Something has changed since you last confirmed your issues\. Using these words also confirms them, as they are here\./;
-const term = (word: string, ticked: boolean) => ({ id: word, term: word, origin: "pack", status: ticked ? "accepted" : "suggested", topic_key: null, ticked, version: 1 });
+const term = (word: string, ticked: boolean) => ({ id: word, term: word, origin: "pack", status: ticked ? "accepted" : "suggested", topic_key: null, ticked, strength: "moderate", auto: false, enabled_by_expert: ticked, version: 1 });
 const issue = (n: number, over: Partial<Schemas["FocusIssueOut"]> = {}): Schemas["FocusIssueOut"] => ({
   id: String(n), number: n, text_verbatim: `Issue text ${n}`, confirmed_text: null, origin: "letter", status: "suggested", version: 1, page: 1, topic_covered: true, terms: [], ...over,
 });
