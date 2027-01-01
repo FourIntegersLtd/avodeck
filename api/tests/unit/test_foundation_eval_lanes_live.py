@@ -27,7 +27,13 @@ KEY = "sk-ant-not-a-real-key"
 def request(n: int, model: str = HAIKU, task: str = "T-07b", max_tokens: int = 1000) -> ModelRequest:
     text = f"=== PAGE {n} ===\n> p{n}w1 {SECRET_WORD}"
     return ModelRequest(
-        model_id=model, system="s", context={}, text=text, schema={"type": "object"}, max_tokens=max_tokens, task_id=task
+        model_id=model,
+        system="s",
+        context={},
+        text=text,
+        schema={"type": "object"},
+        max_tokens=max_tokens,
+        task_id=task,
     )
 
 

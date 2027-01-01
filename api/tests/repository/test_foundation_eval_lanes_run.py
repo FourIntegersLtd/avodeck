@@ -35,7 +35,9 @@ def named(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 # The figures that depend on how long the run took, not on what it answered.
 def scores(result: dict[str, Any]) -> list[tuple[str, Any, Any]]:
-    return [(f["name"], f["part"], f["whole"]) for f in result["figures"] if not f["name"].startswith(("latency", "time"))]
+    return [
+        (f["name"], f["part"], f["whole"]) for f in result["figures"] if not f["name"].startswith(("latency", "time"))
+    ]
 
 
 async def test_the_recorded_run_fills_every_figure_and_replays_to_the_same_scores(
