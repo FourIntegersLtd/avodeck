@@ -180,6 +180,17 @@ From the rehearsal (`pipeline-v4-briefs/migration-rehearsal.md`). Merging to `ma
 - **Before `PIPELINE_PROGRESSIVE_READY` is switched on:** repeat 0173's update in a later migration. Pages the old code processed after 0173 have stale states.
 - After any down run: `supabase migration repair --status reverted <versions>`.
 
+## Live on main (1 January 2027)
+
+#511 merged as edf502d6. All 15 migrations were applied to production without error, so there were no duplicate pages, and the API, the workers and the web app deployed. Both switches default to off.
+
+**The weekly acceptance job fails, and did before this merge.** Run by hand on `main` before #511 (run 53151336331) and after it (run 53149936602), the 900-page test fails the same two checks with the same figures. It last passed on 21 December.
+
+- Recall: 3,499 of 4,272 facts are found; the test needs 90%. The miss profile puts 692 of the 773 misses down to the recordings, which cite the first printing for every repeat, so storing keeps one. Fix the recordings (`evals/generator/recordings.py`) with the answer key.
+- Dates: one fact on page 57 has a date and is marked `please_check`. The test says that mark never has a date; `dates.py` now keeps an impossible date with it. ADR 0017 and the test need to agree with the code, or the code with them.
+
+The lanes evaluation in the same job passes.
+
 ## Tests corrected with the founder's approval
 
 Approved 1 January 2027, with leave to correct wrongly built tests from then on and report them.
