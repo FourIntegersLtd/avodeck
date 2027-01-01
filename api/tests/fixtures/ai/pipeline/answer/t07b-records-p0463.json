@@ -21,9 +21,23 @@
             },
             {
               "author_role": null,
+              "first_word_id": "p1w122",
+              "kind": "consultation",
+              "last_word_id": "p1w129",
+              "specialty": null
+            },
+            {
+              "author_role": null,
               "first_word_id": "p1w139",
               "kind": "consultation",
               "last_word_id": "p1w144",
+              "specialty": null
+            },
+            {
+              "author_role": null,
+              "first_word_id": "p1w160",
+              "kind": "consultation",
+              "last_word_id": "p1w165",
               "specialty": null
             }
           ],
@@ -56,14 +70,14 @@
               "kind": "consultation",
               "value": "Settled night. Pain 2/10. Obs stable NEWS 1.",
               "word_ids": [
-                "p1w98",
-                "p1w99",
-                "p1w100",
-                "p1w101",
-                "p1w102",
-                "p1w103",
-                "p1w104",
-                "p1w105"
+                "p1w122",
+                "p1w123",
+                "p1w124",
+                "p1w125",
+                "p1w126",
+                "p1w127",
+                "p1w128",
+                "p1w129"
               ]
             },
             {
@@ -92,12 +106,12 @@
               "kind": "consultation",
               "value": "Nauseated overnight, ondansetron given with effect.",
               "word_ids": [
-                "p1w139",
-                "p1w140",
-                "p1w141",
-                "p1w142",
-                "p1w143",
-                "p1w144"
+                "p1w160",
+                "p1w161",
+                "p1w162",
+                "p1w163",
+                "p1w164",
+                "p1w165"
               ]
             },
             {
@@ -123,7 +137,7 @@
           "references_out": [],
           "source_type": "hospital"
         },
-        "output_tokens": 406
+        "output_tokens": 466
       }
     ]
   }
