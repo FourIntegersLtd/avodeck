@@ -90,6 +90,7 @@ def test_a_pack_that_names_no_level_puts_every_entry_on_the_last(tmp_path: Any) 
 )
 def test_the_schema_takes_exactly_five_levels_of_known_matchers(levels: list[Any]) -> None:
     schema = jsonschema_rs.validator_for(yaml.safe_load(SCHEMA.read_text()))
-    base = {"topics": [], "always_show": {}, "unreadable": {"min_ocr_confidence": 0.5}}
+    always = {"entry_kinds": [], "source_types": [], "days_around_index": 0}
+    base = {"topics": [], "always_show": always, "unreadable": {"min_ocr_confidence": 0.5}}
     assert schema.is_valid(base | {"priority_levels": [[]] * 5})
     assert not schema.is_valid(base | {"priority_levels": levels})
