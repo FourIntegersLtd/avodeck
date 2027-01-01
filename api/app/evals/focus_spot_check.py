@@ -109,7 +109,7 @@ def prompt_version() -> str:
     return focus_read.PROMPT_VERSION
 
 
-def graded(bundle: Bundle, rows: Sequence[Row], answer: Mapping[str, Any]) -> dict[str, str]:
+def graded(bundle: Bundle, rows: Sequence[Row], answer: Any) -> dict[str, str]:
     """The only contact with the product's parser and checks: row id to a grade or `failed`.
 
     A row stands on the page numbered by its place in the bundle, so its words are `p<place>w<n>`, as a stored answer
@@ -124,7 +124,7 @@ def graded(bundle: Bundle, rows: Sequence[Row], answer: Mapping[str, Any]) -> di
         for row in rows
     ]
     reasons = [reason.key for reason in bundle.pack.focus_raise_reasons()]
-    reads = focus_read.checked(items, answer, reasons, issues=1)
+    reads = focus_read.checked(items, answer, reasons, issues=1) if isinstance(answer, Mapping) else {}
     return {
         row["id"]: reads[item.entry_id].grade if item.entry_id in reads else FAILED
         for row, item in zip(rows, items, strict=True)
@@ -150,6 +150,8 @@ def spot(bundle: Bundle) -> Result:
         source = f"recorded answers of the model {model}"
     else:
         return not_run(bundle, "the answers do not say where they came from")
+    if not batches:
+        return not_run(bundle, "the answers file holds no answers")
     rows = {row["id"]: row for row in bundle.rows}
     if any(i not in rows for ids, _ in batches for i in ids):
         return not_run(bundle, "the answers name a row the bundle does not hold")
