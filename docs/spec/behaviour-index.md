@@ -87,6 +87,10 @@ One line per table, answering the behaviour questions in plain words: who owns i
 | `instructing_party_requests` | A | Named expert or assistant drafts; named expert sends | Many | Sent ones never edited (append only, hash-chained) | Case deletion |
 | `pipeline_job_retries` | A | Database function only (`app.requeue_failed_job`, migration 0144); no role reads it | One per failed job a person has retried | Count only goes up; capped at 5 | With the job |
 | `case_processing` | A | Named expert or assistant (case.upload) | One per case | Cancel and reprocess opt-in set and cleared; opened email kept until confirmed sent | Case deletion |
+| `processing_revisions` | A | Worker; the named expert's resolving a fact | Many per case | Append-only, numbered in turn under a lock on the case | Case deletion |
+| `page_stage_results` | A | Worker | One per page, stage and version | Added once, never changed | Case deletion (kept while another case reads the bundle) |
+| `page_regions` | A | Worker | Many per page | Only `superseded_at` is set, once; shown only after the page is read | Case deletion (kept while another case reads the bundle) |
+| `fact_possible_duplicates` | A | Worker adds; named expert resolves | One per pair | `resolved_at` set | Case deletion |
 | `fact_question_links` | D | Named expert | Many | State machine; stale when fact or question changes | Case deletion |
 | `check_config` | D | The expert | One per check per expert, including checks they add | Edit freely | With the person |
 | `findings` | D | Worker; named expert decides | Many | Decisions kept across re-runs; gone, never deleted; decided gone stays listed | Case deletion |
