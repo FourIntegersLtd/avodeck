@@ -800,6 +800,55 @@ def _page_state_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> d
     }
 
 
+def _page_review_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[str, int]:
+    """The reader's events (0244): made-up ids, codes and hashes only."""
+    page = seed.page(w.case, seed.document(w.case), 802)
+    admin.execute(
+        "insert into app.ocr_words (page_id, bundle_id, n, word_id, text, polygon, confidence, source)"
+        " select id, bundle_id, 1, 'w1', %s, array[0,0,1,0,1,1,0,1]::real[], 0.9, 'ocr' from app.pages where id = %s",
+        (b"sealed", page),
+    )
+    fact = add_fact(admin, w.case, page, word_ids=["w1"])
+    region = admin.execute(
+        "insert into app.page_regions (page_id, word_ids, reason) values (%s, '{w1}', 'no_fact') returning id",
+        (page,),
+    ).fetchone()
+    person = admin.execute("select named_expert_id from app.cases where id = %s", (w.case,)).fetchone()
+    assert region is not None and person is not None
+    who = (w.case, page, person[0])
+    admin.execute(
+        "insert into app.late_fact_acknowledgements (case_id, page_id, person_id, revision, fact_ids,"
+        " fact_versions, result_hash) values (%s, %s, %s, 0, %s, '{1}', %s)",
+        (*who, [fact], "a" * 64),
+    )
+    admin.execute(
+        "insert into app.fact_resolutions (case_id, page_id, person_id, revision, fact_id, result_version, item,"
+        " choice) values (%s, %s, %s, 0, %s, 1, 'incomplete', 'complete_as_is')",
+        (*who, fact),
+    )
+    admin.execute(
+        "insert into app.region_dispositions (case_id, page_id, person_id, revision, region_id, disposition)"
+        " values (%s, %s, %s, 0, %s, 'no_fact')",
+        (*who, region[0]),
+    )
+    admin.execute(
+        "insert into app.own_eyes_checks (case_id, page_id, person_id, revision, image_sha256, outcome)"
+        " values (%s, %s, %s, 0, %s, 'legible')",
+        (*who, "b" * 64),
+    )
+    return {
+        "documents": 1,
+        "pages": 1,
+        "ocr_words": 1,
+        "facts": 1,
+        "page_regions": 1,
+        "late_fact_acknowledgements": 1,
+        "fact_resolutions": 1,
+        "region_dispositions": 1,
+        "own_eyes_checks": 1,
+    }
+
+
 SEEDERS = (
     _documents_pages_facts,
     _jobs,
@@ -818,6 +867,7 @@ SEEDERS = (
     _after_serving_tables,
     _trial_tables,
     _page_state_tables,
+    _page_review_tables,
 )
 
 

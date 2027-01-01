@@ -849,9 +849,41 @@ order by max(t.finished_at);
 | fact_id / other_fact_id | Two facts that may be the same record |
 | resolved_at | When you said whether they are |
 
+### late_fact_acknowledgements
+| Field | In plain words |
+|---|---|
+| case_id / page_id / person_id / at | Who said they had checked new information, on which page, and when |
+| revision | The case's processing revision at that moment |
+| fact_ids / fact_versions | The facts they were shown, and which system version of each |
+| result_hash | A fingerprint of the page's facts at that moment |
+
+### fact_resolutions
+| Field | In plain words |
+|---|---|
+| fact_id / result_version | The fact, as it stood when they settled it |
+| item / field | What was open: something missing, two readings of one part, or a possible duplicate; which part |
+| choice | What they chose (a short code) |
+| word_ids | The words they chose (ids only, never the words) |
+
+### region_dispositions
+| Field | In plain words |
+|---|---|
+| region_id | The part of the page to check yourself |
+| disposition | What they found there (a short code); a change of mind is a new row |
+
+### own_eyes_checks
+| Field | In plain words |
+|---|---|
+| image_sha256 | A fingerprint of the page picture they looked at, worked out by the server |
+| region_id | The part looked at; empty means the whole page |
+| outcome | Legible, partly legible, illegible, or nothing relevant |
+| fact_ids / region_ids | The facts or parts it refers to |
+| limitation_sealed | Any limitation in their own words (encrypted) |
+
 ### pages and facts (added by 0169 and 0170)
 | Field | In plain words |
 |---|---|
+| facts.result_version | How many times the system (never the expert) has changed what a fact says or what is open on it. An acknowledgement or an answer counts only for the version it was given against (added by 0244) |
 | pages.state | How far the computer has got with the page: cut, words found, facts found, checked over, or could not be processed |
 | pages.state_reason / state_changed_at | Why it could not be processed (a code, seen by support), and when the state last changed |
 | cases.processing_state | How far the computer has got with the whole bundle (not the case's status) |
