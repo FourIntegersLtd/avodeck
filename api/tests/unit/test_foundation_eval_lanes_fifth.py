@@ -47,8 +47,9 @@ async def test_a_replay_that_asks_for_everything_has_nothing_left_over(tmp_path:
     first = paid(tmp_path, "a.jsonl", Pages())
     await first.invoke(pages_request(1, 2))
     inner = lanes_live.ReplayClient(tmp_path / "a.jsonl")
+    replayed = client(tmp_path, inner, 100)
     for _ in range(2):  # the second ask is served the same answer again
-        await client(tmp_path, inner, 100).invoke(pages_request(1, 2))
+        await replayed.invoke(pages_request(1, 2))
     assert inner.saved.unused_charges() == []
 
 
