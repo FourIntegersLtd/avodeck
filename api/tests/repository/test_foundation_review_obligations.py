@@ -446,6 +446,7 @@ async def test_a_copy_that_owes_again_is_open_listed_and_not_counted_until_it_is
     version, kept_version = (new_page_version(admin, case, page) for page in (copy, kept))
     given = owe(admin, case, copy, version)
     give_to_copy(admin, case, given, kept, kept_version)
+    set_copy(admin, copy, kept)  # a confirmed copy: one no longer confirmed owes whatever the page kept does
     set_quarantine(admin, kept)
 
     async def seen() -> tuple[object, ...]:

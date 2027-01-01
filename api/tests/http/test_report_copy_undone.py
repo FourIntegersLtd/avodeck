@@ -8,7 +8,7 @@ import uuid
 import psycopg
 import pytest
 
-from tests.fixtures.report.world import World
+from tests.fixtures.report.world import Reads, World
 from tests.http.test_report_focus_second_pass import (  # noqa: F401
     aconn,
     app,
@@ -66,6 +66,7 @@ async def test_an_undone_copy_blocks_signing_until_it_is_read(
     ready: World,  # noqa: F811
     steps: Steps,  # noqa: F811
     seed: Seed,
+    reads: Reads,  # noqa: F811
 ) -> None:
     kept = ready.pages[2]
     (document,) = admin.execute("select document_id from app.pages where id = %s", (kept,)).fetchone() or ()
@@ -85,13 +86,17 @@ async def test_an_undone_copy_blocks_signing_until_it_is_read(
     )
     assert undone.status_code == 200, undone.text
     ledger(admin, ready)  # as the runs the undo queued leave it
+    # Taken as read by the all-pages check, which a focused review does not run: only what is owed can refuse now.
+    reads.rows.add((ready.case, copy, 4, ready.expert))
 
     assert (await sign(client_for, ready)).status_code == 409
     assert unsigned(admin, ready)
     result = found(await checked(steps))
     assert result is not None and result["fixes"] == [{"screen": "S09", "item": "4"}]
     assert (await sign(client_for, ready)).status_code == 409
+    assert unsigned(admin, ready)
 
     read_version(admin, ready, copy, ready.expert)
-    assert (await checked(steps))["passed"] is True
+    run = await checked(steps)
+    assert run["passed"] is True, [r for r in run["results"] if r["outcome"] == "failed"]
     assert (await sign(client_for, ready)).status_code == 200
