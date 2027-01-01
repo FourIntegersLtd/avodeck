@@ -2,6 +2,7 @@
 check stores the revision it ran on; signing refuses another one, or anything still open; the statement of what was
 reviewed is made from the manifest; and with the flag off nothing changes."""
 
+# ruff: noqa: F811 - the signing tests' fixtures are imported by name
 from __future__ import annotations
 
 import asyncio
@@ -45,7 +46,7 @@ def flag(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-async def checked(flag: None, ready: World, admin: psycopg.Connection, steps: Steps) -> World:  # noqa: F811
+async def checked(flag: None, ready: World, admin: psycopg.Connection, steps: Steps) -> World:
     """A case fully processed, with page 3 failed and checked by eye, its draft rebuilt and checked."""
     processed(admin, ready, failed=(3,))
     own_eyes(admin, ready.case, ready.pages[2], ready.expert, "partly_legible")
@@ -64,7 +65,7 @@ def manifest_rows(admin: psycopg.Connection, case: uuid.UUID) -> list[tuple[Any,
     ).fetchall()
 
 
-async def scope(aconn: psycopg.AsyncConnection, admin: psycopg.Connection, case: uuid.UUID) -> list[str]:  # noqa: F811
+async def scope(aconn: psycopg.AsyncConnection, admin: psycopg.Connection, case: uuid.UUID) -> list[str]:
     rows = admin.execute(
         "select text from app.report_paragraphs where report_version_id = %s and section = 'review_scope'"
         " order by para_no",
@@ -95,7 +96,7 @@ async def test_the_statement_matches_the_manifest_counts(
     admin: psycopg.Connection,
     aconn: psycopg.AsyncConnection,
     api_dsn: str,
-    reads: Reads,  # noqa: F811
+    reads: Reads,
 ) -> None:
     async with await psycopg.AsyncConnection.connect(api_dsn) as conn:
         await conn.execute("select set_config('app.person_id', %s, false)", (str(checked.expert),))
@@ -112,7 +113,7 @@ async def test_signing_on_an_old_revision_is_409_and_signs_nothing(
     client_for: ClientFor,
     checked: World,
     admin: psycopg.Connection,
-    aconn: psycopg.AsyncConnection,  # noqa: F811
+    aconn: psycopg.AsyncConnection,
 ) -> None:
     await record_revision(aconn, checked.case)
     client = await client_for(checked.expert)
@@ -143,7 +144,7 @@ async def test_anything_open_refuses_the_signature_and_is_listed(
     ready: World,
     admin: psycopg.Connection,
     steps: Steps,
-    flag: None,  # noqa: F811
+    flag: None,
 ) -> None:
     for page in ready.pages:
         check_page(admin, page)  # the case is not `ready`
@@ -187,7 +188,7 @@ async def test_nothing_changes_with_the_flag_off(
     client_for: ClientFor,
     ready: World,
     admin: psycopg.Connection,
-    aconn: psycopg.AsyncConnection,  # noqa: F811
+    aconn: psycopg.AsyncConnection,
 ) -> None:
     client = await client_for(ready.expert)
     run = (await client.get(ready.url("report/final-check/latest"))).json()
