@@ -107,7 +107,9 @@ async def test_the_picture_lane_is_never_asked_a_text_question(monkeypatch: pyte
     run = object.__new__(lane_extract._Run)
     run.pack, run.rules = pack, lane_rules.adapt(pack.extraction_rules())
     run.config = LaneSettings(enabled=True, lanes={3: LaneConfig(3, "anthropic.claude-test-v1:0", 5)})
-    run.ctx, run.who, run.received = SimpleNamespace(case_id=uuid.uuid4()), SimpleNamespace(dates_of_birth=()), None
+    for name, value in (("ctx", SimpleNamespace(case_id=uuid.uuid4())), ("received", None),
+                        ("who", SimpleNamespace(dates_of_birth=()))):  # fmt: skip
+        monkeypatch.setattr(run, name, value, raising=False)
     monkeypatch.setattr(lanes.HashSampler, "__call__", lambda self, purpose, rate: False)
 
     async def asked(*args: object) -> Any:
