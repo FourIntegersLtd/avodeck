@@ -640,6 +640,10 @@ class _Run:
                 continue
             if old.occurrence_id is None:
                 return True  # read by the one-call path
+            if old.status == "rejected":
+                if _values({k: f.value for k, f in fact.fields.items()}) == _values(old.fields):
+                    return True
+                continue
             if merge.same_record(_held_as_pointed(old), fact, self.rules):
                 return True
             if old.status != "suggested":
@@ -851,6 +855,7 @@ class _Run:
             await page_states.lock_bundle_revisions(conn)  # before any page row is locked
             if self.scope is not None:
                 pages = [p for p in pages if await service._may_write(conn, self.scope, p.page_id)]
+            pages = [p for p in pages if await self.still_read_so(conn, p)]
             if not pages:
                 return written
             pages = sorted(pages, key=lambda p: p.page_no)
@@ -872,6 +877,13 @@ class _Run:
         if error is not None:
             raise error
         return written
+
+    async def still_read_so(self, conn: Any, page: _Page) -> bool:
+        """Whether the page's words are still the ones its answers cite. When it was read again meanwhile, the job that
+        read it extracts it, so nothing of the old reading is written. Asked under the revision lock, which a new
+        reading takes too; every reading seals its words anew."""
+        now = await repo.words_of(conn, page.page_id)
+        return [(w.word_id, w.sealed) for w in now] == [(w.word_id, w.sealed) for w in page.loaded.stored]
 
     async def mark_unwritten(self, conn: Any, page_ids: Sequence[uuid.UUID]) -> None:
         """A page moved on in this transaction whose write was rolled back is not left looking extracted."""

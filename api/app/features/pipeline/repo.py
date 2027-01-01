@@ -2592,6 +2592,7 @@ class UndatedFact:
     event_date: dt.date | None = None  # the date it has now, when the repair job is asked to check it
     date_has_words: bool = False  # the words that print it are kept with it (0165)
     date_basis: str | None = None
+    from_lanes: bool = False  # its own words may stand apart on the page
 
 
 async def undated_facts(conn: AsyncConnection, case_id: uuid.UUID) -> list[UndatedFact]:
@@ -2599,7 +2600,8 @@ async def undated_facts(conn: AsyncConnection, case_id: uuid.UUID) -> list[Undat
     whose date was read from print (it may not be printed where the fact is, or its century may not fit) or is marked
     (the mark may be needless now)."""
     cur = await conn.execute(
-        "select id, page_id, kind, fields, word_ids, status, event_date, date_word_ids <> '{}', date_basis"
+        "select id, page_id, kind, fields, word_ids, status, event_date, date_word_ids <> '{}', date_basis,"
+        " occurrence_id is not null"
         " from app.facts where case_id = %s and (event_date is null and status <> 'rejected'"
         " or status = 'suggested' and date_basis in ('printed', 'printed_century', 'line_above', 'please_check'))"
         " order by page_id, id",
@@ -2616,6 +2618,7 @@ async def undated_facts(conn: AsyncConnection, case_id: uuid.UUID) -> list[Undat
             event_date=r[6],
             date_has_words=bool(r[7]),
             date_basis=r[8],
+            from_lanes=bool(r[9]),
         )
         for r in await cur.fetchall()
     ]
@@ -2715,7 +2718,7 @@ async def set_fact_event_date(
     """Dates a fact whose date is still `was` (none, or a suggestion's date that does not hold). `word_ids`, when
     given, replace what it cites (now with the date's words).
 
-    The new run always contains the fact's own words (`date_repair.cited_with`), so it only widens them. A fact the
+    The new words always contain the fact's own (`date_repair.cited_with`), so they only widen it. A fact the
     expert has checked (`verified`, `edited`) changes only with a row in the check log, in the same transaction."""
     cur = await conn.execute(
         "select status, word_ids, date_basis from app.facts where case_id = %s and id = %s "

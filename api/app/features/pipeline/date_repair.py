@@ -445,14 +445,21 @@ def borrowed(
     return bool(found) and lines[found[0].word_ids[-1]] < lines[cited[-1][0]]
 
 
-def cited_with(word_ids: Sequence[str], extra: Sequence[str], ordered: Sequence[tuple[str, str]]) -> list[str]:
+def cited_with(
+    word_ids: Sequence[str], extra: Sequence[str], ordered: Sequence[tuple[str, str]], *, apart: bool = False
+) -> list[str]:
     """The run of words from the date's start to the fact's end, in reading order.
 
     Citations must be one unbroken run (provenance check), so the words between the date and the
-    fact are cited too; the fact's own value is still found inside the run."""
+    fact are cited too; the fact's own value is still found inside the run. With `apart` (a fact of the lanes),
+    one whose own words are not one run keeps just those: no run would show its value, and the words in between are
+    not its own. The date's words are kept with it in `date_word_ids` either way."""
     place = {w: i for i, (w, _) in enumerate(ordered)}
     known = [place[w] for w in (*word_ids, *extra) if w in place]
     if not known:
+        return list(word_ids)
+    own = {place[w] for w in word_ids if w in place}
+    if apart and own and max(own) - min(own) + 1 > len(own):
         return list(word_ids)
     return [w for w, _ in ordered[min(known) : max(known) + 1]]
 

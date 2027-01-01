@@ -40,6 +40,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mappin
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
+from itertools import takewhile
 from pathlib import Path
 from typing import Any
 
@@ -713,12 +714,13 @@ def _places(wanted: Sequence[str], words: Sequence[tuple[str, str]]) -> Iterator
     target = provenance.atoms(" ".join(wanted))
     if not target:
         return
+    marks = list(takewhile(lambda text: not provenance.atoms(text), reversed(wanted)))[::-1]
     for start in range(len(words)):
         for end in range(start, len(words)):
             found = provenance.atoms(" ".join(text for _, text in words[start : end + 1]))
-            if found == target:  # a word with no atoms at the end of `wanted` ("-") goes with it
-                for text in wanted[::-1]:
-                    if provenance.atoms(text) or end + 1 >= len(words) or words[end + 1][1] != text:
+            if found == target:  # the words with no atoms at the end of `wanted` ("-") go with it, in their order
+                for text in marks:
+                    if end + 1 >= len(words) or words[end + 1][1] != text:
                         break
                     end += 1
                 yield start, end
@@ -752,9 +754,14 @@ def _moved_words(
             runs[-1].append(n)
         else:
             runs.append([n])
+    unchanged = [t for _, t in old] == [t for _, t in new]  # the same text: every word is where it was
     if len(runs) < 2:
+        if unchanged:
+            here = [new[n][0] for n in runs[0]] if runs else []
+            if here and (value is None or provenance.supported(value, here, dict(new))):
+                return here
         return _same_words([old[order[w]][1] for w in word_ids], value, new)
-    if [t for _, t in old] == [t for _, t in new]:  # the same text: every word is where it was
+    if unchanged:
         placed = [(run[0], run[-1]) for run in runs]
     else:
         choices: list[list[tuple[int, int]]] = []
@@ -1253,12 +1260,13 @@ def _new_facts(
         )
         when, basis = dates.checked(dated.when, dated.basis, who.dates_of_birth, received)
         extra = dated.cite
+        apart = not provenance.supported(str(f["value"]), f["word_ids"], live)  # only the lanes keep such a fact
         facts.append(
             repo.NewFact(
                 kind=str(f["kind"]),
                 fields=extract.checked_fields(str(f["kind"]), fields, f["word_ids"], ordered, struck, when, pack),
                 value=str(f["value"]),
-                word_ids=(date_repair.cited_with(f["word_ids"], extra, ordered) if extra else list(f["word_ids"])),
+                word_ids=date_repair.cited_with(f["word_ids"], extra, ordered, apart=apart) if extra else list(f["word_ids"]),
                 bbox=extract.box(f["word_ids"], polygons, width, height),
                 event_date=when,
                 date_basis=basis,
@@ -2286,7 +2294,9 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                 )
                 if got is None:
                     continue
-                cited = date_repair.cited_with(fact.word_ids, got.cite, ordered) if got.cite else None
+                cited = (
+                    date_repair.cited_with(fact.word_ids, got.cite, ordered, apart=fact.from_lanes) if got.cite else None
+                )
                 if await repo.set_fact_event_date(
                     conn,
                     ctx.case_id,
