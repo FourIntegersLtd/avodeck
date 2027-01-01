@@ -2,7 +2,7 @@
 // the suggestions (blind read, rule 3: the page asks for them after the read and shows none on a 423).
 // Every action sends the version it loaded (If-Match). The server decides; this screen shows.
 import { createPortal } from "react-dom";
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, Fragment } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { pageImage } from "../../foundation/lib/pageImageCache";
@@ -30,6 +30,7 @@ import { ClipsTray } from "./ClipsTray";
 import { forgetClipImages, saveClip, useClips, useLastAsked, useOnReturn, type Clip, type Rect } from "./clips";
 import { PageImage } from "./PageImage";
 import { PageStrip } from "./PageStrip";
+import { Counts, FactChoices, PagePanel, PageStatus, stateWords, usePageReview, useReadingState } from "./progressive";
 import { noteRead, useBundlePages } from "./bundlePages";
 import { loadSearch, loadTools, saveSearch, saveTools, type SearchResult, type Tools } from "./search";
 import { loadStripHidden, loadView, saveStripHidden, saveView, loadSaveKeys, setSaveKeys } from "./viewer";
@@ -51,6 +52,7 @@ type Action = "correct" | "not_right" | "edit";
 function refusal(error: unknown): string {
   const code = error instanceof ApiError ? error.code : null;
   if (code === "fact_relied_on" || code === "undo_first" || code === "nothing_to_undo") return w(`read.error.${code}`);
+  if (code === "new_information") return w("state.new_information");
   return errorMessage(error);
 }
 type EditDraft = { id: string; text: string; words: string[]; fields: Record<string, string>; eventDate: string | null; misread: boolean };
@@ -159,6 +161,7 @@ const PAGE_KEYS = new Set([...SAVING_KEYS, "j", "k", "n", "2", "3", "arrowright"
 interface CaseLists {
   queue: Resource<Schemas["UnreadableQueue"]>;
   clipList: ReturnType<typeof useClips>;
+  states: ReturnType<typeof useReadingState>;
 }
 
 /** Holds the case's lists above the page, which starts afresh at every turn. Mount it with the case as its key. */
@@ -168,6 +171,7 @@ function OpenPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const queue = useResource(() => queueAsked.note(unwrap(api.GET("/v1/cases/{case_id}/pages/unreadable", casePath(caseId)))), [caseId]);
   useOnReturn(queue.reload); // another tab may have dealt with a page
   const clipList = useClips(caseId);
+  const states = useReadingState(caseId); // page states and counts (ADR 0050); null while switched off
   useEffect(() => forgetClipImages, []); // the pictures kept for this case are let go on leaving it
   // A list whose last request failed is asked for again at the next page, even while an older answer is still shown.
   const retry = useRef(() => {});
@@ -176,10 +180,10 @@ function OpenPage({ pageNo, find }: { pageNo: number; find: Find }) {
     if (clipList.failed.current) clipList.reload();
   };
   useEffect(() => retry.current(), [pageNo]);
-  return <ReadPage key={pageNo} pageNo={pageNo} find={find} lists={{ queue, clipList }} />;
+  return <ReadPage key={pageNo} pageNo={pageNo} find={find} lists={{ queue, clipList, states }} />;
 }
 
-function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number; find: Find; lists: CaseLists }) {
+function ReadPage({ pageNo, find, lists: { queue, clipList, states } }: { pageNo: number; find: Find; lists: CaseLists }) {
   const { found } = find;
   const { item, pack } = useCaseFrame();
   const caseId = item.id;
@@ -314,6 +318,20 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
       live = false;
     };
   }, [wantWords, caseId, pageNo]);
+
+  // Page states and the expert's record of them (ADR 0050); null and nothing drawn while switched off.
+  const pageState = states.data?.pages?.find((x) => x.page_no === pageNo);
+  const reviewing = usePageReview(caseId, pageNo, !!states.data && read, () => {
+    void loadFacts();
+    states.reload();
+  });
+  const canSettle = (item.allowed_actions ?? []).includes("fact.verify");
+  // The system moved this page on while it was open: its suggestions may have too.
+  const stateSeen = useRef(pageState?.state);
+  useEffect(() => {
+    if (stateSeen.current && pageState && stateSeen.current !== pageState.state && read) void loadFacts();
+    stateSeen.current = pageState?.state;
+  }, [pageState, read, loadFacts]);
 
   // The page says whether it was read; suggestions are asked for only when it was.
   useEffect(() => {
@@ -849,8 +867,8 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
   const besideNo = beside ?? page.superseded_by_page_no ?? nextPage ?? (pageNo > 1 ? pageNo - 1 : null);
 
   const renderCard = (f: Fact) => (
+    <Fragment key={f.id}>
     <FactCard
-      key={f.id}
       fact={f}
       pack={pack}
       allFacts={facts ?? []}
@@ -902,6 +920,8 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
       }}
       onCancelTimelineDate={() => { setTimelineDraft(null); setFormError(null); }}
     />
+    <FactChoices factId={f.id} state={reviewing} canSettle={canSettle} />
+    </Fragment>
   );
   // Only while it is on this page and still checked: turning the page drops it with the page's facts.
   const checkedJustNow = tab === "page" ? facts?.find((f) => f.id === lastChecked && f.status === "verified") : undefined;
@@ -1149,7 +1169,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
                 <Button variant="secondary" className="rd-strip-col__toggle" onClick={toggleStrip}>
                   <SidebarIcon /> {w("read.strip_hide")}
                 </Button>
-                <PageStrip caseId={caseId} pages={pages} current={pageNo} currentRead={read} onOpen={openPage} />
+                <PageStrip caseId={caseId} pages={pages} current={pageNo} currentRead={read} onOpen={openPage} notes={states.data ? new Map((states.data.pages ?? []).map((x) => [x.page_no, stateWords(x)])) : undefined} />
               </div>
             )}
             {pages && stripHidden && (
@@ -1225,6 +1245,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
             </section>
           )}
           {reassigned && facts !== null && <Notice tone="info">{w("read.reassigned")}</Notice>}
+          {tab === "page" && <PageStatus page={pageState} />}
           <div className="rd-tabs">
             <SegmentedControl label={w("read.panel")} value={tab} onChange={(v) => setTab(v as PanelTab)} options={(["page", "notes", "clips"] as const).map((value) => ({ value, label: w(`read.panel.${value}`) }))} />
           </div>
@@ -1260,6 +1281,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
                   {renderCard}
                 </FactList>
               )}
+              <PagePanel key={pageNo} state={reviewing} canSettle={canSettle} />
             </>
           )}
           {tab === "clips" && <ClipsTray caseId={caseId} clips={clipList.clips} reload={clipList.reload} onOpen={openClipFrom} loading={clipList.loading} failed={!!clipList.error} />}
@@ -1272,10 +1294,11 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
           {w("read.previous")}
         </Button>
         <div className="rd-progress">
+          {states.data && <Counts state={states.data} locale={pack.locale} />}
           {progress.data && (
             <>
               <p>
-                <strong>{w("read.read_count", { read: readCount, total: count(progress.data.total, pack.locale) })}</strong>
+                <strong>{w(states.data ? "state.read_count" : "read.read_count", { read: readCount, total: count(progress.data.total, pack.locale) })}</strong>
                 {left > 0 && <span className="rd-progress__left"> {w("read.to_go", { left: count(left, pack.locale) })}</span>}
               </p>
               <ProgressBar max={progress.data.total || 1} value={progress.data.read} label={[w("read.progress_done", { read: progress.data.read, total: progress.data.total }), left === 0 ? w("read.progress_every") : ""].join(" ").trim()} />
