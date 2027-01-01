@@ -37,7 +37,7 @@ split (pikepdf) → render 150–200 dpi (pypdfium2) → hashes → text-layer c
 | T-07a | Azure DI `prebuilt-layout` | words, polygons, confidence, handwriting | low confidence → screen 10 queue |
 | T-07b | Claude Sonnet 5 (in-region) | one answer per page in `pages[]` (each carrying its own `page_no`): `source_type`, `printed_dates[]`, `facts[]`, `references_out[]`, `availability_evidence[]`, `actions_requested_of_clinician[]`, all with `word_ids` | value-in-span; any page's failure retries the whole batch once, then that page is `needs_human`; a page that passes but keeps little or nothing (`no_facts`/`low_coverage`) is asked once more on its own, keeping the second answer only if it keeps strictly more |
 | T-07c | Sonnet 5 (candidate pages chosen by code, nearest by date then page number, until bge-small is in the cell) | `{reference_id, matched_page or null, confidence}` | unmatched, or a page the case lacks → missing list; expert confirms |
-| T-07d | Sonnet 5 (in-region), up to 10 pages and 30 entries a call, only entries no other search raised (flag `focus_ai_read`) | `entries[]` of `{entry, grade: clear, may or none, reason: pack key or null, word_ids}` | the entry's own words; asked once more, then the entry is not covered; only raises |
+| T-07d | Sonnet 5 (in-region), entries only no other search raised (flag `focus_ai_read`); calls sized by `focus_batches.py`, at most ten issues a call | `results[]` of `{entry, issue_results[] {issue, grade: none, may, clear or cannot_assess, reason: pack key, spans[] of word ids}}` | the entry's own words; broken answer asked once more, cut-off one split, wrong entry asked alone once, then owed a read; only raises |
 
 ## Contracts
 - **In:** foundation uploads, jobs, AI kit, `pages` and `facts` contracts.
