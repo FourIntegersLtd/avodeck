@@ -114,3 +114,62 @@ def test_a_bundle_with_no_answers_is_not_run_with_its_reason(tmp_path: Path) -> 
     text = focus_spot_check.render([found])
     assert "| zz_alpha_topic | i1 | 6 | 3 | not run: no recorded answers |" in text
     assert "| none |" not in text
+
+
+def answers_file(bundle: Bundle, **data: Any) -> Path:
+    path = bundle.folder / "ai_read" / f"{bundle.topic}.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(data))
+    return path
+
+
+def test_a_bundle_without_an_answers_file_is_not_run(tmp_path: Path) -> None:
+    found = focus_spot_check.spot(made_up(tmp_path))
+    assert (found.reason, found.ids) == ("no recorded answers", {})
+
+
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [
+        ({"hand_made": True, "prompt_version": "old", "batches": []}, "the recorded answers are for another prompt"),
+        ({"batches": []}, "the answers do not say where they came from"),
+        (
+            {"hand_made": True, "batches": [{"rows": ["zzs-p99"], "answer": {}}]},
+            "the answers name a row the bundle does not hold",
+        ),
+        ({"hand_made": True}, "the answers file cannot be read"),
+    ],
+)
+def test_answers_that_cannot_be_used_are_not_run(tmp_path: Path, data: dict[str, Any], reason: str) -> None:
+    bundle = made_up(tmp_path)
+    answers_file(bundle, **{"prompt_version": focus_spot_check.prompt_version(), **data})
+    found = focus_spot_check.spot(bundle)
+    assert (found.reason, found.ids) == (reason, {})
+
+
+def test_two_runs_give_the_same_bytes_with_no_network_and_no_model_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(*_: Any, **__: Any) -> Any:
+        raise AssertionError("the spot check must stay offline")
+
+    monkeypatch.setattr(socket.socket, "connect", refused)
+    monkeypatch.setattr(socket, "getaddrinfo", refused)
+    monkeypatch.setattr(clients, "live_or_recorded", refused)
+    monkeypatch.setattr(bedrock_live.LiveBedrock, "__init__", refused)
+    first, second = tmp_path / "first.md", tmp_path / "second.md"
+    assert focus_spot_check.main(["--out", str(first)]) == 0
+    assert focus_spot_check.main(["--out", str(second)]) == 0
+    assert first.read_bytes() == second.read_bytes()
+    written = first.read_text()
+    files = focus_routes.bundle_files()
+    assert files and all(f"| {path.stem} |" in written for path in files)
+    assert "%" not in written
+    texts = [r["text"] for path in files for r in json.loads(path.read_text())["entries"]]
+    assert not [n for n, text in enumerate(texts) if len(text) > 12 and text in written]
+
+
+def test_the_committed_report_is_what_the_target_writes(tmp_path: Path) -> None:
+    fresh = tmp_path / "report.md"
+    assert focus_spot_check.main(["--out", str(fresh)]) == 0
+    assert (REPO / "evals" / "focus-spot-check.md").read_bytes() == fresh.read_bytes()
