@@ -103,3 +103,39 @@ def test_a_table_on_a_page_turned_on_its_side_keeps_every_row() -> None:
         points = zip((x + shift for x in word.polygon[0::2]), word.polygon[1::2], strict=True)
         turned.append(PageWord(word.word_id, word.text, tuple(v for x, y in points for v in (10.0 - y, x))))
     assert texts(turned) == ["Alpha 12", "Beta 34", "Gamma 56", "note"]
+
+
+def turned(upright: list[PageWord]) -> list[PageWord]:
+    """The same print running down the page."""
+    out = []
+    for word in upright:
+        assert word.polygon is not None
+        points = zip(word.polygon[0::2], word.polygon[1::2], strict=True)
+        out.append(PageWord(word.word_id, word.text, tuple(v for x, y in points for v in (10.0 - y, x))))
+    return out
+
+
+def test_a_short_line_does_not_join_two_columns_of_running_text() -> None:
+    words = rows((1.0, "she was advised to", "the course was started"), (1.3, "then.", "Ramipril 5mg daily"))
+    assert texts(words) == ["she was advised to", "then.", "the course was started", "Ramipril 5mg daily"]
+
+
+def test_one_long_row_does_not_break_a_table() -> None:
+    words = rows((1.0, "Alpha", "12"), (1.3, "a long test name", "see note over page"), (1.6, "Gamma", "56"))
+    assert texts(words) == ["Alpha 12", "a long test name see note over page", "Gamma 56"]
+    assert {o.kind for o in occurrences.segment(words, SPLITTERS)} == {"row"}
+
+
+def test_running_text_on_a_turned_page_is_cut_into_its_lines() -> None:
+    words = line(1, 1.0, "one two three") + line(4, 1.3, "four five")
+    assert texts(turned(words)) == ["one two three", "four five"]
+
+
+def test_print_running_another_way_is_not_a_row_of_the_same_table() -> None:
+    upright = [PageWord("w1", "Alpha", box(0.5, 0.1, "Alpha")), PageWord("w2", "12", box(3.0, 0.1, "12"))]
+    margin = []
+    for word_id, text, x in (("w3", "Beta", 0.5), ("w4", "34", 3.0)):
+        plain = box(x, 0.1, text)
+        points = zip(plain[0::2], plain[1::2], strict=True)
+        margin.append(PageWord(word_id, text, tuple(v for x, y in points for v in (0.1 - y, x))))
+    assert {o.kind for o in occurrences.segment(upright + margin, SPLITTERS)} == {"line"}

@@ -4,6 +4,7 @@ Pure: no database, no model. Words are made up, except the committed synthetic r
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -12,9 +13,9 @@ from typing import Any
 
 import pytest
 
-from app.core.ai import provenance
+from app.core.ai import pii, provenance
 from app.core.packs import default_library
-from app.features.pipeline import extract, occurrences, point
+from app.features.pipeline import dates, extract, occurrences, point
 from app.features.pipeline.lane_types import PageWord, PointedFact
 from tests.support.packs import FIXTURE, LAUNCH
 
@@ -333,3 +334,105 @@ def test_a_role_the_page_does_not_print_is_coded() -> None:
     result = read(fact(clinician_role="surgeon"))
     assert only(result).clinician_role is None
     assert result.codes == ("role_not_printed",) and result.refused == 0
+
+
+def at(anchor: str) -> dict[str, str]:
+    return {"record_anchor": anchor, "entry_anchor": "w1"}
+
+
+def test_a_date_above_does_not_refuse_the_record_it_dates() -> None:
+    words = page("12/03/2020 Surgery", "Did not attend")
+    result = read(fact(cite("date", "w1"), kind="consultation", **at("w3")), words=words)
+    assert only(result).value == "12/03/2020" and result.refused == 0
+
+
+def test_a_date_inside_the_record_agrees_with_its_anchor() -> None:
+    words = page("12/03/2020 Surgery", "cough noted")
+    result = read(fact(cite("date", "w1"), cite("reason", "w3"), kind="consultation", **at("w1")), words=words)
+    assert set(only(result).fields) == {"date", "reason"}
+    assert result.refused == 0 and result.codes == ("field_elsewhere",)
+
+
+def test_a_date_below_the_record_is_not_taken() -> None:
+    words = page("Ramipril 5mg", "15/06/2021 Atenolol 50mg")
+    result = read(fact(cite("drug", "w1"), cite("date", "w3")), words=words)
+    assert set(only(result).fields) == {"drug"} and result.codes == ("other_record",)
+
+
+def test_a_record_with_its_own_date_takes_no_other() -> None:
+    for first in ("12/03/2020 Ramipril 5mg", "March 2020 Ramipril"):
+        words = page("15/06/2019 Atenolol 50mg", first)
+        result = read(fact(cite("drug", "w5"), cite("date", "w1"), **at("w4")), words=words)
+        assert set(only(result).fields) == {"drug"} and result.codes == ("other_record",), first
+
+
+def test_a_field_spanning_two_records_is_judged_by_the_words_outside() -> None:
+    words = [
+        PageWord(f"w{n}", text, (x, y, x + 0.4, y, x + 0.4, y + 0.12, x, y + 0.12))
+        for n, (text, x, y) in enumerate(
+            (("Sodium", 1.0, 1.0), ("Urea", 1.0, 1.3), ("139", 4.0, 1.0), ("5.2", 4.0, 1.3)), start=1
+        )
+    ]
+    rules = Rules(mandatory_fields={"result": ("test", "value")})
+    answer = fact(cite("test", "w1", "w2"), cite("value", "w3", "w4"), kind="result")
+    result = read(answer, words=words, rules=rules)
+    assert result.refused == 2 and result.codes == ("other_record",)
+    assert all(not one.fields for one in result.facts)
+
+
+def test_a_field_taken_from_a_line_above_is_kept_and_coded() -> None:
+    for lines, drug, anchor in (
+        (("Metformin as directed", "Ramipril 5mg"), "w1", "w4"),
+        (("HbA1c", "12/03/2021 48 mmol/mol"), "w1", "w2"),
+    ):
+        result = read(fact(cite("drug", drug), **at(anchor)), words=page(*lines))
+        assert set(only(result).fields) == {"drug"}, lines
+        assert result.refused == 0 and result.codes == ("field_elsewhere",), lines
+
+
+def test_a_line_above_that_a_fact_anchors_on_is_no_heading() -> None:
+    words = page("Metformin", "Ramipril")
+    result = read(fact(cite("drug", "w1")), fact(cite("drug", "w1"), **at("w2")), words=words)
+    assert result.codes == ("anchor_mismatch",) and len(result.facts) == 1
+    result = read(
+        fact(), fact(cite("drug", "w1"), cite("dose", "w3"), **at("w2")), words=page("Metformin", "Ramipril 5")
+    )
+    assert result.codes == ("other_record",)
+
+
+def test_a_line_below_is_no_heading() -> None:
+    words = page("Ramipril 5mg", "Metformin")
+    result = read(fact(cite("dose", "w2"), cite("drug", "w3")), words=words)
+    assert set(only(result).fields) == {"dose"} and result.codes == ("other_record",)
+
+
+def test_a_run_of_punctuation_apart_from_the_value_is_not_checked() -> None:
+    words = page("Amoxicillin daily --")
+    one = only(read(fact(cite("drug", "w1"), cite("repeat", "w3", yes=True)), words=words))
+    assert one.value == "Amoxicillin --"
+
+
+def test_a_date_with_its_month_in_words_is_date_like() -> None:
+    for written in ("March 2019", "12 Mar 19", "12-Mar-19", "Mar-2019"):
+        words = page(written)
+        result = read(fact(cite("date", *(w.word_id for w in words)), kind="prescription"), words=words)
+        assert only(result).fields["date"].value == written, written
+    for other in ("Mar 19", "30 min 20", "12 2019"):
+        assert dates.month_dates(other.split(), PACK) == [], other
+    assert dates.month_dates("on 12 Mar 19".split(), PACK) == [(1, 2, 3)]
+
+
+def test_no_word_of_another_identifier_comes_back_through_a_name() -> None:
+    words = page("Qan Zorb 14 March 1969 March Qan Zorb")
+    plain = extract.plain_text([(w.word_id, w.text) for w in words])
+    known: dict[str, Any] = {"pack": PACK, "names": ["Qan Zorb"], "dates_of_birth": [dt.date(1969, 3, 14)]}
+    sent = sent_as(words, pii.strip(plain, **known).text)
+    found = pii.spans(plain, **known)
+    for cited in (w.word_id for w in words):
+        result = read(fact(cite("from", cited), kind="letter"), words=words, sent=sent, identifiers=found)
+        assert all("1969" not in one.value and "14" not in one.value for one in result.facts), cited
+
+
+def test_an_empty_text_sent_refuses_every_word() -> None:
+    result = read(fact(cite("drug", "w1")), fact(), sent="")
+    assert result.facts == () and result.codes == ("masked_identifier",)
