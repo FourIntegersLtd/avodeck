@@ -290,11 +290,16 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
   const [stripHidden, setStripHidden] = useState(loadStripHidden);
   const toggleStrip = useCallback(() => setStripHidden((h) => { saveStripHidden(!h); return !h; }), []);
 
-  const loadFacts = useCallback(async () => {
+  // The server answered that the suggestions are shut, so there is nothing more to wait for.
+  const [shut, setShut] = useState(false);
+
+  /** `justRead`: the picture on the screen was read a moment ago, so a page still shut has no words yet to suggest from. */
+  const loadFacts = useCallback(async (justRead = false) => {
     try {
       const { facts: list, reassigned: again, done, total, highlights, needs_check: flagged } = await unwrap(api.GET("/v1/cases/{case_id}/pages/{page_no}/facts", { params: { path: { case_id: caseId, page_no: String(pageNo) } } }));
       // The server answers only once the page was read, so the page counts as read from here.
       setRead(true);
+      setShut(false);
       setFacts(list);
       setCounts({ done: done ?? 0, total: total ?? 0, highlights: highlights ?? [] });
       setReassigned(again ?? false);
@@ -305,7 +310,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
         return null; // the open row is worked out at render: the first suggestion, unless findings are checked when cited
       });
     } catch (error) {
-      if (error instanceof ApiError && error.status === 423) { setRead(false); setFacts(null); setCounts({ done: 0, total: 0, highlights: [] }); setReassigned(false); setNeedsCheck(false); }
+      if (error instanceof ApiError && error.status === 423) { if (!justRead) setRead(false); setShut(true); setFacts(null); setCounts({ done: 0, total: 0, highlights: [] }); setReassigned(false); setNeedsCheck(false); }
       else setNotice(errorMessage(error));
     }
   }, [caseId, pageNo, factFromUrl]);
@@ -374,7 +379,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
       setRead(true);
       noteRead(caseId, pageNo);
       caseProgressChanged(caseId);
-      await loadFacts();
+      await loadFacts(true);
       progress.reload();
     } catch (error) {
       if (!here.current) return;
@@ -789,7 +794,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
 
   const nextPage = following.data ?? null;
   const go = (n: number) => n >= 1 && (n <= pageNo || n === nextPage) && navigate(`/cases/${caseId}/read/${n}`);
-  const loading = !detail.error && (!detail.data || flags.data === undefined || (detail.data.read && facts === null));
+  const loading = !detail.error && (!detail.data || flags.data === undefined || (detail.data.read && facts === null && !shut));
   const forwardWaits = inOrder ? busy : following.data === undefined && !following.error;
 
   /** Do what a key asks; false when the key has nothing to do here. */
