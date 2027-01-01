@@ -367,7 +367,6 @@ test.each([
 });
 
 describe("the focused review's checks (decision 0048)", () => {
-  const pages = (from: number, count: number) => Array.from({ length: count }, (_, i) => ({ screen: "S09", item: String(from + i) }));
   const failing = (over: Parameters<typeof checkResult>[0]) => finalCheck({ passed: false, results: [checkResult({ text: null, outcome: "failed", count: 1, ...over })] });
   const card = (key: string) => screen.findByRole("listitem", { name: M[`report.check.name.${key}`]! });
 

@@ -64,7 +64,8 @@ test("the waiting message uses the glossary's words", () => {
 test("before signing, a case not yet reconciled is said to be still checking the pages", async () => {
   serve("launch", { check: waiting() });
   renderAt(`/cases/${CASE_A}/sign`);
-  expect(await screen.findByText(M["report.check.still.title"]!)).toBeInTheDocument();
+  const missing = await screen.findByRole("list", { name: M["report.sign.missing_intro"]! });
+  expect(await within(missing).findByText(M["report.check.still.title"]!)).toBeInTheDocument();
   expect(screen.queryByText(M[`report.check.name.${KEY}`]!)).toBeNull();
   expect(M["report.check.still.body"]).not.toMatch(/still apply/);
 });
