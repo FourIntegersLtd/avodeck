@@ -324,3 +324,18 @@ async def test_the_limit_reached_with_paid_calls_open_lets_them_finish(tmp_path:
 async def _prove(capped: lanes_live.MeteredClient, release: asyncio.Event) -> None:
     release.set()
     await capped.invoke(strict_request(0))
+
+
+# --- a lane's value is all its fields' words ----------------------------------------------------------
+
+
+def test_a_fact_that_also_cites_its_date_is_found_by_its_field_and_the_strict_count_is_shown_too() -> None:
+    wanted = {"page": 1, "kind": "consultation", "value": "zz review next week", "quote": "zz review next week"}
+    found = {
+        "page": 1, "kind": "consultation", "value": "3 March 2019 zz review next week", "word_ids": ["p1w1"],
+        "fields": {"date": "3 March 2019", "history": "zz review next week"}, "lane": "lane1",
+    }  # fmt: skip
+    state = {"pages": {"1": {"words": []}}, "facts": [found]}
+    figures = {f["name"]: f for f in lanes_report.figures(state, [], {"facts": [{**wanted, "fields": {}}]})}
+    assert (figures["recall.blended"]["part"], figures["precision.blended"]["part"]) == (1, 1)
+    assert (figures["recall.blended.whole_value"]["part"], figures["recall.blended.whole_value"]["whole"]) == (0, 1)
