@@ -762,6 +762,103 @@ def _after_serving_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -
     }
 
 
+def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[str, int]:
+    """Slice A's page versions, obligations, ledger and AI runs (migrations 0168-0170, 0183, 0184): one obligation
+    carried to a second (with its transfer and disposition), and a run with an event and an answer given twice."""
+    page = seed.page(w.case, seed.document(w.case), 980)
+
+    def one(query: str, *params: object) -> uuid.UUID:
+        row = admin.execute(query, params).fetchone()
+        assert row is not None
+        return row[0]
+
+    source = one(
+        "insert into app.page_source_versions (case_id, page_id, source_event) values (%s, %s, 'zz:1') returning id",
+        w.case,
+        page,
+    )
+    text = one(
+        "insert into app.page_text_versions (case_id, page_id, source_version_id, words_fingerprint, word_count,"
+        " source_event) values (%s, %s, %s, %s, 0, 'zz:1') returning id",
+        w.case,
+        page,
+        source,
+        bytes(32),
+    )
+    run = one(
+        "insert into app.focus_runs (case_id, focus_version_id, model_id, prompt_version, prompt_hash, pack_versions,"
+        " max_output_tokens, batch_settings, config_hash) select %s, id, 'zz', '1', 'zz', '{}', 1, '{}', 'zz'"
+        " from app.focus_versions where case_id = %s returning id",
+        w.case,
+        w.case,
+    )
+    first, second = (
+        one(
+            "insert into app.page_review_obligations (case_id, page_id, source_version_id, origin, label_key, run_id,"
+            " text_version_id) values (%s, %s, %s, %s, 'zz_label', %s, %s) returning id",
+            w.case,
+            page,
+            source,
+            origin,
+            run,
+            text,
+        )
+        for origin in ("core", "ai_positive")
+    )
+    admin.execute(
+        "insert into app.page_review_obligation_transfers (case_id, from_obligation_id, to_obligation_id, kind)"
+        " values (%s, %s, %s, 'carried_to_new_version')",
+        (w.case, first, second),
+    )
+    admin.execute(
+        "insert into app.page_review_dispositions (obligation_id, case_id, kind) values (%s, %s, 'transferred')",
+        (first, w.case),
+    )
+    admin.execute(
+        "insert into app.case_review_ledgers (case_id, pages_total, pages_versioned, pages_reconciled)"
+        " values (%s, 1, 1, 0)",
+        (w.case,),
+    )
+    job = seed.job(w.case, kind="read_focus_entries")
+    admin.execute(
+        "insert into app.focus_run_events (case_id, run_id, kind, job_id) values (%s, %s, 'job_joined', %s)",
+        (w.case, run, job),
+    )
+    entry = uuid.uuid4()
+    earlier = None
+    for _ in range(2):  # the later answer points back at the earlier one
+        earlier = one(
+            "insert into app.focus_run_results (case_id, run_id, entry_id, page_id, text_version_id, batch_id, status,"
+            " supersedes_id) values (%s, %s, %s, %s, %s, gen_random_uuid(), 'not_read', %s) returning id",
+            w.case,
+            run,
+            entry,
+            page,
+            text,
+            earlier,
+        )
+    admin.execute("insert into app.focus_job_marks (job_id) values (%s)", (job,))  # no `case_id`: not counted
+    admin.execute(
+        "insert into app.focus_batch_usage (job_id, batch_id, entries, issues, calls, limiter_wait_ms, rate_limited,"
+        " wall_ms) values (%s, gen_random_uuid(), 1, 1, 0, 0, 0, 0)",
+        (job,),
+    )
+    return {
+        "documents": 1,
+        "pages": 1,
+        "jobs": 1,
+        "page_source_versions": 1,
+        "page_text_versions": 1,
+        "page_review_obligations": 2,
+        "page_review_obligation_transfers": 1,
+        "page_review_dispositions": 1,
+        "case_review_ledgers": 1,
+        "focus_runs": 1,
+        "focus_run_events": 1,
+        "focus_run_results": 2,
+    }
+
+
 SEEDERS = (
     _documents_pages_facts,
     _jobs,
@@ -779,6 +876,7 @@ SEEDERS = (
     _report_tables,
     _after_serving_tables,
     _trial_tables,
+    _page_review_rows,
 )
 
 
