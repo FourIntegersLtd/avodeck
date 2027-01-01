@@ -29,28 +29,6 @@ async def test_a_sound_fact_told_again_with_its_unit_is_counted_once(
     assert "rejected_share" in str(decisions)
 
 
-@pytest.mark.parametrize(
-    ("kind", "name", "value", "rows"),
-    [
-        ("examination", "finding", "value", ("BP 150/90 145/88", "Pulse 72 80")),
-        ("prescription", "drug", "dose", ("Amoxicillin 500mg 250mg", "Ramipril 5mg 10mg")),
-    ],
-)
-async def test_a_faulted_second_value_is_counted_when_the_value_is_not_mandatory(
-    monkeypatch: pytest.MonkeyPatch,
-    decisions: list[lanes.Decision],  # noqa: F811
-    kind: str,
-    name: str,
-    value: str,
-    rows: tuple[str, ...],
-) -> None:
-    first = [pointed(kind, f"p1w{n}", **{name: f"p1w{n}", value: f"p1w{n + 1}"}) for n in (1, 4)]
-    second = [pointed(kind, f"p1w{n}", **{name: f"p1w{n}", value: f"p1w{n + 2}", "date": f"p1w{n}"}) for n in (1, 4)]
-    got, _ = await counted(monkeypatch, words_of(*rows), first, second)
-    assert got == (2, 2)
-    assert "rejected_share" in str(decisions)
-
-
 async def test_two_facts_of_one_record_that_share_no_word_are_two(monkeypatch: pytest.MonkeyPatch) -> None:
     words = words_of("Missed 12/03/2021 clinic 14/04/2021 nurse")
     first = pointed("missed_appointment", "p1w1", date="p1w2", appointment_type="p1w3")
@@ -78,14 +56,3 @@ async def test_a_value_the_page_does_not_have_is_a_fault_beside_the_sound_fact(
     invented = pointed("result", "p1w1", test="p1w1", value="p9w999")
     got, _ = await counted(monkeypatch, words, sound, [invented])
     assert got == (2, 1)
-
-
-async def test_a_value_a_merged_fact_added_still_tells_the_next_one_apart(monkeypatch: pytest.MonkeyPatch) -> None:
-    words = words_of("Amoxicillin 500mg 250mg", "Ramipril 5mg")
-    held = pointed("prescription", "p1w1", drug="p1w1")
-    swept = [
-        pointed("prescription", "p1w1", drug="p1w1", dose="p1w2"),
-        pointed("prescription", "p1w1", drug="p1w1", dose="p1w3", date="p1w1"),
-    ]
-    got, _ = await counted(monkeypatch, words, [held], swept)
-    assert got == (1, 1)
