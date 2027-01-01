@@ -70,7 +70,9 @@ def _links(env: Mapping[str, str] | None) -> int:
 def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.evals.run", description=__doc__)
     parser.add_argument("--threshold", type=_threshold, default=0.95, help="lowest extraction precision allowed")
-    parser.add_argument("--task", choices=["extraction", "links", "extraction-live"], default="extraction")
+    parser.add_argument(
+        "--task", choices=["extraction", "links", "extraction-live", "focus-benchmark"], default="extraction"
+    )
     live = parser.add_argument_group("extraction-live (paid)")
     live.add_argument("--arm", choices=["off", "on"], help="the strict flat form of over-limit schemas")
     live.add_argument("--pages", type=int, default=150, help="synthetic pages in the sample")
@@ -79,6 +81,9 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     live.add_argument("--confirm-paid", action="store_true", help="required: the run costs money")
     live.add_argument("--out", type=Path, help="where the result (counts only) is written")
     live.add_argument("--scratch-dir", type=Path, help="the Supabase folder of the scratch database")
+    from app.evals import focus_benchmark
+
+    focus_benchmark.add_arguments(parser.add_argument_group("focus-benchmark (paid)"))
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("FIRST", "SECOND"), help="compare two results")
     args = parser.parse_args(argv)
     if args.compare:
@@ -89,6 +94,8 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         from app.evals import extraction_live
 
         return extraction_live.command(args, env)
+    if args.task == "focus-benchmark":
+        return focus_benchmark.command(args, env)
     if args.task == "links":
         return _links(env)
     try:
