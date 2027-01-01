@@ -60,6 +60,7 @@ def test_the_table_holds_ids_and_closed_keys_and_no_text(admin: psycopg.Connecti
         " and table_name = 'focus_ai_reads'"
     ).fetchall()
     later = {"times_asked", "page_id", "text_version_id", "not_eligible_reason"}  # 0159 and 0182; the last a closed key
+    later |= {"issue_results", "assessed_word_ids"}  # 0185: ids and closed keys only
     assert {r[0] for r in found} == {"id", *COLUMNS, *later, "created_at", "updated_at"}
 
 
