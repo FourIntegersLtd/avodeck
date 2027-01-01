@@ -126,7 +126,7 @@ async def test_update_and_delete_raise(w: World, table: str) -> None:
         )
     key = "id" if table == "focus_runs" else "run_id"
     for query in (f"update app.{table} set case_id = case_id", f"delete from app.{table}"):  # noqa: S608
-        with pytest.raises(psycopg.errors.RaiseException), w.admin.transaction():
+        with pytest.raises(psycopg.Error, match="append-only"), w.admin.transaction():
             w.admin.execute(f"{query} where {key} = %s", (run,))
     for role in ("app_api", "app_worker"):
         for right in ("update", "delete"):
