@@ -14,9 +14,79 @@
           "entries": [
             {
               "author_role": null,
+              "first_word_id": "p1w22",
+              "kind": "prescription",
+              "last_word_id": "p1w24",
+              "specialty": null
+            },
+            {
+              "author_role": null,
+              "first_word_id": "p1w28",
+              "kind": "prescription",
+              "last_word_id": "p1w30",
+              "specialty": null
+            },
+            {
+              "author_role": null,
+              "first_word_id": "p1w34",
+              "kind": "prescription",
+              "last_word_id": "p1w37",
+              "specialty": null
+            },
+            {
+              "author_role": null,
+              "first_word_id": "p1w53",
+              "kind": "result",
+              "last_word_id": "p1w54",
+              "specialty": null
+            },
+            {
+              "author_role": null,
+              "first_word_id": "p1w57",
+              "kind": "result",
+              "last_word_id": "p1w58",
+              "specialty": null
+            },
+            {
+              "author_role": null,
               "first_word_id": "p1w61",
               "kind": "result",
               "last_word_id": "p1w62",
+              "specialty": null
+            },
+            {
+              "author_role": null,
+              "first_word_id": "p1w66",
+              "kind": "result",
+              "last_word_id": "p1w67",
+              "specialty": null
+            },
+            {
+              "author_role": null,
+              "first_word_id": "p1w70",
+              "kind": "result",
+              "last_word_id": "p1w71",
+              "specialty": null
+            },
+            {
+              "author_role": null,
+              "first_word_id": "p1w77",
+              "kind": "examination",
+              "last_word_id": "p1w78",
+              "specialty": null
+            },
+            {
+              "author_role": null,
+              "first_word_id": "p1w82",
+              "kind": "examination",
+              "last_word_id": "p1w83",
+              "specialty": null
+            },
+            {
+              "author_role": null,
+              "first_word_id": "p1w87",
+              "kind": "examination",
+              "last_word_id": "p1w88",
               "specialty": null
             }
           ],
@@ -24,7 +94,76 @@
             {
               "clinician_role": null,
               "fields": {
+                "dose": "one daily"
+              },
+              "kind": "prescription",
+              "value": "Amlodipine 5mg tablets",
+              "word_ids": [
+                "p1w22",
+                "p1w23",
+                "p1w24"
+              ]
+            },
+            {
+              "clinician_role": null,
+              "fields": {
+                "dose": "one daily"
+              },
+              "kind": "prescription",
+              "value": "Levothyroxine 75microgram tablets",
+              "word_ids": [
+                "p1w28",
+                "p1w29",
+                "p1w30"
+              ]
+            },
+            {
+              "clinician_role": null,
+              "fields": {
+                "dose": "one three times a day"
+              },
+              "kind": "prescription",
+              "value": "Ferrous fumarate 210mg tablets",
+              "word_ids": [
+                "p1w34",
+                "p1w35",
+                "p1w36",
+                "p1w37"
+              ]
+            },
+            {
+              "clinician_role": null,
+              "fields": {
                 "date": "2024-02-14",
+                "flag": "L",
+                "test": "Haemoglobin"
+              },
+              "kind": "result",
+              "value": "112 g/L",
+              "word_ids": [
+                "p1w53",
+                "p1w54"
+              ]
+            },
+            {
+              "clinician_role": null,
+              "fields": {
+                "date": "2024-02-14",
+                "flag": "L",
+                "test": "MCV"
+              },
+              "kind": "result",
+              "value": "77 fL",
+              "word_ids": [
+                "p1w57",
+                "p1w58"
+              ]
+            },
+            {
+              "clinician_role": null,
+              "fields": {
+                "date": "2024-02-14",
+                "flag": "L",
                 "test": "Ferritin"
               },
               "kind": "result",
@@ -33,13 +172,80 @@
                 "p1w61",
                 "p1w62"
               ]
+            },
+            {
+              "clinician_role": null,
+              "fields": {
+                "date": "2024-05-13",
+                "flag": "L",
+                "test": "Haemoglobin"
+              },
+              "kind": "result",
+              "value": "104 g/L",
+              "word_ids": [
+                "p1w66",
+                "p1w67"
+              ]
+            },
+            {
+              "clinician_role": null,
+              "fields": {
+                "date": "2024-05-13",
+                "flag": "L",
+                "test": "MCV"
+              },
+              "kind": "result",
+              "value": "75 fL",
+              "word_ids": [
+                "p1w70",
+                "p1w71"
+              ]
+            },
+            {
+              "clinician_role": null,
+              "fields": {
+                "date": "2024-05-15",
+                "finding": "Body weight"
+              },
+              "kind": "examination",
+              "value": "64.2 kg",
+              "word_ids": [
+                "p1w77",
+                "p1w78"
+              ]
+            },
+            {
+              "clinician_role": null,
+              "fields": {
+                "date": "2024-06-24",
+                "finding": "Body weight"
+              },
+              "kind": "examination",
+              "value": "63.1 kg",
+              "word_ids": [
+                "p1w82",
+                "p1w83"
+              ]
+            },
+            {
+              "clinician_role": null,
+              "fields": {
+                "date": "2024-08-20",
+                "finding": "Body weight"
+              },
+              "kind": "examination",
+              "value": "61.8 kg",
+              "word_ids": [
+                "p1w87",
+                "p1w88"
+              ]
             }
           ],
           "printed_dates": [],
           "references_out": [],
           "source_type": "primary_care_record"
         },
-        "output_tokens": 109
+        "output_tokens": 809
       }
     ]
   }
