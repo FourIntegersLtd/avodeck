@@ -289,16 +289,34 @@ class SandboxSettings:
 def sandbox_settings(env: Mapping[str, str] | None = None) -> SandboxSettings:
     """`SANDBOX_POOL_SIZE` (the CPU count, at least 2, at most 4), `SANDBOX_TIMEOUT_SECONDS` (120),
     `SANDBOX_MEMORY_MB` (3072), `SANDBOX_RECYCLE_AFTER` (500), `SANDBOX_LAZY` (off), `SANDBOX_IDLE_SECONDS` (0, off)."""
-    source = os.environ if env is None else env
+    return _sandbox_settings(os.environ if env is None else env, {})
+
+
+def _sandbox_settings(source: Mapping[str, str], names: Mapping[str, str]) -> SandboxSettings:
+    """`names` says which variable to read in place of a `SANDBOX_*` one, so an error names the one that was set."""
     d = SandboxSettings()
+    pool_size = names.get("POOL_SIZE", "SANDBOX_POOL_SIZE")
+    lazy = names.get("LAZY", "SANDBOX_LAZY")
+    idle_seconds = names.get("IDLE_SECONDS", "SANDBOX_IDLE_SECONDS")
     return SandboxSettings(
-        pool_size=env_int(source, "SANDBOX_POOL_SIZE", d.pool_size, minimum=1),
+        pool_size=env_int(source, pool_size, d.pool_size, minimum=1),
         timeout_seconds=env_float(source, "SANDBOX_TIMEOUT_SECONDS", d.timeout_seconds, minimum=0.1),
         memory_bytes=env_int(source, "SANDBOX_MEMORY_MB", d.memory_bytes // (1024 * 1024), minimum=64) * 1024 * 1024,
         recycle_after=env_int(source, "SANDBOX_RECYCLE_AFTER", d.recycle_after, minimum=1),
-        lazy=env_bool(source, "SANDBOX_LAZY"),
-        idle_seconds=env_float(source, "SANDBOX_IDLE_SECONDS", d.idle_seconds, minimum=0.0),
+        lazy=env_bool(source, lazy),
+        idle_seconds=env_float(source, idle_seconds, d.idle_seconds, minimum=0.0),
     )
+
+
+WORKER_SANDBOX_KEYS = ("POOL_SIZE", "LAZY", "IDLE_SECONDS")
+
+
+def worker_sandbox_settings(env: Mapping[str, str] | None = None) -> SandboxSettings:
+    """The worker's parser sandbox: `sandbox_settings` with `WORKER_SANDBOX_POOL_SIZE`, `WORKER_SANDBOX_LAZY` and
+    `WORKER_SANDBOX_IDLE_SECONDS` taking the place of the `SANDBOX_*` value when set. Unset, it is the shared value."""
+    source = os.environ if env is None else env
+    names = {k: f"WORKER_SANDBOX_{k}" for k in WORKER_SANDBOX_KEYS if source.get(f"WORKER_SANDBOX_{k}", "").strip()}
+    return _sandbox_settings(source, names)
 
 
 DEFAULT_SSE_SAFETY_POLL_SECONDS = 30.0
