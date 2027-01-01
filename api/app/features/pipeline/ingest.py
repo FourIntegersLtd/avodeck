@@ -33,7 +33,12 @@ from psycopg import AsyncConnection
 
 from app.core import audit, case_files, sandbox
 from app.core.config import pipeline_hold_bytes, sandbox_settings
-from app.core.contracts.page_states import ProcessingState, advance_page, set_processing_state
+from app.core.contracts.page_states import (
+    ProcessingState,
+    advance_page,
+    lock_bundle_revisions,
+    set_processing_state,
+)
 from app.core.contracts.pipeline import PROCESS_BUNDLE
 from app.core.errors import ProcessingPaused
 from app.core.jobs import JobContext
@@ -274,7 +279,11 @@ class _Files:
             else:
                 self.close()  # nothing of the budget is held while waiting for it
                 taken = await budget().take(expected)
-            held = _Held(sandbox.MemoryFile(), taken=taken)
+            try:
+                held = _Held(sandbox.MemoryFile(), taken=taken)
+            except BaseException:
+                budget().give(taken)
+                raise
         else:
             held = _Held(_Scratch())
         try:
@@ -406,6 +415,8 @@ async def _scan_records(ctx: JobContext, files: _Files, tracked: bool, stop: Sto
                 doc.parts is not None and parts != doc.parts
             )
         async with ctx.transaction() as conn:
+            await lock_bundle_revisions(conn)
+            await repo.lock_document(conn, doc.id)
             added = await repo.record_scan(
                 conn, ctx.case_id, doc.id, result.clean, result.signature, sha256=digest, size=size, worse_wins=True
             )
@@ -425,6 +436,8 @@ async def _scan_records(ctx: JobContext, files: _Files, tracked: bool, stop: Sto
 async def _refuse(ctx: JobContext, document_id: uuid.UUID, signature: str) -> None:
     """The file is not clean after all: nothing more is made of it and none of its pages is shown."""
     async with ctx.transaction() as conn:
+        await lock_bundle_revisions(conn)
+        await repo.lock_document(conn, document_id)
         await repo.refuse_scan(conn, document_id, signature)
         await repo.hide_pages(conn, document_id)
         await audit.record(conn, action="document.infected", target=f"document:{document_id}", case_id=ctx.case_id)
@@ -465,7 +478,7 @@ async def _sniffed(path: str, filename: str) -> str | None:
     those breaks the reader."""
     try:
         return await asyncio.to_thread(convert.sniff_path, Path(path), filename)
-    except MemoryError:
+    except (MemoryError, OSError):  # the system's fault, not the file's: the job is retried
         raise
     except Exception:  # noqa: BLE001 - such a file is refused, and the job goes on
         return None
@@ -488,7 +501,7 @@ async def _member(
     else:
         try:
             media = convert.sniff(part.data, part.filename)
-        except MemoryError:
+        except (MemoryError, OSError):
             raise
         except Exception:  # noqa: BLE001 - as `_sniffed`
             media = None
@@ -569,6 +582,7 @@ async def _add_members(
             result, media = await _member(ctx, services, part, limits)
             sha256 = await _store(ctx, services, child, part)
             checked.append((child, part.filename, part.size, sha256, result, media))
+            del part  # its bytes go before the next one is loaded: the charge for them is given back then
     async with ctx.transaction() as conn:
         for n, (child, filename, part_size, sha256, result, media) in enumerate(checked, start=1):
             made = await repo.add_part(
@@ -607,8 +621,12 @@ async def _converted(held: _Held, filename: str, limits: convert.Limits) -> Asyn
     read by the child from its path, so no second copy of it is made here."""
     reserved = held.size
     if budget().try_take(reserved):
-        pages = sandbox.MemoryFile()
+        # the result's size is known only once it is here, so all that is free is charged first, as its bound
+        if budget().try_take(free := budget().limit - budget().used):
+            reserved += free
+        pages = None
         try:
+            pages = sandbox.MemoryFile()
             found = await parser_calls.run(parsing.unpack_at, held.file.path, filename, limits)
             size = len(found.pdf or b"") + sum(len(m.data) for m in found.members)
             if size <= reserved or budget().try_take(size - reserved):
@@ -625,7 +643,8 @@ async def _converted(held: _Held, filename: str, limits: convert.Limits) -> Asyn
                 return
             del found
         finally:
-            pages.close()
+            if pages is not None:
+                pages.close()
             budget().give(reserved)
     probe = _Scratch()  # the private scratch directory is this file's parent
     out = Path(tempfile.mkdtemp(prefix="unpack-", dir=Path(probe.path).parent))
@@ -771,6 +790,7 @@ class _Pass:
         self.done = 0
         self.timeouts = 0
         self.opened = False
+        self.refused: set[uuid.UUID] = set()  # files found unsafe while their pages were being drawn
         self.uploads = asyncio.Semaphore(UPLOADS)
         if (run := steplog.current()) is not None:
             run.first_page_ms = first_ms
@@ -810,7 +830,10 @@ class _Pass:
     async def window(self, path: str, pages: list[repo.PageRow], new: bool) -> None:
         """Cut, draw, seal and store one window, then write its rows in one transaction."""
         ctx, services = self.ctx, self.services
-        cut = await self.cut(path, pages[0].document_id, [p.source_index for p in pages])
+        document_id = pages[0].document_id
+        if document_id in self.refused:
+            return
+        cut = await self.cut(path, document_id, [p.source_index for p in pages])
         pictures = await _all([self._drawn(cut.get(p.source_index), p.rotation) for p in pages])
         plain: list[tuple[str, bytes]] = []
         stored: dict[uuid.UUID, tuple[str, str]] = {}  # page -> image path, page file hash
@@ -829,9 +852,21 @@ class _Pass:
         del plain, cut, pictures
         await _all([self._put(p, blob) for p, blob in sealed])
         del sealed
+        unrecorded: list[str] = []
         async with ctx.transaction() as conn:
+            await lock_bundle_revisions(conn)
+            await repo.lock_document(conn, document_id)
+            unsafe = not await repo.scan_clean(conn, document_id)  # another worker's verdict
+            if unsafe and new:
+                made = await repo.made_pages(conn, document_id)
+                unrecorded = [
+                    found(ctx.case_id, page.id)
+                    for page in pages
+                    if page.id in stored and page.source_index not in made
+                    for found in (paths.page_pdf_path, paths.page_image_path, paths.thumbnail_path)
+                ]
             fresh: list[uuid.UUID] = []
-            for page in pages:
+            for page in [] if unsafe else pages:
                 image_path, sha256 = stored.get(page.id, (None, None))
                 if not new:
                     if image_path is None:
@@ -852,6 +887,10 @@ class _Pass:
                 if self.tracked:
                     await _advance(conn, ctx.case_id, "pages_available")
                 await repo.activate_case(conn, ctx.case_id)
+        if unsafe:
+            self.refused.add(document_id)
+            await services.storage.delete(unrecorded)  # no row names these files
+            return
         if fresh:
             self.opened = True
         if stored:
@@ -958,7 +997,7 @@ async def _draw(
                 continue
             await _draw_document(job, held, doc.filename, rows, new, limits, stop)
         files.drop(doc.id)
-        if new:
+        if new and doc.id not in job.refused:
             async with ctx.transaction() as conn:
                 await repo.mark_split(conn, doc.id)
                 replaced = await repo.link_replacements(conn, ctx.case_id)

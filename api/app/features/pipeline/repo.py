@@ -2193,10 +2193,31 @@ async def quarantines(conn: AsyncConnection, case_id: uuid.UUID) -> list[Quarant
     return [Quarantine(*r) for r in await cur.fetchall()]
 
 
+# Lock order wherever it is decided whether a file's pages may be shown: the revision lock (`lock_bundle_revisions`;
+# a job only, a person's request records no revision), then the document's row (`lock_document`, or `lock_page`),
+# then page rows.
+async def lock_document(conn: AsyncConnection, document_id: uuid.UUID) -> None:
+    """Holds the document's row until this transaction ends: a verdict on the file, a window of its pages being
+    stored and one of them being put back take turns."""
+    await conn.execute("select 1 from app.documents where id = %s for no key update", (document_id,))
+
+
+async def scan_clean(conn: AsyncConnection, document_id: uuid.UUID) -> bool:
+    cur = await conn.execute("select clean from app.document_scans where document_id = %s", (document_id,))
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
 async def lock_page(conn: AsyncConnection, page_id: uuid.UUID) -> None:
     """Holds the page's row until this transaction ends. Setting a page aside and putting it back take it before
     anything else, as the reader's fact actions do (page, then facts, then the audit trail), so neither can hold what
-    the other waits for. A person whose role may not change pages locks nothing: they only suggest."""
+    the other waits for. A person whose role may not change pages locks nothing: they only suggest.
+
+    The page's document is locked before it, so that a page cannot be put back while its file's verdict changes."""
+    await conn.execute(
+        "select 1 from app.documents d join app.pages p on p.document_id = d.id where p.id = %s for no key update of d",
+        (page_id,),
+    )
     await conn.execute("select 1 from app.pages where id = %s for update", (page_id,))
 
 
