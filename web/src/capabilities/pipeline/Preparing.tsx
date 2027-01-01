@@ -28,6 +28,9 @@ type Update = Partial<Pick<Job, "status" | "step" | "pct" | "eta_seconds" | "err
 
 const finished = (status: string | undefined) => status === "done" || status === "failed" || status === "cancelled";
 
+// Stopped by a person: the job ends `paused` and waits for one, so the screen is the stopped one, with Start.
+const stoppedByPerson = (j: { status?: string; error_code?: string | null }) => j.status === "paused" && j.error_code === "cancelled";
+
 // A short, readable form of an id to read out on the phone: its first eight characters in two groups.
 const shortRef = (id: string) => id.replace(/-/g, "").slice(0, 8).toUpperCase().replace(/(.{4})(.{4})/, "$1 $2");
 
@@ -57,6 +60,9 @@ export function Preparing() {
     const { job: latest } = await unwrap(api.GET("/v1/cases/{case_id}/process", casePath(caseId)));
     if (latest && latest.status === "done" && latest.kind !== SCAN) {
       navigate(`/cases/${caseId}/bundle`, { replace: true });
+    } else if (stoppedByPerson(latest ?? {})) {
+      setStopped(true);
+      setJob(null);
     } else if (!latest || latest.status === "done" || latest.status === "cancelled") {
       setJob(null);
     } else {
@@ -71,6 +77,11 @@ export function Preparing() {
     // The page total can be unknown until splitting is done: ask for it again when a step moves on.
     if (update.step !== undefined && lastStep.current !== undefined && update.step !== lastStep.current) info.reload();
     if (update.step !== undefined) lastStep.current = update.step;
+    if (stoppedByPerson(update)) {
+      setStopped(true);
+      setJob(null);
+      return;
+    }
     setJob((prev) => {
       if (!prev) return prev;
       const changed = (["status", "step", "pct", "step_done"] as const).some((k) => k in update && update[k] !== prev[k]);
@@ -152,7 +163,9 @@ export function Preparing() {
   const counted = job && (job.step === "split" || job.step === "ocr") ? (job.step_total ?? 0) : 0;
   const pages = info.data?.pages || counted;
   const num = (n: number) => new Intl.NumberFormat(pack.locale).format(n);
-  const running = job && !finished(job.status);
+  // Over the case's processing limit the job waits for Avodeck support (`support_job_action`): nothing here moves it.
+  const atLimit = job?.status === "paused" && job.error_code === "cost_guard";
+  const running = job && !finished(job.status) && !atLimit;
   const size = !files ? "" : pages > 0 ? wn("preparing.size", files, pack.locale, { pages: num(pages) }) : wn("preparing.files", files, pack.locale);
   const apart = size && others > 0 ? wn("preparing.others", others, pack.locale) : "";
   const working = job?.status === "running";
@@ -183,8 +196,15 @@ export function Preparing() {
       {stopped && <Notice><p>{w("preparing.stopped")}</p></Notice>}
       {job === null && !stopped && <Notice><p>{w("preparing.nothing")}</p></Notice>}
       {job?.status === "paused" && (
-        <Notice>
-          <p>{w("preparing.paused")}</p>
+        <Notice tone={atLimit ? "warning" : "info"}>
+          {atLimit ? (
+            <>
+              <p>{w("preparing.limit")}</p>
+              <p>{w("preparing.limit_support")}</p>
+            </>
+          ) : (
+            <p>{w("preparing.paused")}</p>
+          )}
           <p>{w("preparing.paused_ref")}</p>
           <p className="av-mono pl-ref">{w("preparing.paused_case", { ref: shortRef(caseId) })}</p>
           <p className="av-mono pl-ref">{w("preparing.paused_job", { ref: shortRef(job.id) })}</p>
@@ -222,7 +242,7 @@ export function Preparing() {
           <Button variant="secondary" onClick={retry} disabled={busy}>{w("preparing.again")}</Button>
         </div>
       )}
-      {job && !queued && !NO_STEPS.has(job.kind) && (
+      {job && !queued && !atLimit && !NO_STEPS.has(job.kind) && (
         <ol className="av-card pl-steps" aria-label={w("preparing.steps")}>
           {STEPS.map((step, i) => {
             const state = i < current ? "done" : i === current ? "current" : "waiting";
