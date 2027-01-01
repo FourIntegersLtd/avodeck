@@ -45,7 +45,8 @@ class MergedPage:
 
 
 DateOf = Callable[[str, str, str], "_Dated | None"]
-"""(kind, field, value) to the one date a date field's value gives, or None to compare it as text."""
+"""(kind, field, value) to the one date a date field's value gives with its other words, or None to compare the
+value as text."""
 
 _ROLE = "clinician_role"
 _PUNCTUATION = frozenset(".,:;()[]'\"")  # differs between two readings of one value without changing it
@@ -100,6 +101,10 @@ def _record(fact: PointedFact, rules: Rules, date_of: DateOf) -> Hashable:
     identity = _identity(fact, rules, date_of)
     told_apart_by: Hashable = frozenset(identity.items()) if identity else frozenset(fact.word_ids)
     return fact.kind, fact.occurrence_id, told_apart_by
+
+
+def _held_by(fact: PointedFact, date_of: DateOf) -> dict[str, Hashable]:
+    return {n: _normalised(fact.kind, n, v.value, date_of) for n, v in fact.fields.items()}
 
 
 def _differ(first: Mapping[str, Hashable], second: Mapping[str, Hashable]) -> bool:
@@ -164,15 +169,18 @@ def _faulted(fact: PointedFact) -> bool:
     return fact.incomplete or fact.field_refused
 
 
-def _told_apart(kind: str, name: str, poor: FieldValue, sound: FieldValue, date_of: DateOf) -> bool:
+def _told_apart(kind: str, name: str, poor: FieldValue, sound: FieldValue, date_of: DateOf, *, names: bool) -> bool:
     """Whether a field both give shows two things: two dates; two yes-or-no answers; words of which neither holds the
-    other; or one set of words read two ways."""
+    other; one set of words read two ways; or, for a field that `names` the record, another value in only some of the
+    sound one's words, as one of two values run together has."""
     first, second = (_normalised(kind, name, f.value, date_of) for f in (poor, sound))
     if isinstance(poor.value, bool) or isinstance(sound.value, bool):
         return first != second
     if isinstance(first, _Dated) and isinstance(second, _Dated) and (first == second or first.day != second.day):
         return first != second
     mine, theirs = set(poor.word_ids), set(sound.word_ids)
+    if names and mine < theirs and first != second:
+        return True
     return not (mine <= theirs or theirs <= mine) or (mine == theirs and first != second)
 
 
@@ -180,20 +188,20 @@ def _two_roles(first: PointedFact, second: PointedFact) -> bool:
     return bool(first.clinician_role and second.clinician_role) and first.clinician_role != second.clinician_role
 
 
-def _another_record(poor: PointedFact, sound: PointedFact, rules: Rules, date_of: DateOf) -> bool:
-    """Whether a faulted reading with every mandatory field proven names itself another record."""
-    proven = all(name in poor.fields for name in rules.mandatory_fields.get(poor.kind, ()))
-    return proven and _differ(_identity(poor, rules, date_of), _identity(sound, rules, date_of))
-
-
 def _takes(sound: PointedFact, poor: PointedFact, rules: Rules, date_of: DateOf) -> bool:
     return (
         (sound.kind, sound.occurrence_id) == (poor.kind, poor.occurrence_id)
         and set(poor.word_ids) <= set(sound.word_ids)
         and not _two_roles(poor, sound)
-        and not _another_record(poor, sound, rules, date_of)
         and not any(
-            _told_apart(poor.kind, n, poor.fields[n], sound.fields[n], date_of)
+            _told_apart(
+                poor.kind,
+                n,
+                poor.fields[n],
+                sound.fields[n],
+                date_of,
+                names=n in rules.identity_fields.get(poor.kind, ()),
+            )
             for n in poor.fields.keys() & sound.fields.keys()
         )
     )
@@ -201,11 +209,7 @@ def _takes(sound: PointedFact, poor: PointedFact, rules: Rules, date_of: DateOf)
 
 def _clash(first: PointedFact, second: PointedFact, date_of: DateOf) -> bool:
     """Whether two faulted readings give one field two ways, however their words sit."""
-    return _two_roles(first, second) or any(
-        _normalised(first.kind, n, first.fields[n].value, date_of)
-        != _normalised(first.kind, n, second.fields[n].value, date_of)
-        for n in first.fields.keys() & second.fields.keys()
-    )
+    return _two_roles(first, second) or _differ(_held_by(first, date_of), _held_by(second, date_of))
 
 
 def _only_shared_words(i: int, facts: Sequence[PointedFact]) -> bool:
@@ -287,16 +291,13 @@ def continues(
     if heading_between:
         return ()
 
-    def held_by(fact: PointedFact) -> dict[str, Hashable]:
-        return {n: _normalised(fact.kind, n, v.value, date_of) for n, v in fact.fields.items()}
-
-    held = [held_by(f) for f in previous_page_facts]
+    held = [_held_by(f, date_of) for f in previous_page_facts]
     return tuple(
         (i, j)
         for i, before in enumerate(previous_page_facts)
         for j, after in enumerate(page_facts)
         if (before.kind, before.entry_anchor) == (after.kind, after.entry_anchor)
-        and not _differ(held[i], held_by(after))
+        and not _differ(held[i], _held_by(after, date_of))
     )
 
 

@@ -272,15 +272,16 @@ on recorded answers before any live run:
    - not every one of its words is also cited by two or more other records of its kind (a heading);
    - no field both give differs: two dates, two yes-or-no answers, words of which neither set holds
      the other, or the same words read two ways; and the two do not give two clinician roles;
-   - it does not both have every mandatory field proven and differ in an identity field;
+   - no identity field has another value in only some of the words the sound record cites for it, as
+     one of two values run together would. This holds whichever answer arrived first;
    - it carries no conflict, and only one sound record would take it;
    - the faulted readings that sound record would take give no field two ways and no two roles.
      Otherwise all of them are kept.
    The sound record keeps all source answer IDs and any proven field it lacks, unless the field's
-   words overlap words it already shows; each faulted reading is compared with the record as joined
-   so far. Two sound records are never merged by shared words, and a fact the expert has verified,
-   edited or rejected is never changed. A reading that gave way does not come back if a second sound
-   record citing its words arrives later.
+   words overlap words it already shows (leaving that field out is an exception to rule 3); each
+   faulted reading is compared with the record as joined so far. Two sound records are never merged
+   by shared words, and a fact the expert has verified, edited or rejected is never changed. A reading
+   that gave way does not come back if a second sound record citing its words arrives later.
 5. Entry coverage never stands in for fact coverage. The current exception in the replace
    rule (`service.py` om:1429-1434) is removed.
 6. A refusal stands only if every answer refused the region.
