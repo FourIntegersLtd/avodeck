@@ -3134,8 +3134,8 @@ export interface paths {
          * Retry Processing
          * @description Try again: puts the case's failed processing jobs back on the queue (failed to queued). Finished
          *     pages are never read again. Nothing failed is not an error: the answer is a count of 0. When the job screen 07
-         *     shows is a stopped compare or reconcile, only that job goes back: an older failed one it never showed may read
-         *     pages again and cost money.
+         *     shows is a stopped compare or reconcile, only that job goes back, and when that job is done, none does: an older
+         *     failed one the screen never showed may read pages again and cost money.
          */
         post: operations["retry_processing_v1_cases__case_id__process_retry_post"];
         delete?: never;

@@ -45,7 +45,7 @@ def hand_on(admin: psycopg.Connection, w: World, page: uuid.UUID, kept: uuid.UUI
     owe(admin, w, page)
     owe(admin, w, kept)
     rows = admin.execute("select page_id, id from app.page_review_obligations where case_id = %s", (w.case,)).fetchall()
-    ids = dict(rows)
+    ids: dict[uuid.UUID, uuid.UUID] = dict(rows)
     admin.execute(
         "insert into app.page_review_obligation_transfers (case_id, from_obligation_id, to_obligation_id, kind)"
         " values (%s, %s, %s, 'transferred_to_duplicate')",

@@ -7,6 +7,7 @@ from typing import Any, cast
 
 import pytest
 
+from app.core.contracts import focus
 from app.features.report import screening_appendix
 
 pytestmark = pytest.mark.anyio
@@ -32,7 +33,7 @@ async def test_the_ledger_is_asked_for_its_state_before_its_history(monkeypatch:
         order.append("history")
         raise Asked
 
-    monkeypatch.setattr(screening_appendix.focus, "focus_issues", issues)
+    monkeypatch.setattr(focus, "focus_issues", issues)
     monkeypatch.setattr(screening_appendix, "ledger_state", state)
     monkeypatch.setattr(screening_appendix, "obligation_history", history)
     pack = cast(Any, type("Pack", (), {"language": "en-GB"})())
