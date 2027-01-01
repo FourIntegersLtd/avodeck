@@ -5,7 +5,7 @@ the `result_hash` they were looking at (409 `changed` when the page's facts have
 event and, where it settles something, clears it through `resolve_fact` in the same transaction. Nothing is chosen
 for the expert. Added to the reader router.
 
-Lock order, the worker's: the page row, then the case's revision lock, then fact rows.
+Lock order (core/contracts/page_states.py): the case's revision lock, then page rows, then fact rows.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from app.core import audit
 from app.core.auth.access import CaseAccess, require_case_access
 from app.core.config import pipeline_progressive_ready
 from app.core.contracts import page_reviews as reviews
-from app.core.contracts import page_states
+from app.core.contracts import page_states, served
 from app.core.contracts.document_words import apply_corrections
 from app.core.contracts.reading import blind_read
 from app.core.errors import ApiError
@@ -76,8 +76,8 @@ async def _read_page(
 
 async def _lock(conn: DbConn, case_id: uuid.UUID, page_no: int, page_id: uuid.UUID, seen: str) -> int:
     """Holds the page and the case's revision, and checks the person saw the page as it is now. Returns the number."""
-    await repo.hold_page(conn, case_id, page_no)
     revision = await page_states.current_revision(conn, case_id, for_write=True)
+    await repo.hold_page(conn, case_id, page_no)
     if await reviews.page_result_hash(conn, case_id, page_id) != seen:
         raise _changed()
     return revision.number
@@ -199,10 +199,10 @@ async def resolve(
                 raise _changed()
             if not await repo.has_read(conn, case_id, pairs[body.other_fact_id], scope.person_id):
                 raise blind_read()
+    revision = await _lock(conn, case_id, page_no, page_id, body.result_hash)
     await repo.hold_page_of(conn, case_id, fact_id)
     if body.other_fact_id in pairs:
         await repo.hold_page_of(conn, case_id, body.other_fact_id)
-    revision = await _lock(conn, case_id, page_no, page_id, body.result_hash)
     ids = [fact_id] + ([body.other_fact_id] if body.other_fact_id in pairs else [])
     await repo.hold_facts(conn, ids)
     before = await repo.fact(conn, case_id, fact_id, crypto)
@@ -278,6 +278,8 @@ async def _take(
 ) -> None:
     """The expert kept the other reading: the fact takes what those words say, built here from the page's words,
     under the same checks as a change typed by hand (rule 2). A checked fact becomes `edited`, with its log row."""
+    if await served.cited_in_served(conn, case_id, before["id"]):
+        raise reader._served()  # rule 8, as a change typed by hand
     crypto = reader._crypto(request)
     words, corrections = await repo.page_reading(conn, crypto, case_id, before["page_id"])
     read_now = apply_corrections(words, corrections, cited=chosen)
@@ -434,7 +436,7 @@ async def before_check(conn: DbConn, case_id: uuid.UUID, fact_id: uuid.UUID) -> 
 
 
 async def hold_revision(conn: DbConn, case_id: uuid.UUID) -> None:
-    """For a check of a fact: the revision lock, taken after the page row and before any fact row."""
+    """For a check of a fact: the revision lock, taken before any page or fact row."""
     if pipeline_progressive_ready():
         await page_states.current_revision(conn, case_id, for_write=True)
 
