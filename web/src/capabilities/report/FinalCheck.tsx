@@ -88,9 +88,11 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
   const [action, setAction] = useState<ErrorAction | null>(null);
   const [showPassed, setShowPassed] = useState(false);
   const [spotOpen, setSpotOpen] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null); // why the last signature was refused
   const locale = useLocale();
 
   const run = async () => {
+    setRefused(null);
     setError(null);
     setAction(null);
     try {
@@ -132,6 +134,7 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
   const passed = check?.passed_checks ?? [];
   const warned = check?.warned ?? [];
   const ready = !!check?.ready && !!version;
+  const open = check?.processing?.open ?? [];
   // The title and the lists below all count this one run's results.
   const parts = [
     failed.length > 0 ? w("check.sum.fix", { count: failed.length }) : null,
@@ -165,6 +168,8 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
       {check && !check.current && <Notice tone="amber"><p>{w("check.out_of_date")}</p></Notice>}
       {check?.declaration_changed && <Notice tone="amber"><p>{w("check.declaration_changed")}</p></Notice>}
 
+      {refused && <Notice tone="error"><p>{refused}</p></Notice>}
+      {open.length > 0 && <StillOpen caseId={caseId} items={open} />}
       {signing && !ready && <SignBlocked caseId={caseId} unmet={unmet} />}
 
       {(failed.length > 0 || notRun.length > 0) && (
@@ -219,7 +224,7 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
       {check?.warnings_status === "pending" && <p className="av-muted">{w("check.warnings_pending")}</p>}
       {check?.warnings_status === "not_run" && <p className="av-muted">{w("check.warnings_not_run")}</p>}
 
-      {ready && version && <SignPanel signing={signing} caseId={caseId} version={version} declarations={declarations} onDone={report.reload} onCheckAgain={() => void run()} />}
+      {ready && version && <SignPanel signing={signing} caseId={caseId} version={version} declarations={declarations} onDone={report.reload} onCheckAgain={() => void run()} onRefused={(message) => { setRefused(message); found.reload(); }} />}
 
       {spotOpen && <SpotCheck caseId={caseId} />}
 
@@ -239,6 +244,28 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** What the page manifest says still stops a signature (ADR 0050), each page a way to it. */
+function StillOpen({ caseId, items }: { caseId: string; items: NonNullable<Check["processing"]>["open"] }) {
+  return (
+    <section aria-labelledby="open-title">
+      <h2 id="open-title" className="rp-card__title">{w("check.open_title")}</h2>
+      <ul className="rp-fixes" aria-labelledby="open-title">
+        {items.map((item) => (
+          <li key={item.code}>
+            <Callout title={<span>{w(`check.open.${item.code}` as Parameters<typeof w>[0])}</span>} icon={<AlertIcon />}>
+              <div className="rp-pages">
+                {item.pages.map((page) => (
+                  <Link key={page} className="av-text-link rp-pages__link" to={fixPath({ screen: "S09", item: String(page) }, caseId)!}>{w("check.page", { page })}</Link>
+                ))}
+              </div>
+            </Callout>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

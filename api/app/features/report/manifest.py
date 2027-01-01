@@ -79,7 +79,7 @@ class Manifest(_Record):
     hash: str
 
 
-class OpenItem(_Record):
+class SigningItem(_Record):
     code: str
     count: int
     pages: list[int]
@@ -229,18 +229,18 @@ async def build_manifest(
     return Manifest(case_id=case_id, revision=revision.number, processing_state=processing, rows=rows, hash=_hash(rows))
 
 
-def signable(manifest: Manifest) -> list[OpenItem]:
+def signable(manifest: Manifest) -> list[SigningItem]:
     """What still stops a signature; empty means it may be signed. Pages set aside are not waited for."""
     rows = [r for r in manifest.rows if not r.excluded]
-    items: list[OpenItem] = []
+    items: list[SigningItem] = []
 
     def add(code: str, found: list[tuple[int, int]]) -> None:
         if found:
-            items.append(OpenItem(code=code, count=sum(n for _, n in found), pages=[p for p, _ in found]))
+            items.append(SigningItem(code=code, count=sum(n for _, n in found), pages=[p for p, _ in found]))
 
     waiting = [r.page_no for r in rows if r.state not in ("checked", "failed")]
     if waiting or manifest.processing_state != "ready":
-        items.append(OpenItem(code="processing_incomplete", count=len(waiting), pages=waiting))
+        items.append(SigningItem(code="processing_incomplete", count=len(waiting), pages=waiting))
     add(
         "failed_page_unchecked",
         [

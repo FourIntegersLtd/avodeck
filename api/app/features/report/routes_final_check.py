@@ -78,11 +78,11 @@ class Warning(BaseModel):
     words: str
 
 
-class Processing(BaseModel):
+class SigningState(BaseModel):
     """The page manifest's view of the case (ADR 0050): `open` is what still stops a signature."""
 
     revision: int
-    open: list[manifests.OpenItem]
+    open: list[manifests.SigningItem]
 
 
 class FinalCheckOut(BaseModel):
@@ -107,7 +107,7 @@ class FinalCheckOut(BaseModel):
     # How many entries `spot_check_done` asks the expert to look at; the screen says this number.
     spot_check_sample_size: int = SPOT_CHECK_SAMPLE_SIZE
     # None while `PIPELINE_PROGRESSIVE_READY` is off, and for a signed version.
-    processing: Processing | None = None
+    processing: SigningState | None = None
 
 
 class Acknowledged(BaseModel):
@@ -223,7 +223,7 @@ async def latest_final_check(
             crypto=crypto,
             opened_pages=opened_page_ids,
         )
-        processing = Processing(revision=manifest.revision, open=manifests.signable(manifest))
+        processing = SigningState(revision=manifest.revision, open=manifests.signable(manifest))
         current = current and (revision, digest) == (manifest.revision, manifest.hash)
         current = current and not await statement_moved_on(conn, case_id, pack, crypto, reads, version_id)
     return FinalCheckOut(

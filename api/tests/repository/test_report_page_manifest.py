@@ -72,7 +72,7 @@ async def build_for(dsn: str, w: World, reads: Reads, counted: list[str] | None 
         return await manifests.build_manifest(conn, w.case, reads=reads)
 
 
-async def opened(dsn: str, w: World, reads: Reads) -> dict[str, manifests.OpenItem]:
+async def opened(dsn: str, w: World, reads: Reads) -> dict[str, manifests.SigningItem]:
     return {i.code: i for i in manifests.signable(await build_for(dsn, w, reads))}
 
 

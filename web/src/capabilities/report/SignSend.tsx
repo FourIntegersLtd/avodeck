@@ -15,7 +15,8 @@ import { w } from "./words";
 
 type Version = Schemas["VersionOut"];
 const VIAS = ["email", "post", "portal", "hand", "other"] as const;
-const SIGN_ERRORS = ["final_check_needed", "final_check_failed", "citation_problems", "declaration_not_acknowledged", "signature_unavailable", "not_built", "already_served", "not_locked", "hash_mismatch", "recipient_email_invalid"] as const;
+const SIGN_ERRORS = ["final_check_needed", "final_check_failed", "citation_problems", "declaration_not_acknowledged", "signature_unavailable", "not_built", "already_served", "not_locked", "hash_mismatch", "recipient_email_invalid", "processing_changed", "not_signable"] as const;
+const BACK_TO_CHECK = ["processing_changed", "not_signable"]; // the pages moved on: the check says what now
 const CHECK_AGAIN = ["final_check_needed", "final_check_failed"]; // put right by checking the report again
 const ERRORS: Record<string, string> = Object.fromEntries(SIGN_ERRORS.map((code) => [code, `report.sign.error.${code}`]));
 
@@ -165,7 +166,7 @@ function signatureLine(p: Schemas["Profile"]): string {
 }
 
 /** The sign section of a report whose check passed. */
-export function SignPanel({ caseId, version, declarations, onDone, onCheckAgain, signing }: { signing?: boolean; caseId: string; version: Version; declarations: Schemas["CasePack"]["declarations"]; onDone: () => void; onCheckAgain: () => void }) {
+export function SignPanel({ caseId, version, declarations, onDone, onCheckAgain, onRefused, signing }: { signing?: boolean; onRefused: (message: string) => void; caseId: string; version: Version; declarations: Schemas["CasePack"]["declarations"]; onDone: () => void; onCheckAgain: () => void }) {
   const stepUp = useStepUp();
   const { item, pack } = useCaseFrame();
   const [confirmed, setConfirmed] = useState(false);
@@ -192,7 +193,9 @@ export function SignPanel({ caseId, version, declarations, onDone, onCheckAgain,
         onDone();
       }
     } catch (err) {
-      setError({ message: errorMessage(err, ERRORS), code: err instanceof ApiError ? err.code : "", action: errorAction(err, caseId) });
+      const code = err instanceof ApiError ? err.code : "";
+      if (BACK_TO_CHECK.includes(code)) onRefused(errorMessage(err, ERRORS));
+      else setError({ message: errorMessage(err, ERRORS), code, action: errorAction(err, caseId) });
     } finally {
       setBusy(false);
     }
