@@ -4,7 +4,6 @@ read it again. Everyone else's answer, and everything with the flag off, is as b
 
 from __future__ import annotations
 
-import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
