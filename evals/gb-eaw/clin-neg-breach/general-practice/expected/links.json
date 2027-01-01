@@ -63,6 +63,21 @@
      "page": 118,
      "kind": "safety_netting",
      "quote": "review 3/52 if no better"
+    },
+    {
+     "page": 118,
+     "kind": "prescription",
+     "quote": "Ferrous fumarate 210mg tablets"
+    },
+    {
+     "page": 459,
+     "kind": "examination",
+     "quote": "Body weight 64.2 kg"
+    },
+    {
+     "page": 461,
+     "kind": "examination",
+     "quote": "Body weight 64.2 kg"
     }
    ]
   },
@@ -158,6 +173,36 @@
      "page": 511,
      "kind": "letter",
      "quote": "MDT outcome: CT 12 and 24 months, CEA 3-monthly"
+    },
+    {
+     "page": 424,
+     "kind": "letter",
+     "quote": "Sigmoid adenocarcinoma"
+    },
+    {
+     "page": 427,
+     "kind": "letter",
+     "quote": "Sigmoid adenocarcinoma T3 N1 M0"
+    },
+    {
+     "page": 439,
+     "kind": "letter",
+     "quote": "pT3 N1b (2/18) sigmoid adenocarcinoma, R0 resection"
+    },
+    {
+     "page": 429,
+     "kind": "result",
+     "quote": "Sigmoid tumour, radiological T3 N1 M0."
+    },
+    {
+     "page": 432,
+     "kind": "result",
+     "quote": "pT3 N1b (2/18) adenocarcinoma, R0. TNM 8."
+    },
+    {
+     "page": 449,
+     "kind": "result",
+     "quote": "Sigmoid colon biopsies: moderately differentiated adenocarcinoma."
     }
    ]
   },
@@ -214,6 +259,41 @@
      "page": 117,
      "kind": "phone_consultation",
      "quote": "Iron deficiency anaemia"
+    },
+    {
+     "page": 452,
+     "kind": "result",
+     "quote": "Haemoglobin 112 g/L"
+    },
+    {
+     "page": 459,
+     "kind": "result",
+     "quote": "Haemoglobin 112 g/L"
+    },
+    {
+     "page": 459,
+     "kind": "result",
+     "quote": "Haemoglobin 104 g/L"
+    },
+    {
+     "page": 461,
+     "kind": "result",
+     "quote": "Haemoglobin 112 g/L"
+    },
+    {
+     "page": 461,
+     "kind": "result",
+     "quote": "Haemoglobin 104 g/L"
+    },
+    {
+     "page": 897,
+     "kind": "result",
+     "quote": "Haemoglobin 112 g/L"
+    },
+    {
+     "page": 897,
+     "kind": "result",
+     "quote": "Ferritin 9 ug/L"
     }
    ]
   },
@@ -230,6 +310,11 @@
      "page": 460,
      "kind": "referral",
      "quote": "Referral letter - Suspected lower GI cancer (urgent)"
+    },
+    {
+     "page": 112,
+     "kind": "referral",
+     "quote": "SUSPECTED LOWER GASTROINTESTINAL CANCER REFERRAL"
     }
    ]
   },
@@ -272,6 +357,56 @@
      "page": 437,
      "kind": "consultation",
      "quote": "Results clinic. CT: T3 N1 M0."
+    },
+    {
+     "page": 424,
+     "kind": "letter",
+     "quote": "Sigmoid adenocarcinoma"
+    },
+    {
+     "page": 427,
+     "kind": "letter",
+     "quote": "Sigmoid adenocarcinoma T3 N1 M0"
+    },
+    {
+     "page": 439,
+     "kind": "letter",
+     "quote": "pT3 N1b (2/18) sigmoid adenocarcinoma, R0 resection"
+    },
+    {
+     "page": 405,
+     "kind": "letter",
+     "quote": "pT3 N1b sigmoid adenocarcinoma - adjuvant CAPOX"
+    },
+    {
+     "page": 413,
+     "kind": "letter",
+     "quote": "pT3 N1b sigmoid adenocarcinoma - adjuvant CAPOX"
+    },
+    {
+     "page": 442,
+     "kind": "letter",
+     "quote": "pT3 N1b sigmoid adenocarcinoma - adjuvant CAPOX"
+    },
+    {
+     "page": 450,
+     "kind": "letter",
+     "quote": "pT3 N1b sigmoid adenocarcinoma - adjuvant CAPOX"
+    },
+    {
+     "page": 429,
+     "kind": "result",
+     "quote": "Sigmoid tumour, radiological T3 N1 M0."
+    },
+    {
+     "page": 432,
+     "kind": "result",
+     "quote": "pT3 N1b (2/18) adenocarcinoma, R0. TNM 8."
+    },
+    {
+     "page": 449,
+     "kind": "result",
+     "quote": "Sigmoid colon biopsies: moderately differentiated adenocarcinoma."
     }
    ]
   },
