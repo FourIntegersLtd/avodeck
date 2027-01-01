@@ -24,6 +24,12 @@ def _text(value: object) -> tuple[str, ...]:
     return tuple(atoms(str(value or "")))
 
 
+def value_or_quote(wanted: Mapping[str, Any]) -> list[tuple[str, ...]]:
+    """The texts that find an expected fact, as atoms: its value, then the words as printed."""
+    texts = (_text(wanted.get("value")), _text(wanted.get("quote")))
+    return list(dict.fromkeys(t for t in texts if t))
+
+
 def match_facts(
     found: Sequence[Mapping[str, Any]], truth: Sequence[Mapping[str, Any]]
 ) -> tuple[list[tuple[Mapping[str, Any], Mapping[str, Any]]], list[Mapping[str, Any]], list[Mapping[str, Any]]]:
@@ -31,9 +37,8 @@ def match_facts(
     expected value or to the words as printed, each expected fact once."""
     index: dict[tuple[int, str, tuple[str, ...]], list[int]] = collections.defaultdict(list)
     for i, wanted in enumerate(truth):
-        for text in {_text(wanted.get("value")), _text(wanted.get("quote"))}:
-            if text:
-                index[(int(wanted["page"]), str(wanted["kind"]), text)].append(i)
+        for text in value_or_quote(wanted):
+            index[(int(wanted["page"]), str(wanted["kind"]), text)].append(i)
     used: set[int] = set()
     pairs: list[tuple[Mapping[str, Any], Mapping[str, Any]]] = []
     extra: list[Mapping[str, Any]] = []

@@ -3,13 +3,13 @@ profile (`miss_profile.py`) needs, as one JSON file outside the repository.
 
 No model is called: OCR and T-07b answers replay from the recordings `make eval-data` writes. The job is the
 real `process_bundle`, wired the way `tests/repository/test_pipeline_acceptance.py` does it, on a scratch
-database. Run from `api/` with the three scratch database URLs in the environment (never the app's or the
-founder's, ports 55322 and 56322):
+database. Run from `api/` with the three scratch database URLs in the environment (only the local scratch
+database the live check uses, `extraction_live.check_scratch_dsn`: never the app's or the founder's):
 
     TEST_DATABASE_ADMIN_URL=... TEST_DATABASE_URL=... TEST_DATABASE_URL_DIRECT=... \\
         poetry run python -m app.evals.recorded_run --out /path/outside/the/repo/run.json
 
-The file: `{"pages": 900, "facts": [{"page", "kind", "value", "lane"}], "detail": {...}}`. `lane` is null today.
+The file: `{"recorded": true, "pages": 900, "facts": [{"page", "kind", "value"}], "detail": {...}}`.
 `detail[page]` holds the page's words (id, text, struck, confidence), the answers in the order the job asked
 for them (each fact with `status` kept, refused or struck), the index of the answer that stood, and whether the
 page was set aside as a copy. It holds page text, so keep it out of the repository and out of logs (rule 6):
@@ -29,15 +29,14 @@ import datetime as dt
 import json
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
-from app.core.ai import provenance
 from app.core.ai.bedrock import ModelRequest, ModelResponse
+from app.evals.extraction_live import PAGE_LINE, check_scratch_dsn, likeness, most_like
+from app.features.pipeline import extract
 
-FORBIDDEN_PORTS = {55322, 56322}  # the app and founder databases on the founder's Mac
 ENV = ("TEST_DATABASE_ADMIN_URL", "TEST_DATABASE_URL", "TEST_DATABASE_URL_DIRECT")
 
 
@@ -54,19 +53,18 @@ class Recorder:
         return self.inner.requests  # type: ignore[no-any-return]
 
     async def invoke(self, request: ModelRequest) -> ModelResponse:
-        from tests.repository.test_pipeline_support import _PAGE_MARK
-
         answer = await self.inner.invoke(request)
         if request.task_id == "T-07b":
-            match = _PAGE_MARK.search(request.text)
+            match = PAGE_LINE.search(request.text)
             self.answers[int(match.group(1)) if match else 1].append(dict(answer.output))
         return answer  # type: ignore[no-any-return]
 
 
 def check_dsn(dsn: str) -> None:
-    port = urlsplit(dsn).port
-    if port in FORBIDDEN_PORTS:
-        raise SystemExit(f"refusing to run on port {port}: that is the app's or the founder's database")
+    try:
+        check_scratch_dsn(dsn)
+    except ValueError as problem:
+        raise SystemExit(f"refusing to run: {problem}") from None
 
 
 def fact_statuses(answer: Mapping[str, Any], words: Mapping[str, str], struck: set[str]) -> list[dict[str, Any]]:
@@ -74,14 +72,42 @@ def fact_statuses(answer: Mapping[str, Any], words: Mapping[str, str], struck: s
     refused (provenance) or kept."""
     out = []
     for f in answer.get("facts") or []:
-        ids = list(f.get("word_ids") or [])
-        if set(ids) & struck:
-            status = "struck"
-        else:
-            kept, _ = provenance.check_items([f], words)
-            status = "kept" if kept else "refused"
-        out.append({"kind": str(f.get("kind")), "value": str(f.get("value")), "word_ids": ids, "status": status})
+        checked = extract.sort_facts({"facts": [f]}, words, struck)
+        status = "kept" if checked.kept else ("struck" if checked.struck else "refused")
+        out.append(
+            {
+                "kind": str(f.get("kind")),
+                "value": str(f.get("value")),
+                "word_ids": list(f.get("word_ids") or []),
+                "status": status,
+            }
+        )
     return out
+
+
+def answers_of(raws: Sequence[Mapping[str, Any]], words: Mapping[str, str], struck: set[str]) -> list[dict[str, Any]]:
+    """A page's answers in the order asked, each marked `first`, `retry` or `coverage` (module docstring)."""
+    answers: list[dict[str, Any]] = []
+    first_refused = False
+    for i, raw in enumerate(raws):
+        facts = fact_statuses(raw, words, struck)
+        if i == 0:
+            origin = "first"
+            first_refused = any(f["status"] == "refused" for f in facts)
+        else:
+            origin = "retry" if first_refused else "coverage"
+        answers.append({"origin": origin, "facts": facts})
+    return answers
+
+
+def stood_of(
+    raws: Sequence[Mapping[str, Any]],
+    words: Mapping[str, str],
+    struck: set[str],
+    stored: collections.Counter[tuple[str, str]],
+) -> int:
+    """The index of the answer that stood, chosen as the live check chooses it."""
+    return most_like(raws, lambda answer: likeness(answer, words, struck, stored))
 
 
 async def record(out: Path) -> dict[str, Any]:
@@ -89,7 +115,6 @@ async def record(out: Path) -> dict[str, Any]:
 
     from app.core.ai.recordings import FixtureStore
     from app.core.db import Database
-    from app.evals.extraction_live import likeness
     from tests.repository.test_pipeline_support import BUNDLE, expected, facts_of, harness, page_words, recorded_book
     from tests.support.files import local_storage
     from tests.support.packs import LAUNCH
@@ -151,18 +176,7 @@ async def record(out: Path) -> dict[str, Any]:
                     )
                     texts = {w: t for w, (t, _) in words.items()}
                     struck = {w for w, (_, s) in words.items() if s}
-                    answers: list[dict[str, Any]] = []
-                    first_refused = False
-                    for i, raw in enumerate(recorder.answers.get(n, [])):
-                        facts = fact_statuses(raw, texts, struck)
-                        origin = "first" if i == 0 else ("retry" if first_refused else "coverage")
-                        first_refused = first_refused or (i == 0 and any(f["status"] == "refused" for f in facts))
-                        answers.append({"origin": origin, "facts": facts, "_raw": raw})
-                    scores = [
-                        likeness(a["_raw"], texts, struck, by_page[n]) if by_page.get(n) is not None else (0, 0, 0)
-                        for a in answers
-                    ]
-                    stood = max(range(len(scores)), key=lambda i: (scores[i], -i)) if scores else 0
+                    raws = recorder.answers.get(n, [])
                     reason = h.admin.execute(
                         "select reason from app.page_analysis where page_id = %s", (page["id"],)
                     ).fetchone()
@@ -171,23 +185,18 @@ async def record(out: Path) -> dict[str, Any]:
                             {"id": w, "text": t, "struck": s, "conf": float(confidence.get(w, 1.0))}
                             for w, (t, s) in words.items()
                         ],
-                        "answers": [{k: v for k, v in a.items() if k != "_raw"} for a in answers],
-                        "stood": stood,
+                        "answers": answers_of(raws, texts, struck),
+                        "stood": stood_of(raws, texts, struck, by_page[n]),
                         "copy": page["duplicate_of_page_id"] is not None,
                         "reason": reason[0] if reason else None,
                         "unreadable": bool(page["unreadable"]),
                         "handwriting": bool(page["handwriting"]),
                     }
                 result = {
+                    "recorded": True,
                     "pages": len(numbered),
                     "facts": [
-                        {
-                            "page": int(f["bundle_page_no"]),
-                            "kind": str(f["kind"]),
-                            "value": str(f["value"]),
-                            "lane": None,
-                            "withdrawn": f.get("withdrawn_reason"),
-                        }
+                        {"page": int(f["bundle_page_no"]), "kind": str(f["kind"]), "value": str(f["value"])}
                         for f in stored
                     ],
                     "detail": detail,
