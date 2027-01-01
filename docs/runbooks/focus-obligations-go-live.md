@@ -61,6 +61,7 @@ Time each migration ran, so the longest it held its locks, on a local database w
 | 0182 | 0.02 to 0.04 s | The AI read of entries (`focus_ai_reads`); writes to `cases` |
 | 0185 | 0.01 s | The AI read of entries (one run) |
 | 0186 | not timed: one row and one function | Nothing |
+| 0187 | not timed: one function, added after the go-live | Nothing |
 | 0386 | 0.01 s | Search words (`focus_terms`) |
 | 0181, 0183, 0184 | 0.02 to 0.03 s each | Writes to `cases`, `pages`, `people`, `jobs`, `focus_versions` |
 | 9030, 9032, 9033 | under 0.01 s each | Nothing |
@@ -77,13 +78,12 @@ List the services first; the demo layout has only `worker`. Do the same for `wor
 
 ```
 railway status
-railway redeploy --service worker --commit "$(git rev-parse origin/build/focus-obligations)" --yes
-railway deployment list --service worker --limit 2
+railway redeploy --help
 ```
 
-Expect the new deployment `SUCCESS` and the older one `REMOVED`. If Railway refuses a commit that is not on `main`, skip to step 5 and do step 4 straight after it: suggestions on pages already read are then shut until step 4 is finished.
+`railway redeploy` has no option to choose a commit in the version used on 1 January 2027, so the workers could not go first. If yours still has none, go to step 5 and do step 4 straight after it: suggestions on pages already read are shut until step 4 is finished.
 
-**Way back:** `railway redeploy --service worker --commit <the commit from step 1> --yes`.
+**Way back:** the one in step 5. Nothing has been deployed yet.
 
 ## 4. Reconcile every case
 
@@ -220,6 +220,14 @@ Merge it only when all of these hold:
 - P6a still asks for **every page** when focused review is off. Such a case owes only pages that failed to process: in the rehearsal one with three unread pages owed none, so without `all_pages_read` it could be signed unread.
 
 **Way back:** only by reverting P6a's merge. There is no flag after it.
+
+## The live run, 1 January 2027
+
+- 17:29 to 17:39 UTC, by the fallback in step 3. The migrations took about 4 s. #525 was merged to `main` as `20b45ac82`; `api`, `worker`, `worker-interactive` and `cron` all came up.
+- Before and after: 8 cases, 1,009 pages, 121 reads, no served version, no running job. The repair had nothing to do.
+- 2 of the 4 cases with pages are reconciled. The other 2 wait on a `process_bundle` job paused before this release, one by the cost guard and one cancelled. They were left alone, because going on with them costs money. Today's check decides for them.
+- `FOCUS_OBLIGATIONS=1` is set on all four services. 1 case has 44 pages to read again.
+- **Not done:** "Check my report" and signing on a live case with the flag on. It needs a signed-in expert. Until then step 7 does not hold.
 
 ## What cannot be undone
 

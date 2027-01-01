@@ -95,7 +95,8 @@ async def reconcile(
     job_id: uuid.UUID | None = None,
 ) -> None:
     """`job_id`: the job this runs in."""
-    await _splits(conn, case_id)
+    given = review_obligations.Given(conn, case_id)
+    await _splits(conn, case_id, given)
     cur = await conn.execute(_PAGES, {"case": case_id})
     pages = [_Page(*r) for r in await cur.fetchall()]
     versions: dict[uuid.UUID, tuple[uuid.UUID, uuid.UUID | None]] = {}
@@ -108,7 +109,7 @@ async def reconcile(
     await _obligations(conn, case_id, pack, basis, pages, versions)
     for page in pages:
         if page.copy_of is not None and page.copy_of in versions:
-            await review_obligations.transfer_duplicate(conn, case_id, page.id, page.copy_of)
+            await review_obligations.transfer_duplicate(conn, case_id, page.id, page.copy_of, given)
     done = sum(
         1
         for p in pages
@@ -139,7 +140,8 @@ async def _unfinished(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UU
     return bool(row and row[0])
 
 
-async def _splits(conn: AsyncConnection, case_id: uuid.UUID) -> None:
+async def _splits(conn: AsyncConnection, case_id: uuid.UUID, given: review_obligations.Given | None = None) -> None:
+    given = given or review_obligations.Given(conn, case_id)
     cur = await conn.execute(
         "select d.split_of_page_id, array_agg(h.id order by h.bundle_page_no) from app.documents d"
         " join app.pages h on h.document_id = d.id"
@@ -148,7 +150,7 @@ async def _splits(conn: AsyncConnection, case_id: uuid.UUID) -> None:
         (case_id,),
     )
     for parent, halves in await cur.fetchall():
-        await review_obligations.carry_to_split(conn, case_id, parent, halves)
+        await review_obligations.carry_to_split(conn, case_id, parent, halves, given)
 
 
 async def _current(conn: AsyncConnection, case_id: uuid.UUID) -> dict[uuid.UUID, _Current]:

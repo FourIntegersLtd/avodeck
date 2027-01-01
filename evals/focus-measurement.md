@@ -58,6 +58,23 @@ There are no recorded T-07d answers for the planted bundles in `evals/gb-eaw/`, 
 
 The mark times come from a local run with a stand-in model; the gaps between them are not latency figures.
 
+## The live benchmark
+
+Run once, on 1 January 2027, with the command in PR #524: made-up entries, 10 issues, Bedrock London, Sonnet 4.6. 33 of the 60 calls allowed, $0.7517 of the $10 allowed.
+
+| Entries | Accepted | Latency, median / worst (s) | Input tokens, median / worst | Output tokens, median / worst | Output tokens per entry, median / worst |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 5 of 5 | 1.9 / 2.1 | 3,181 / 3,199 | 243 / 326 | 243 / 326 |
+| 3 | 5 of 5 | 3.4 / 4.1 | 3,451 / 3,564 | 659 / 935 | 220 / 312 |
+| 5 | 5 of 5 | 4.9 / 6.5 | 3,704 / 3,876 | 1,120 / 1,615 | 224 / 323 |
+| 10 | 5 of 5 | 8.4 / 8.4 | 4,199 / 4,529 | 2,108 / 2,128 | 211 / 213 |
+
+- Eight requests at once: all accepted, none rate limited. No answer was cut off or refused.
+- **Haiku 5.5 was not measured.** Its first test call was accepted, then Bedrock refused access (403). The token-count call was refused for both models.
+- The worst latency leaves out any request that timed out, a known fault of the command.
+
+**Decision: the production limits stay at their defaults** (`FocusBatchSettings`, `api/app/core/config.py`), and `AI_LIMITER_TPM` stays unset. The defaults allow 814 output tokens for an entry with 10 issues before the margin; the most seen was 326, so no batch is at risk of being cut off. Five requests of each size are too few to justify packing batches tighter, and batches over 10 entries were not tried.
+
 ## Reproduce
 
 With a local Supabase and `TEST_DATABASE_*` set as `scripts/local_api_env.sh` and `api/tests/conftest.py` describe, from `api/`:

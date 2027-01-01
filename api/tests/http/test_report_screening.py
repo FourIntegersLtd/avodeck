@@ -43,7 +43,7 @@ from tests.http.test_report_focus_scope import (
 )
 from tests.support.db import ClientFor
 from tests.support.focus import add_focus_issue, add_focus_version
-from tests.support.review_rows import stamp_basis
+from tests.support.review_rows import set_copy, set_quarantine, stamp_basis
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -303,6 +303,73 @@ async def test_a_transferred_obligation_and_a_removed_page_say_so(
         "Page 1: what had to be read was moved to page 2.",
         f"Page 2: it is dated in the period I had to read in full. Read on {at}.",
         f"Page 3: closed on {today} because the page was removed.",
+    ]
+
+
+async def test_a_page_quarantined_before_it_was_read_is_said_to_be_removed_not_read(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    worker_db: Database,
+    screen: Screen,
+) -> None:
+    screen.owe(1, "core", "period")
+    screen.owe(3, "core", "undated")
+    at = screen.read(1)
+    for no in (1, 3):  # page 1 was read first: what is said of it stays true
+        set_quarantine(admin, screen.page(no))
+    today = long_date(screen.pack.language, screen.pack.date_order, dt.datetime.now(ZoneInfo(screen.pack.timezone)))
+
+    found = await lines(client_for, worker_db, screen.w)
+
+    assert rows_of(found) == [
+        f"Page 1: it is dated in the period I had to read in full. Read on {at}.",
+        f"Page 3: closed on {today} because the page was removed.",
+    ]
+
+
+async def test_a_copy_that_owes_again_is_not_said_to_have_moved(
+    client_for: ClientFor, worker_db: Database, screen: Screen, admin: psycopg.Connection
+) -> None:
+    given = screen.owe(3, "core", "period")
+    kept = screen.owe(2, "core", "period")
+    admin.execute(
+        "insert into app.page_review_obligation_transfers (case_id, from_obligation_id, to_obligation_id, kind)"
+        " values (%s, %s, %s, 'transferred_to_duplicate')",
+        (screen.w.case, given, kept),
+    )
+    admin.execute(
+        "insert into app.page_review_dispositions (obligation_id, case_id, kind) values (%s, %s, 'transferred')",
+        (given, screen.w.case),
+    )
+    set_quarantine(admin, screen.page(2))
+    today = long_date(screen.pack.language, screen.pack.date_order, dt.datetime.now(ZoneInfo(screen.pack.timezone)))
+    removed = f"Page 2: closed on {today} because the page was removed."
+
+    assert rows_of(await lines(client_for, worker_db, screen.w)) == [removed, "Page 3: I have not read it yet."]
+
+    at = screen.read(3)
+    assert rows_of(await lines(client_for, worker_db, screen.w)) == [
+        removed,
+        f"Page 3: it is dated in the period I had to read in full. Read on {at}.",
+    ]
+
+
+async def test_a_copy_of_a_page_removed_unread_is_listed_as_its_own_to_read(
+    client_for: ClientFor, worker_db: Database, screen: Screen, admin: psycopg.Connection
+) -> None:
+    screen.owe(2, "core", "period")
+    screen.version(3)
+    set_copy(admin, screen.page(3), screen.page(2))
+    set_quarantine(admin, screen.page(2))
+    today = long_date(screen.pack.language, screen.pack.date_order, dt.datetime.now(ZoneInfo(screen.pack.timezone)))
+    removed = f"Page 2: closed on {today} because the page was removed."
+
+    assert rows_of(await lines(client_for, worker_db, screen.w)) == [removed, "Page 3: I have not read it yet."]
+
+    at = screen.read(3)
+    assert rows_of(await lines(client_for, worker_db, screen.w)) == [
+        removed,
+        f"Page 3: it is dated in the period I had to read in full. Read on {at}.",
     ]
 
 

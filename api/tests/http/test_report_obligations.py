@@ -33,7 +33,7 @@ from tests.http.test_report_focus_second_pass import (  # noqa: F401
     world,
 )
 from tests.support.db import ClientFor
-from tests.support.review_rows import stamp_basis
+from tests.support.review_rows import set_copy, set_quarantine, stamp_basis
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -194,6 +194,65 @@ async def test_two_obligations_on_one_page_count_once(
     result = found(await checked(steps))
     assert result is not None and result["count"] == 2
     assert result["fixes"] == [{"screen": "S09", "item": "1"}, {"screen": "S09", "item": "3"}]
+
+
+async def test_a_quarantined_page_no_longer_blocks_signing_but_another_owed_page_still_does(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    ledger(admin, ready)
+    owe(admin, ready, ready.pages[0])
+    owe(admin, ready, ready.pages[2])
+    set_quarantine(admin, ready.pages[2])  # "not this person's record": the reader no longer serves it
+    run = await checked(steps)
+    result = found(run)
+    assert result is not None and result["fixes"] == [{"screen": "S09", "item": "1"}], failures(run)
+    assert (await sign(client_for, ready)).status_code == 409
+    read_version(admin, ready, ready.pages[0], ready.expert)
+    run = await checked(steps)
+    assert run["passed"] is True, failures(run)
+    assert (await sign(client_for, ready)).status_code == 200
+
+
+async def test_undoing_a_quarantine_after_the_check_passed_refuses_signing(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    ledger(admin, ready)
+    owe(admin, ready, ready.pages[2])
+    set_quarantine(admin, ready.pages[2])
+    assert (await checked(steps))["passed"] is True
+    set_quarantine(admin, ready.pages[2], False)
+    refused = await sign(client_for, ready)
+    assert refused.status_code == 409 and code(refused) in {"final_check_needed", "final_check_failed"}, refused.text
+    assert unsigned(admin, ready)
+
+
+async def test_a_confirmed_copy_of_a_page_removed_unread_blocks_signing_until_read(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+    seed: Seed,
+) -> None:
+    ledger(admin, ready)
+    owe(admin, ready, ready.pages[2])
+    (document,) = admin.execute("select document_id from app.pages where id = %s", (ready.pages[2],)).fetchone() or ()
+    copy = seed.page(ready.case, document, 4)  # pages 1 and 2 are read and cited, so the copy is one more
+    version(admin, ready, copy)
+    set_copy(admin, copy, ready.pages[2])
+    set_quarantine(admin, ready.pages[2])  # the report cites page 1, so the original is another
+    result = found(await checked(steps))
+    assert result is not None and result["fixes"] == [{"screen": "S09", "item": "4"}]
+    assert (await sign(client_for, ready)).status_code == 409
+    read_version(admin, ready, copy, ready.expert)
+    run = await checked(steps)
+    assert run["passed"] is True, failures(run)
+    assert (await sign(client_for, ready)).status_code == 200
 
 
 # (t) not reconciled ---------------------------------------------------------------------------------------------
