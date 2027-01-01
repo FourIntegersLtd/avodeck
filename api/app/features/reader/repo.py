@@ -159,6 +159,8 @@ async def unsorted_entries(conn: AsyncConnection, case_id: uuid.UUID, focus_vers
 
 
 async def has_read(conn: AsyncConnection, case_id: uuid.UUID, page_no: int, person_id: uuid.UUID) -> bool:
+    """Any read of the page at all, to decide whether to record one. Never to show facts: that is rule 3's
+    `core.contracts.reading.PageReads.has_read`."""
     cur = await conn.execute(
         "select exists (select 1 from app.page_reads r join app.pages p on p.id = r.page_id"
         " where r.case_id = %s and p.bundle_page_no = %s and r.person_id = %s)",
