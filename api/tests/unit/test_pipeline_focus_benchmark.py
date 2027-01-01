@@ -1,0 +1,435 @@
+"""The paid screening benchmark (P8), tested offline: the real request, request shape, limiter and answer checks,
+with only the boto object inside the live client replaced. Nothing here reaches AWS, and every record is made up.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import threading
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
+
+import pytest
+from botocore.exceptions import ClientError
+
+from app.core.ai.bedrock_live import AwsCredentials, LiveBedrock
+from app.core.config import AiSettings
+from app.evals import focus_benchmark, run
+from tests.support.ai import cell_env
+from tests.support.live_ai import AWS_KEYS
+
+SONNET = "anthropic.claude-sonnet-5-6-test-v1:0"
+HAIKU = "anthropic.claude-haiku-5-5-test-v1:0"
+MARKER = "Zzyxmarker"
+PRICES = ["--price", "sonnet=3,15", "--price", "haiku=1,5", "--price-source", "made up for tests"]
+ENV = cell_env(BEDROCK_SONNET_MODEL_ID=SONNET, BEDROCK_OVERFLOW_MODEL_IDS=HAIKU, **AWS_KEYS)
+ARMS = (1, 3, 5, 10)
+
+Behaviour = Callable[[int, dict[str, Any]], "dict[str, Any] | None"]
+
+
+def _error(code: str, status: int) -> ClientError:
+    return ClientError(
+        {"Error": {"Code": code, "Message": f"{MARKER} tokens"}, "ResponseMetadata": {"HTTPStatusCode": status}},
+        "Converse",
+    )
+
+
+def _answer(params: Mapping[str, Any], *, output_tokens: int = 50, stop: str = "tool_use") -> dict[str, Any]:
+    text = params["messages"][0]["content"][1]["text"]
+    entries = re.findall(r"^=== ENTRY (e\d+) ===$", text, re.MULTILINE)
+    issues = re.findall(r"^- (i\d+):", text, re.MULTILINE)
+    results = [{"entry": e, "issue_results": [{"issue": i, "grade": "none"} for i in issues]} for e in entries]
+    return {
+        "stopReason": stop,
+        "usage": {"inputTokens": 900, "outputTokens": output_tokens},
+        "output": {"message": {"content": [{"toolUse": {"name": "record_output", "input": {"results": results}}}]}},
+    }
+
+
+class Boto:
+    """Stands in for the boto client inside the live client. `behaviour(n, params)` may answer or raise; None
+    takes the ordinary valid answer."""
+
+    def __init__(self, behaviour: Behaviour | None = None, count: Exception | None = None) -> None:
+        self.behaviour = behaviour
+        self.count = count
+        self.sent: list[dict[str, Any]] = []
+        self.counted = 0
+        self.environ: list[str] = []
+        self._lock = threading.Lock()
+
+    @property
+    def calls(self) -> int:
+        return len(self.sent) + self.counted
+
+    def converse(self, **params: Any) -> dict[str, Any]:
+        with self._lock:
+            self.sent.append(params)
+            n = len(self.sent)
+            self.environ += [k for k in os.environ if k.startswith(("DATABASE_URL", "SUPABASE_", "SENTRY_", "RESEND_"))]
+        found = self.behaviour(n, params) if self.behaviour else None
+        return found if found is not None else _answer(params)
+
+    def count_tokens(self, **params: Any) -> dict[str, Any]:
+        with self._lock:
+            self.counted += 1
+        if self.count is not None:
+            raise self.count
+        return {"inputTokens": 900}
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture
+def stand_in(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Boto]:
+    def make(behaviour: Behaviour | None = None, count: Exception | None = None) -> Boto:
+        boto = Boto(behaviour, count)
+
+        def client(settings: AiSettings, env: Mapping[str, str]) -> LiveBedrock:
+            live = LiveBedrock(
+                settings, AwsCredentials(AWS_KEYS["AWS_ACCESS_KEY_ID"], AWS_KEYS["AWS_SECRET_ACCESS_KEY"])
+            )
+            live.client = boto
+            return live
+
+        clock = Clock()
+        monkeypatch.setattr(focus_benchmark, "live_client", client)
+        monkeypatch.setattr(focus_benchmark, "clock", clock)
+        monkeypatch.setattr(focus_benchmark, "sleep", clock.sleep)
+        return boto
+
+    return make
+
+
+def bench(out: Path, *extra: str, calls: int = 500, usd: float = 1000.0, env: Mapping[str, str] = ENV) -> int:
+    argv = ["--task", "focus-benchmark", "--confirm-paid", "--max-calls", str(calls), "--max-usd", str(usd)]
+    return run.main([*argv, "--out", str(out), "--repeats", "2", *PRICES, *extra], env=env)
+
+
+def report(out: Path) -> dict[str, Any]:
+    assert out.with_suffix(".md").read_text().strip()
+    return dict(json.loads(out.read_text()))
+
+
+def rows(out: Path, kind: str, role: str = "sonnet") -> list[dict[str, Any]]:
+    return [r for r in report(out)["requests"] if r["kind"] == kind and r["role"] == role]
+
+
+def test_a_whole_run_measures_every_arm_sonnet_first(stand_in: Callable[..., Boto], tmp_path: Path) -> None:
+    boto = stand_in()
+    out = tmp_path / "bench.json"
+
+    assert bench(out) == 0
+
+    found = report(out)
+    assert found["partial"] is False and found["stopped"] is None
+    arms = [(r["role"], r["entries"]) for r in found["requests"] if r["kind"] == "arm"]
+    assert arms == [(role, n) for role in ("sonnet", "haiku") for n in ARMS for _ in range(2)]
+    one = rows(out, "arm")[0]
+    assert one["outcome"] == "accepted" and one["entries_accepted"] == 1 and one["issues"] == 10
+    assert one["input_tokens"] == 900 and one["output_tokens"] == 50 and one["stop_reason"] == "tool_use"
+    assert one["estimated_input_tokens"] > 0 and one["latency_s"] >= 0 and one["limiter_wait_s"] >= 0
+    assert one["thinking_tokens"] is None
+    assert sum(r["limiter_wait_s"] for r in rows(out, "arm")) > 0  # the limiter's five a minute is kept
+    assert len(rows(out, "burst")) == focus_benchmark.BURST
+    assert [r["outcome"] for r in rows(out, "probe_token_count")] == ["accepted"]
+    assert rows(out, "probe_output_cap")[0]["max_tokens"] == 16_384
+    assert {p["modelId"] for p in boto.sent} == {SONNET, HAIKU}
+    assert found["calls_sent"] == boto.calls
+    summary = [s for s in found["summary"] if s["role"] == "sonnet" and s["entries"] == 10]
+    assert summary[0]["requests"] == 2 and summary[0]["accepted"] == 2
+    assert summary[0]["latency_s"].keys() == {"median", "worst"}
+
+
+def test_the_thinking_tokens_are_reported_when_the_client_gives_them(
+    stand_in: Callable[..., Boto], tmp_path: Path
+) -> None:
+    def thought(n: int, params: dict[str, Any]) -> dict[str, Any]:
+        reply = _answer(params)
+        reply["usage"]["reasoningTokens"] = 7
+        return reply
+
+    stand_in(thought)
+    assert bench(tmp_path / "b.json") == 0
+    assert rows(tmp_path / "b.json", "arm")[0]["thinking_tokens"] == 7
+
+
+def test_nothing_is_sent_without_confirm_paid(stand_in: Callable[..., Boto], tmp_path: Path) -> None:
+    boto = stand_in()
+    argv = ["--task", "focus-benchmark", "--max-calls", "5", "--max-usd", "5", "--out", str(tmp_path / "b.json")]
+
+    assert run.main([*argv, *PRICES], env=ENV) == 2
+    assert boto.calls == 0 and not (tmp_path / "b.json").exists()
+
+
+@pytest.mark.parametrize("missing", ["--max-calls", "--max-usd", "--out", "--price", "--price-source"])
+def test_a_paid_run_needs_its_bounds_prices_and_a_place_to_write(
+    stand_in: Callable[..., Boto], tmp_path: Path, missing: str
+) -> None:
+    boto = stand_in()
+    given = {
+        "--max-calls": "5",
+        "--max-usd": "5",
+        "--out": str(tmp_path / "b.json"),
+        "--price": "sonnet=3,15",
+        "--price-source": "made up",
+    }
+    argv = [part for flag, value in given.items() if flag != missing for part in (flag, value)]
+
+    assert run.main(["--task", "focus-benchmark", "--confirm-paid", *argv], env=ENV) == 2
+    assert boto.calls == 0
+
+
+def test_an_earlier_report_is_never_written_over(stand_in: Callable[..., Boto], tmp_path: Path) -> None:
+    boto = stand_in()
+    out = tmp_path / "b.json"
+    out.write_text("paid for")
+
+    assert bench(out) == 2
+    assert boto.calls == 0 and out.read_text() == "paid for"
+
+
+def test_there_is_no_way_to_point_it_at_a_database(stand_in: Callable[..., Boto], tmp_path: Path) -> None:
+    boto = stand_in()
+
+    assert bench(tmp_path / "b.json", "--scratch-dir", str(tmp_path)) == 2
+    assert boto.calls == 0
+
+
+def test_nothing_is_sent_past_max_calls(stand_in: Callable[..., Boto], tmp_path: Path) -> None:
+    boto = stand_in()
+    out = tmp_path / "b.json"
+
+    assert bench(out, calls=5) == 1
+    assert boto.calls == 5
+    found = report(out)
+    assert found["partial"] is True and found["stopped"] == "max_calls" and len(found["requests"]) == 5
+
+
+def test_the_burst_is_held_to_max_calls(stand_in: Callable[..., Boto], tmp_path: Path) -> None:
+    boto = stand_in()
+    before_burst = 2 + len(ARMS) * 2
+
+    assert bench(tmp_path / "b.json", calls=before_burst + 3) == 1
+    assert boto.calls == before_burst + 3
+
+
+def test_nothing_is_sent_when_one_worst_case_passes_max_usd(stand_in: Callable[..., Boto], tmp_path: Path) -> None:
+    boto = stand_in()
+    out = tmp_path / "b.json"
+
+    assert bench(out, usd=0.001) == 1
+    assert boto.sent == []
+    assert report(out)["stopped"] == "max_usd"
+
+
+def test_requests_in_flight_count_against_max_usd(stand_in: Callable[..., Boto], tmp_path: Path) -> None:
+    stand_in()
+    assert bench(tmp_path / "all.json") == 0
+    everything = report(tmp_path / "all.json")["requests"]
+    first_burst = next(i for i, r in enumerate(everything) if r["kind"] == "burst")
+    spent = sum(r["cost_usd"] for r in everything[:first_burst])
+    worst = everything[first_burst]["worst_usd"]
+    assert everything[first_burst]["cost_usd"] < worst / 4  # the real bill is far under the reservation
+
+    boto = stand_in()
+    out = tmp_path / "b.json"
+    assert bench(out, usd=spent + worst * 3.5) == 1
+
+    assert len(rows(out, "burst")) == 3  # the bill alone would have left room for all of them
+    assert boto.calls == first_burst + 3
+    assert report(out)["spent_usd"] <= spent + worst * 3.5
+
+
+def test_dry_run_needs_no_credentials_and_sends_nothing(
+    stand_in: Callable[..., Boto], capsys: pytest.CaptureFixture[str]
+) -> None:
+    boto = stand_in()
+
+    assert run.main(["--task", "focus-benchmark", "--dry-run", *PRICES], env={}) == 0
+
+    said = capsys.readouterr().out
+    assert boto.calls == 0
+    assert "sonnet" in said and "haiku" in said
+    for entries in ARMS:
+        assert re.search(rf"arm {entries} entries.*5 requests", said)
+    assert "worst-case cost" in said and "made up for tests" in said and "60" in said  # 30 calls a model
+
+
+def test_the_report_and_the_output_hold_no_text_from_a_record(
+    stand_in: Callable[..., Boto],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    entry = {
+        "kind": "note",
+        "source_type": "hospital",
+        "event_date": "2021-01-05",
+        "planted": False,
+    }
+    bundle = {
+        "topic": "sepsis",
+        "pack": {"jurisdiction": "gb-eaw", "case_type": "clin-neg-breach", "specialty": "general-practice"},
+        "issue_text": f"{MARKER} failed to recognise sepsis.",
+        "period": {"start": "2021-01-04", "end": "2021-01-18"},
+        "entries": [{**entry, "id": f"m-{n}", "text": f"{MARKER} entry {n}"} for n in range(12)],
+    }
+    path = tmp_path / "planted.json"
+    path.write_text(json.dumps(bundle))
+    monkeypatch.setattr(focus_benchmark, "bundle_files", lambda: [path])
+
+    def echo(n: int, params: dict[str, Any]) -> dict[str, Any] | None:
+        if n % 3 == 0:
+            raise _error(MARKER, 400)
+        if n % 3 == 1:
+            reply = _answer(params, stop=f"{MARKER} stopped")
+            reply["output"]["message"]["content"][0]["toolUse"]["input"] = {"results": MARKER}
+            return reply
+        return None
+
+    boto = stand_in(echo, count=_error(MARKER, 400))
+    out = tmp_path / "b.json"
+    with caplog.at_level(logging.DEBUG):
+        bench(out)
+
+    assert MARKER in json.dumps(boto.sent[0]["messages"])  # the marker really was sent
+    heard = capsys.readouterr()
+    for text in (out.read_text(), out.with_suffix(".md").read_text(), heard.out, heard.err, caplog.text):
+        assert MARKER not in text
+    assert not re.search(r"\bp\d+w\d+\b", out.read_text() + out.with_suffix(".md").read_text())
+
+
+def test_identifiers_are_taken_out_by_pii_before_anything_is_sent(
+    stand_in: Callable[..., Boto], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[str] = []
+    real = focus_benchmark.pii.strip
+
+    def strip(text: str, **kwargs: Any) -> Any:
+        seen.append(text)
+        return real(text, **kwargs)
+
+    monkeypatch.setattr(focus_benchmark.pii, "strip", strip)
+    boto = stand_in()
+
+    assert bench(tmp_path / "b.json") == 0
+    assert any("=== ENTRY e1 ===" in text for text in seen) and boto.calls
+
+
+def test_a_refused_probe_is_a_result_and_the_arms_still_run(stand_in: Callable[..., Boto], tmp_path: Path) -> None:
+    def refuse_the_big_cap(n: int, params: dict[str, Any]) -> None:
+        if params["inferenceConfig"]["maxTokens"] > 8192:
+            raise _error("ValidationException", 400)
+
+    stand_in(refuse_the_big_cap, count=_error("ValidationException", 400))
+    out = tmp_path / "b.json"
+
+    assert bench(out) == 0
+    for kind in ("probe_token_count", "probe_output_cap"):
+        probe = rows(out, kind)[0]
+        assert probe["outcome"] == "error" and probe["error_class"] and probe["error_code"] == "ValidationException"
+    assert len(rows(out, "arm")) == len(ARMS) * 2
+
+
+def test_a_429_is_kept_apart_from_other_busy_errors(stand_in: Callable[..., Boto], tmp_path: Path) -> None:
+    def busy(n: int, params: dict[str, Any]) -> None:
+        if n == 2:  # the first arm request (the cap probe is sent first)
+            raise _error("ThrottlingException", 429)
+        if n == 3:
+            raise _error("ServiceUnavailableException", 503)
+
+    stand_in(busy)
+    out = tmp_path / "b.json"
+
+    assert bench(out) == 0
+    first, second = rows(out, "arm")[:2]
+    assert first["outcome"] == "429" and first["error_code"] == "ThrottlingException" and first["cost_usd"] == 0
+    assert second["outcome"] == "busy" and second["error_code"] == "ServiceUnavailableException"
+    arm = next(s for s in report(out)["summary"] if s["role"] == "sonnet" and s["entries"] == 1)
+    assert arm["rate_limited"] == 1 and arm["busy"] == 1
+
+
+def test_a_cut_short_answer_and_a_wrong_one_are_told_apart(stand_in: Callable[..., Boto], tmp_path: Path) -> None:
+    def odd(n: int, params: dict[str, Any]) -> dict[str, Any] | None:
+        if n not in (2, 3):
+            return None
+        reply = _answer(params, output_tokens=8192 if n == 2 else 50, stop="max_tokens" if n == 2 else "tool_use")
+        reply["output"]["message"]["content"][0]["toolUse"]["input"] = {}
+        return reply
+
+    stand_in(odd)
+    out = tmp_path / "b.json"
+
+    assert bench(out) == 0
+    first, second = rows(out, "arm")[:2]
+    assert first["outcome"] == "cut_short" and first["stop_reason"] == "max_tokens" and first["output_tokens"] == 8192
+    assert second["outcome"] == "refused_by_check" and second["entries_accepted"] == 0
+
+
+def test_a_crash_halfway_keeps_what_was_measured(
+    stand_in: Callable[..., Boto], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "b.json"
+    written: list[int] = []
+
+    def crash(n: int, params: dict[str, Any]) -> None:
+        if n == 4:
+            written.append(len(report(out)["requests"]))  # already on disk before the run has ended
+            raise RuntimeError(f"{MARKER} broke")
+
+    stand_in(crash)
+
+    assert bench(out) == 1
+    found = report(out)
+    assert written == [4] and len(found["requests"]) == 4
+    assert found["partial"] is True and found["failed"] == "RuntimeError"
+    assert MARKER not in out.read_text() + capsys.readouterr().err
+
+
+def test_without_a_haiku_id_it_says_so_and_runs_sonnet(
+    stand_in: Callable[..., Boto], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    boto = stand_in()
+    out = tmp_path / "b.json"
+
+    assert bench(out, env=cell_env(BEDROCK_SONNET_MODEL_ID=SONNET, **AWS_KEYS)) == 0
+
+    assert "haiku" in capsys.readouterr().out.lower()
+    assert {p["modelId"] for p in boto.sent} == {SONNET}
+    assert report(out)["models"]["haiku"] == {"run": False, "why": "no model id in the cell config"}
+
+
+def test_the_database_and_service_variables_are_gone_before_any_request(
+    stand_in: Callable[..., Boto], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("DATABASE_URL", "DATABASE_URL_DIRECT", "SUPABASE_URL", "RESEND_API_KEY", "SENTRY_DSN"):
+        monkeypatch.setenv(name, "not-real")
+    boto = stand_in()
+
+    assert bench(tmp_path / "b.json") == 0
+    assert boto.environ == []
+
+
+def test_make_loads_the_env_file_as_start_does() -> None:
+    makefile = (Path(__file__).parents[2] / "Makefile").read_text()
+    lines = {m[1]: m[2] for m in re.finditer(r"^([a-z-]+):.*\n\t(.*)$", makefile, re.MULTILINE)}
+    loads = lines["start"].split("poetry run")[0]
+
+    assert lines["bench-focus"].startswith(loads)
+    assert "--task focus-benchmark $(ARGS)" in lines["bench-focus"]
