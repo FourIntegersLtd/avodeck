@@ -1,12 +1,15 @@
 """Page states, processing revisions and the lane results both the reader and the report build on (ADR 0049, 0050).
 
 Every function runs on the caller's connection, so row-level security applies, and inside the caller's
-transaction. Whoever changes a case's facts or regions calls `record_revision` in the same transaction;
-`resolve_fact` does so itself, and `advance_pages` / `advance_page` record their moves.
+transaction. Whoever changes a case's facts calls `record_revision` in the same transaction, and whoever adds or
+supersedes regions calls `record_region_changes`; `resolve_fact` and `advance_pages` / `advance_page` record their own.
+
+Lock order: every caller takes the revision lock (`current_revision(..., for_write=True)`, or any of the recording
+functions) before it locks a fact row. A job's fact write takes it by itself on a case processed progressively.
 
 A revision's `number` is what is compared. Its `hash` is for the audit trail and is one of two kinds:
 - full manifest (`record_revision`): sha256 of every page state, fact version and live region of the case.
-- chained (a page move): sha256 of the previous hash and one `page_id:new state` line for each move, so a move
+- chained (a page move or region change): sha256 of the previous hash and one line for each move or region, so it
   costs the same on a large bundle. It does not describe the whole case; the next full hash does.
 
 A transaction that moves pages and also writes facts or regions moves the pages first: a move locks every case on
@@ -87,9 +90,15 @@ select line from (
 """
 
 
-async def current_revision(conn: AsyncConnection, case_id: uuid.UUID, lock: bool = False) -> ProcessingRevision:
-    """The case's latest revision. With `lock`, no new one can be recorded until the transaction ends."""
-    if lock:
+async def current_revision(
+    conn: AsyncConnection, case_id: uuid.UUID, lock: bool = False, for_write: bool = False
+) -> ProcessingRevision:
+    """The case's latest revision. With `lock` (shared, for signing), no new one can be recorded until the
+    transaction ends. A caller that will go on to record one passes `for_write` (exclusive) instead: two holders of
+    the shared lock that both record would deadlock."""
+    if for_write:
+        await conn.execute(f"select pg_advisory_xact_lock({_LOCK_KEY})", (case_id,))  # noqa: S608
+    elif lock:
         await conn.execute(f"select pg_advisory_xact_lock_shared({_LOCK_KEY})", (case_id,))  # noqa: S608
     cur = await conn.execute(
         "select number, hash from app.processing_revisions where case_id = %s order by number desc limit 1", (case_id,)
@@ -133,6 +142,13 @@ async def advance_page(
     await advance_pages(conn, [PageMove(page_id, to, reason)])
 
 
+async def record_region_changes(conn: AsyncConnection, region_ids: list[uuid.UUID]) -> None:
+    """Record regions just added or superseded as one chained revision of each case that reads the bundle.
+    Worker only. Move pages and record these before writing facts (lock order, above)."""
+    if region_ids:
+        await conn.execute("select app.record_region_changes(%s::uuid[])", (region_ids,))
+
+
 async def set_processing_state(conn: AsyncConnection, case_id: uuid.UUID, state: ProcessingState) -> None:
     """The case's internal progress. Never its status. Setting it also turns on the "late" rule for the case."""
     cur = await conn.execute(
@@ -173,6 +189,11 @@ async def resolve_fact(conn: AsyncConnection, fact_id: uuid.UUID, item: Resoluti
     """Clear one entry of `facts.needs_resolution`. Write the event that settles it first, in the same
     transaction: the database refuses (AV409) unless `app.fact_resolution_settled(fact, item)` says it is there.
     False when the fact does not carry the item (or the caller cannot change it)."""
+    seen = await conn.execute("select case_id from app.facts where id = %s", (fact_id,))
+    found = await seen.fetchone()
+    if found is None:
+        return False
+    await current_revision(conn, found[0], for_write=True)
     cur = await conn.execute(
         "update app.facts set needs_resolution = array_remove(needs_resolution, %s)"
         " where id = %s and %s = any(needs_resolution) returning case_id",
