@@ -8,6 +8,8 @@ import json
 import logging
 import os
 import re
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -659,3 +661,34 @@ def test_a_whole_run_says_nothing_is_missing(stand_in: Callable[..., Boto], tmp_
 
     assert bench(out) == 0
     assert report(out)["incomplete"] is None
+
+
+def test_dry_run_works_in_a_process_with_an_empty_environment() -> None:
+    argv = [sys.executable, "-m", "app.evals.run", "--task", "focus-benchmark", "--dry-run", *PRICES]
+
+    done = subprocess.run(argv, env={}, cwd=Path(__file__).parents[2], capture_output=True, text=True, timeout=120)
+
+    assert done.returncode == 0, done.stderr[-500:]
+    assert "total: 60 requests" in done.stdout and "worst-case cost: $" in done.stdout
+
+
+def test_a_429_and_a_cut_short_answer_in_a_burst_leave_a_usable_report(
+    stand_in: Callable[..., Boto], tmp_path: Path
+) -> None:
+    first_of_burst = 2 + len(ARMS) * 2  # the cap probe and the arms come first
+
+    def odd(n: int, params: dict[str, Any]) -> dict[str, Any] | None:
+        if n == first_of_burst:
+            raise _error("ThrottlingException", 429)
+        if n == first_of_burst + 1:
+            reply = _answer(params, output_tokens=8192, stop="max_tokens")
+            reply["output"]["message"]["content"][0]["toolUse"]["input"] = {}
+            return reply
+        return None
+
+    stand_in(odd)
+    out = tmp_path / "b.json"
+
+    assert bench(out, env=cell_env(BEDROCK_SONNET_MODEL_ID=SONNET, **AWS_KEYS)) == 0
+    outcomes = sorted(r["outcome"] for r in rows(out, "burst"))
+    assert outcomes == ["429", *["accepted"] * (focus_benchmark.BURST - 2), "cut_short"]
