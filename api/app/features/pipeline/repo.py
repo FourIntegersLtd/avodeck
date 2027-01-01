@@ -2502,6 +2502,20 @@ async def replacement_taken(conn: AsyncConnection, page_id: uuid.UUID, document_
     return await cur.fetchone() is not None
 
 
+async def replacement_loops(conn: AsyncConnection, page_id: uuid.UUID, document_id: uuid.UUID) -> bool:
+    """The copy's first page is the page itself, or has been replaced, at once or in turn, by it. A copy not yet cut
+    into pages has none, so it cannot."""
+    cur = await conn.execute(
+        "with recursive chain(id) as ("
+        "  (select p.id from app.pages p where p.document_id = %s order by p.bundle_page_no limit 1)"
+        "  union select p.superseded_by_page_id from app.pages p join chain c on c.id = p.id"
+        "  where p.superseded_by_page_id is not null)"
+        " select 1 from chain where id = %s",
+        (document_id, page_id),
+    )
+    return await cur.fetchone() is not None
+
+
 async def ask_replacement(
     conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID, document_id: uuid.UUID, person_id: uuid.UUID
 ) -> None:

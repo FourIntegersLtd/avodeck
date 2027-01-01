@@ -167,12 +167,18 @@ class _Ledger:
         self._split = {p.half_of for p in pages if p.half_of is not None}
         self._replaced = {p.page_id for p in pages if p.replaced_by is not None}
         self._links = _links(pages)
+        self._successors: dict[uuid.UUID, list[uuid.UUID]] = {}  # the replacement, or the halves
+        for p in pages:
+            if p.replaced_by is not None:
+                self._successors.setdefault(p.page_id, []).append(p.replaced_by)
+            if p.half_of is not None:
+                self._successors.setdefault(p.half_of, []).append(p.page_id)
         self._by_id = {r.id: r for r in rows}
         self._lost: dict[uuid.UUID, bool] = {}
 
     def lost(self, obligation_id: uuid.UUID) -> bool:
         """Whether this obligation, handed to this row, can no longer be met here or further on: the words are on a
-        page that is quarantined or replaced, unread."""
+        page that is removed (quarantined, split or replaced), unread."""
         if obligation_id not in self._lost:
             self._lost[obligation_id] = False  # transfers cannot loop; this only keeps a bad row from recursing
             self._lost[obligation_id] = self._is_lost(self._by_id[obligation_id])
@@ -180,10 +186,11 @@ class _Ledger:
 
     def _is_lost(self, r: _Row) -> bool:
         if r.disposition is None:
-            return r.read_own is None and (r.quarantined or r.page_id in self._replaced)
+            return r.read_own is None and self.removed(r.page_id, r.quarantined)
         if r.disposition != "transferred" or r.read_own or r.read_current:  # `page_removed` is the expert's last word
             return False
-        if r.copied_to and r.current_id is not None and not r.quarantined:  # it has come back here, and is met here
+        # it has come back here and can be met here
+        if r.copied_to and r.current_id is not None and not self.removed(r.page_id, r.quarantined):
             return False
         return _unsettled(r, self.lost)
 
@@ -201,6 +208,26 @@ class _Ledger:
     def removed(self, page_id: uuid.UUID, quarantined: bool) -> bool:
         """Nobody can be asked to read it: quarantined, split or replaced."""
         return quarantined or page_id in self._split or page_id in self._replaced
+
+    def replacements(self, page_id: uuid.UUID) -> tuple[uuid.UUID, ...]:
+        """The pages that now stand for a replaced page: what replaced it, followed to the end (the halves of one
+        since split). Empty for a page not replaced."""
+        if page_id not in self._replaced:
+            return ()
+        seen, todo, ends = {page_id}, [page_id], []
+        while todo:
+            after = self._successors.get(todo.pop(), [])
+            for other in after:
+                if other not in seen:
+                    seen.add(other)
+                    todo.append(other)
+                    if other not in self._successors:
+                        ends.append(other)
+        return tuple(ends)
+
+    def all_read(self, page_ids: Sequence[uuid.UUID]) -> bool:
+        """The named expert has read the current picture of each."""
+        return all(self._pages[i].read_at for i in page_ids)
 
     def is_open(self, r: _Row) -> bool:
         return self.unread(r) and not self.removed(r.page_id, r.quarantined)
@@ -414,7 +441,8 @@ class ObligationRecord:
     `disposition` is `transferred` or `page_removed`; `moved_to` the pages its copies are on. `quarantined_at` is when
     its page was quarantined, empty unless it is now. `came_back`: it was handed to a page kept that has since been
     removed unread, so it is this page's again, `read_at` includes a read of this page's current picture, and it must
-    not be told as moved."""
+    not be told as moved. `replaced_by`: the pages that replaced its page, empty if none; `replacement_read`: the named
+    expert has read all of them."""
 
     id: uuid.UUID
     page_id: uuid.UUID
@@ -427,6 +455,8 @@ class ObligationRecord:
     moved_to: tuple[uuid.UUID, ...]
     quarantined_at: datetime | None
     came_back: bool
+    replaced_by: tuple[uuid.UUID, ...]
+    replacement_read: bool
 
 
 async def obligation_history(conn: AsyncConnection, case_id: uuid.UUID) -> list[ObligationRecord]:
@@ -436,6 +466,7 @@ async def obligation_history(conn: AsyncConnection, case_id: uuid.UUID) -> list[
     for r in ledger.rows:
         back = ledger.came_back(r)
         reads = [at for at in (r.read_own, r.read_current if back else None) if at is not None]
+        replaced_by = ledger.replacements(r.page_id)
         out.append(
             ObligationRecord(
                 r.id,
@@ -449,6 +480,8 @@ async def obligation_history(conn: AsyncConnection, case_id: uuid.UUID) -> list[
                 tuple(ledger.page_of(to) for to in [*r.copied_to, *r.moved_to]),
                 r.quarantined_at if r.quarantined else None,
                 back,
+                replaced_by,
+                bool(replaced_by) and ledger.all_read(replaced_by),
             )
         )
     return out

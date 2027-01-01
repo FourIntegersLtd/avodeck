@@ -190,6 +190,10 @@ def _row(
         if to == [page]:
             return word(language, "screening_new_picture", page=page)
         return word(language, "screening_moved", page=page, numbers=page_ranges(to))
+    if o.read_at is None and o.replaced_by:  # the clearer copy is what there is to read
+        numbers = page_ranges(sorted({page_nos.get(p, 0) for p in o.replaced_by}))
+        key = "screening_replaced" if o.replacement_read else "screening_replaced_open"
+        return word(language, key, page=page, numbers=numbers)
     if o.read_at is None:  # why a page not yet read is on the list is not said before it is read
         return word(language, "screening_other_picture" if o.page_id in read else "screening_open", page=page)
     if o.origin == "ai_positive":
