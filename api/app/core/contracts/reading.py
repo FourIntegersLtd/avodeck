@@ -25,7 +25,6 @@ from app.core.auth.step_up import check_step_up
 from app.core.errors import ApiError
 from app.core.http import DbConn
 
-
 MOST_PAGE_NO = 2**31 - 1  # what `pages.bundle_page_no` can hold: a larger number is no page
 
 
