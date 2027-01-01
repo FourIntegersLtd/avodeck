@@ -17,7 +17,7 @@ Avodeck is a records-review engine for expert witnesses. A bundle of records goe
 **The non-negotiables** (full wording and tests in the root `AGENTS.md`):
 1. The AI never writes opinion.
 2. Every fact cites OCR word IDs on a numbered page; the server rejects anything else; only facts the expert has verified or edited, on pages the named expert has read, can be cited.
-3. Blind read is enforced by the server (for the named expert and any role in the pack's `blind_read_duties`, facts return 423 until they have read the page).
+3. Blind read is enforced by the server (for the named expert and any role in the pack's `blind_read_duties`, facts return 423 until they have read the picture the page's words came from: a new picture shuts the page again, new words on the same picture do not).
 4. The browser talks only to FastAPI.
 5. Data stays in the home region (UK cell at launch); the UK cell's compute runs on Railway, Amsterdam (ADR 0021). One temporary exception, for synthetic data only: ADR 0036.
 6. No patient text in logs.
