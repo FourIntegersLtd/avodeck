@@ -46,7 +46,15 @@ from app.core.contracts.focus import (
 )
 from app.core.errors import ProcessingPaused
 from app.core.jobs import JobContext, checkout_cap
-from app.features.pipeline import extract, focus_raises_repo, focus_read, focus_read_repo, focus_repo, repo
+from app.features.pipeline import (
+    extract,
+    focus_raises_repo,
+    focus_read,
+    focus_read_repo,
+    focus_repo,
+    repo,
+    review_obligations,
+)
 from app.features.pipeline.focus_read import BatchRead, Item
 from app.features.pipeline.focus_read_repo import Claim
 from app.features.pipeline.focus_repo import EntryRow
@@ -108,6 +116,7 @@ async def read_focus_entries(ctx: JobContext) -> None:
         log.warning("no AI read for case %s: no model in this cell", ctx.case_id)
     task, reasons = focus_read.task_for(pack), [reason.key for reason in pack.focus_raise_reasons()]
     stop, finished, claims = _Stop(asked and kit is not None), 0, list[uuid.UUID]()
+    stale = set[uuid.UUID]()
     size = extract.pages_per_call(kit.settings.extraction_batch_size, kit.primary_limits.pages_per_call) if kit else 1
     todo = focus_read.batches(rows, pages=size)
 
@@ -152,7 +161,19 @@ async def read_focus_entries(ctx: JobContext) -> None:
             async with ctx.transaction() as conn:
                 stop.now = stop.now or not await _wanted(conn, ctx.case_id, version.id)
                 items = [] if stop.now else await _items(conn, ctx.case_id, services, batch)
-                if with_words := {item.entry_id for item in items}:
+                with_words = {item.entry_id for item in items}
+                for row in [] if stop.now else batch:
+                    if row.entry_id not in with_words:
+                        await focus_read_repo.store_not_eligible(
+                            conn,
+                            ctx.case_id,
+                            version.id,
+                            row,
+                            review_obligations.NO_WORDS,
+                            prompt_version=task.prompt_version,
+                            job_id=ctx.job_id,
+                        )
+                if with_words:
                     claim = await focus_read_repo.claim(
                         conn,
                         ctx.case_id,
@@ -169,17 +190,19 @@ async def read_focus_entries(ctx: JobContext) -> None:
         if done.paused is not None:
             log.warning("a batch of entries has no AI read for case %s: %s", ctx.case_id, done.paused)
         async with ctx.transaction() as conn:
-            await focus_read_repo.store_batch(
-                conn,
-                ctx.case_id,
-                version.id,
-                batch,
-                done.reads,
-                models,
-                batch_id=claim.batch_id,
-                unused=(done.unanswered | (claim.entry_ids - sent)) - billed,
-                prompt_version=task.prompt_version,
-                job_id=ctx.job_id,
+            stale.update(
+                await focus_read_repo.store_batch(
+                    conn,
+                    ctx.case_id,
+                    version.id,
+                    batch,
+                    done.reads,
+                    models,
+                    batch_id=claim.batch_id,
+                    unused=(done.unanswered | (claim.entry_ids - sent)) - billed,
+                    prompt_version=task.prompt_version,
+                    job_id=ctx.job_id,
+                )
             )
             await focus_raises_repo.lock_run(conn, version.id, "ai_read")  # batches stored together count each other
             await record(conn)
@@ -208,6 +231,8 @@ async def read_focus_entries(ctx: JobContext) -> None:
             if latest is not None and latest.id == version.id:  # else the newer version has its own sort and read
                 await focus_read_repo.lift(conn, ctx.case_id, version.id)
                 await follow_up(conn)  # before the run row is locked, as a sort does it
+                if stale and await _wanted(conn, ctx.case_id, version.id):  # asked again about the words as they are
+                    await queue_focus_reading(conn, ctx.case_id, registry())
                 await record(conn)
     except ProcessingPaused:
         raise  # the same job goes on later

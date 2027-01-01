@@ -37,11 +37,11 @@ class World:
     document: uuid.UUID
     pages: list[uuid.UUID]
 
-    def page(self, number: int, *, split_of: uuid.UUID | None = None) -> uuid.UUID:
+    def halves(self, parent: uuid.UUID, *numbers: int) -> list[uuid.UUID]:
+        """The pages of one generated document holding the halves of `parent`."""
         document = self.seed.document(self.case_id)
-        if split_of is not None:
-            self.admin.execute("update app.documents set split_of_page_id = %s where id = %s", (split_of, document))
-        return self.seed.page(self.case_id, document, number)
+        self.admin.execute("update app.documents set split_of_page_id = %s where id = %s", (parent, document))
+        return [self.seed.page(self.case_id, document, number) for number in numbers]
 
     def entry(self, page: uuid.UUID, first: int = 1, last: int = 2, kind: str = "zz_kind") -> uuid.UUID:
         entry = uuid.uuid4()

@@ -131,12 +131,14 @@ async def test_straighten_split_altered_each_write_a_source_version_and_reocr_a_
 ) -> None:
     from app.core.ai.recordings import FixtureStore
     from app.core.contracts.pipeline import process_pages
+    from app.core.packs import default_library
+    from app.features.pipeline import paths
     from tests.repository.test_pipeline_straighten import Angled, scan
     from tests.repository.test_pipeline_support import empty_answer, harness
+    from tests.security.test_pipeline_provenance_integrity import seal_over
     from tests.support.ai import ScriptedBedrock
     from tests.support.db import scope_for
     from tests.support.packs import LAUNCH
-    from app.core.packs import default_library
 
     expert = seed.person()
     case_id = seed.case(seed.org(members={expert: "owner"}), expert, packs=LAUNCH.case_row())
@@ -154,6 +156,7 @@ async def test_straighten_split_altered_each_write_a_source_version_and_reocr_a_
         bedrock=ScriptedBedrock([empty_answer(source)] * 12),
     ) as h:
         pdf, polygon, size = scan(90)
+        other_pdf, _, _ = scan(0)
         assert h.ocr is not None
         h.ocr.inner = Angled(polygon, size, 90)  # type: ignore[assignment]
         await h.upload(pdf)
@@ -180,14 +183,15 @@ async def test_straighten_split_altered_each_write_a_source_version_and_reocr_a_
         before = events("page_source_versions", page[0])
         assert before[:2] == ["ingest", "straighten"]
 
-        admin.execute("update app.pages set content_sha256 = %s where id = %s", ("0" * 64, page[0]))
-        async with h.api_db.request(scope_for(expert)) as conn:
-            await process_pages(conn, case_id, [page[0]])
+        page_file = paths.page_pdf_path(case_id, page[0])  # PV-07: the stored page file changes, nothing re-cuts it
+        await seal_over(h, page_file, other_pdf)
+        admin.execute("update app.pages set text_source = null where id = %s", (page[0],))
+        await h.enqueue("process_pages")
         await h.drain()
         assert events("page_source_versions", page[0])[len(before) :] == ["altered"]
 
         split = await h.client.post(
-            f"/v1/cases/{case_id}/pages/1/split", json={"axis": "vertical", "at": 0.5, "first": "left"}
+            f"/v1/cases/{case_id}/pages/{page[0]}/split", json={"axis": "vertical", "at": 0.5, "first": "left"}
         )
         assert split.status_code < 300, split.status_code
         await h.drain()

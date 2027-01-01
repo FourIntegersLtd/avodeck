@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+from typing import Any
 
 import pytest
 
@@ -29,7 +30,7 @@ CHANGES = [
 
 
 @pytest.mark.parametrize("change", CHANGES)
-def test_any_word_field_change_changes_the_fingerprint(change: dict[str, object]) -> None:
+def test_any_word_field_change_changes_the_fingerprint(change: dict[str, Any]) -> None:
     changed = [dataclasses.replace(WORDS[0], **change), *WORDS[1:]]
     changed.sort(key=lambda w: w.n)
     assert bytes(words_fingerprint(KEY, changed)) != bytes(words_fingerprint(KEY, WORDS))

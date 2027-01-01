@@ -171,7 +171,7 @@ async def test_split_carries_each_open_obligation_to_both_halves(w: World) -> No
     version = await w.version(parent)
     await owe(w, parent, version, entry_id=uuid.uuid4())
     await owe(w, parent, version, "processing_exception", label_key="ocr_failed")
-    halves = [w.page(4, split_of=parent), w.page(5, split_of=parent)]
+    halves = w.halves(parent, 4, 5)
     versions = [await w.version(h, "split:9", str(n)) for n, h in enumerate(halves)]
     async with w.job() as conn:
         await review_obligations.carry_to_split(conn, w.case_id, parent, halves)
@@ -243,7 +243,7 @@ async def test_page_removed_disposition_without_aal2_is_refused(w: World, api_db
         "insert into app.page_review_dispositions (obligation_id, case_id, kind, by_person_id)"
         " values (%s, %s, 'page_removed', %s)"
     )
-    w.seed.session(w.expert)
+    w.seed.session(w.expert, mfa_age=None)
     with pytest.raises(psycopg.Error):
         async with api_db.request(scope_for(w.expert)) as conn:
             await conn.execute(insert, (made, w.case_id, w.expert))

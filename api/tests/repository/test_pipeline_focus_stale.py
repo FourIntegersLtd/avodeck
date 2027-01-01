@@ -32,7 +32,7 @@ async def claimed(w: World, focus: uuid.UUID, job: uuid.UUID) -> tuple[focus_rea
 async def store(
     w: World, focus: uuid.UUID, job: uuid.UUID, claim: focus_read_repo.Claim, rows: list[EntryRow]
 ) -> set[uuid.UUID]:
-    reads = {r.entry_id: Read("clear", "zz_visit", ("p1w1",)) for r in rows}
+    reads = {r.entry_id: Read(r.entry_id, "clear", "zz_visit", ("p1w1",)) for r in rows}
     async with w.job() as conn:
         return await focus_read_repo.store_batch(
             conn,

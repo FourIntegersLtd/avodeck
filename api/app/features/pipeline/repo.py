@@ -1474,6 +1474,7 @@ async def queue_copy_compares(conn: AsyncConnection, queue: str, code_version: s
     """The housekeeping sweep over bundles marked compared without a picture hash
     (`app.pipeline_queue_copy_compare`)."""
     await conn.execute("select app.pipeline_queue_copy_compare(%s, %s)", (queue, code_version))
+    await conn.execute("select app.pipeline_queue_review_reconcile(%s, %s)", (queue, code_version))
 
 
 async def case_people(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID]:
@@ -2418,6 +2419,25 @@ async def link_splits(conn: AsyncConnection, case_id: uuid.UUID) -> int:
             (originals,),
         )
     return len(originals)
+
+
+async def split_family(conn: AsyncConnection, document_id: uuid.UUID) -> tuple[uuid.UUID, list[uuid.UUID]] | None:
+    """For a document holding the halves of a page: that page and all its halves."""
+    cur = await conn.execute(
+        "select d.split_of_page_id, array_agg(h.id order by h.bundle_page_no) from app.documents d"
+        " join app.pages h on h.split_of_page_id = d.split_of_page_id"
+        " where d.id = %s and d.split_of_page_id is not null group by d.split_of_page_id",
+        (document_id,),
+    )
+    row = await cur.fetchone()
+    return None if row is None else (row[0], list(row[1]))
+
+
+async def queued_job(conn: AsyncConnection, case_id: uuid.UUID, kind: str) -> bool:
+    cur = await conn.execute(
+        "select 1 from app.jobs where case_id = %s and kind = %s and status = 'queued' limit 1", (case_id, kind)
+    )
+    return await cur.fetchone() is not None
 
 
 async def split_count(conn: AsyncConnection, case_id: uuid.UUID) -> int:
