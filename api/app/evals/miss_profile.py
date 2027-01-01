@@ -22,8 +22,9 @@ from the expected facts, so the causes that need a live model are reported as no
 from __future__ import annotations
 
 import collections
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from app.core.ai import mask
@@ -314,9 +315,14 @@ def lane_zero(
 
 
 def observability(
-    run: Mapping[str, Any], expected: Sequence[Mapping[str, Any]], rules: Rules, misses: Sequence[Miss] | None = None
+    run: Mapping[str, Any],
+    expected: Sequence[Mapping[str, Any]],
+    rules: Rules,
+    misses: Sequence[Miss] | None = None,
+    ignore: Collection[str] = (),
 ) -> dict[str, Any]:
-    """Misses where at least one signal fires, over all misses less annotation errors."""
+    """Misses where at least one signal fires (leaving out the signals in `ignore`), over all misses less
+    annotation errors."""
     misses = classify(run, expected) if misses is None else misses
     by_kind: dict[str, dict[str, int]] = collections.defaultdict(lambda: {"counted": 0, "fired": 0})
     counted = fired = left = 0
@@ -324,7 +330,7 @@ def observability(
         if not locate(_detail(run, m.page).get("words") or [], m.fact):  # an annotation error
             left += 1
             continue
-        hit = any(v is True for v in signals_for(run, m.fact, rules).values())
+        hit = any(v is True for k, v in signals_for(run, m.fact, rules).items() if k not in ignore)
         counted += 1
         fired += hit
         by_kind[m.kind]["counted"] += 1
@@ -378,6 +384,14 @@ def build(run: Mapping[str, Any], expected: Sequence[Mapping[str, Any]], rules: 
         "signal_cause": {c: {s: dict(v) for s, v in d.items()} for c, d in signal_cause.items()},
         "signal_kind": {k: {s: dict(v) for s, v in d.items()} for k, d in signal_kind.items()},
         "observability": observability(run, expected, rules, misses),
+        "observability_without_coverage": observability(run, expected, rules, misses, ignore=("coverage_below_floor",)),
+        "page_rates": {
+            "pages": len(run.get("detail", {})),
+            "coverage_reason": sum(1 for d in run.get("detail", {}).values() if d.get("reason") in COVERAGE_REASONS),
+            "handwriting_or_unreadable": sum(
+                1 for d in run.get("detail", {}).values() if d.get("handwriting") or d.get("unreadable")
+            ),
+        },
         "fact_like": {"misses": like, "by_cause": dict(like_cause)},
         "cluster": {"misses": cluster, "by_cause": dict(cluster_cause), "pages": len(clustered)},
         "annotation_errors": [(e.page, e.kind, e.reason) for e in errors],
@@ -390,10 +404,17 @@ def _pct(part: int, whole: int) -> str:
     return f"{100 * part / whole:.1f}%" if whole else "n/a"
 
 
-def render(profile: Mapping[str, Any], *, code_lines: Callable[[str], str], commands: Sequence[str]) -> str:
+def render(
+    profile: Mapping[str, Any],
+    *,
+    code_lines: Callable[[str], str],
+    commands: Sequence[str],
+    notes: Sequence[str] = (),
+) -> str:
     """The markdown report: counts, kinds and page numbers only."""
     p = profile
     obs = p["observability"]
+    wo = p["observability_without_coverage"]
     lines = [
         "# Miss profile",
         "",
@@ -479,11 +500,18 @@ def render(profile: Mapping[str, Any], *, code_lines: Callable[[str], str], comm
         f"({_pct(obs['fired'], obs['counted'])}). All misses {obs['misses']}, "
         f"less {obs['left_out']} annotation errors.",
         "",
-        "| Fact kind | Counted | Fired | Share |",
-        "|---|---:|---:|---:|",
+        "How much weight that carries depends on how often each signal fires on any page. "
+        f"The coverage reason is stored on {p['page_rates']['coverage_reason']} of {p['page_rates']['pages']} pages, "
+        "(why it is so common was not investigated here), so that signal is near-universal and proves little. "
+        f"Without it: {wo['fired']} of {wo['counted']} ({_pct(wo['fired'], wo['counted'])}). "
+        f"Pages marked handwriting or unreadable by the run: {p['page_rates']['handwriting_or_unreadable']}.",
+        "",
+        "| Fact kind | Counted | Fired | Share | Fired without the coverage signal |",
+        "|---|---:|---:|---:|---:|",
     ]
     for k, v in sorted(obs["by_kind"].items()):
-        lines.append(f"| {k} | {v['counted']} | {v['fired']} | {_pct(v['fired'], v['counted'])} |")
+        w = wo["by_kind"].get(k, {"fired": 0})["fired"]
+        lines.append(f"| {k} | {v['counted']} | {v['fired']} | {_pct(v['fired'], v['counted'])} | {w} |")
     kinds_of_error = collections.Counter(r for _, _, r in p["annotation_errors"])
     lines += [
         "",
@@ -515,5 +543,96 @@ def render(profile: Mapping[str, Any], *, code_lines: Callable[[str], str], comm
     ]
     for c in sorted(CAUSES, key=lambda c: -p["by_cause"][c])[:5]:
         lines.append(f"- {LABELS[c]}: {p['by_cause'][c]} misses; `{code_lines(c)}`")
+    if notes:
+        lines += ["", "## Notes", ""] + [f"- {n}" for n in notes]
     lines += ["", "## Reproduce", "", "```"] + list(commands) + ["```", ""]
     return "\n".join(lines)
+
+
+# Where each cause arises: the file and a line of it that names the step (the line number is looked up, so it
+# follows the file). Paths are from the repository root.
+CODE_ANCHORS: dict[str, tuple[str, str]] = {
+    ABSENT: ("evals/generator/recordings.py", "def t07b_output"),
+    REJECTED: ("api/app/features/pipeline/extract.py", "kept, refused = provenance.check_items(clean, words)"),
+    STRUCK: ("api/app/features/pipeline/extract.py", "clean = [f for f in facts if not set(f.get"),
+    REPLACED: ("api/app/features/pipeline/service.py", "if not again_result.refused and (more_facts"),
+    COVERAGE_RETRY: ("api/app/features/pipeline/service.py", "if not again_result.refused and (more_facts"),
+    COPY: ("api/app/features/pipeline/service.py", "await repo.set_aside(conn"),
+    MERGED: ("api/app/features/pipeline/repo.py", "def _each_once"),
+    NOT_MATCHED: ("api/app/evals/live_score.py", "def match_facts"),
+}
+
+
+def code_location(cause: str, root: Path) -> str:
+    """`path:line` of the step where a cause arises, or `none` for a cause with no single place."""
+    if cause not in CODE_ANCHORS:
+        return "none: no single place in the code"
+    path, anchor = CODE_ANCHORS[cause]
+    for number, text in enumerate((root / path).read_text().splitlines(), start=1):
+        if anchor in text:
+            return f"{path}:{number}"
+    return f"{path}: (anchor not found)"
+
+
+def notes_for(run: Mapping[str, Any], expected: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Facts about the run worth reading beside the counts (counts only)."""
+    pages = run.get("detail", {}).values()
+    asked_twice = sum(1 for d in pages if len(d.get("answers") or []) >= 2)
+    same = sum(
+        1 for d in pages if len(d.get("answers") or []) >= 2 and d["answers"][0]["facts"] == d["answers"][1]["facts"]
+    )
+    repeated = 0
+    for d in pages:
+        cited = collections.defaultdict(set)
+        count: collections.Counter[tuple[str, str]] = collections.Counter()
+        answers = d.get("answers") or []
+        for f in answers[int(d.get("stood") or 0)]["facts"] if answers else []:
+            if f["status"] == "kept":
+                cited[(f["kind"], f["value"])].add(tuple(f["word_ids"]))
+                count[(f["kind"], f["value"])] += 1
+        repeated += sum(1 for k, n in count.items() if n > 1 and len(cited[k]) == 1)
+    return [
+        f"{asked_twice} of {len(run['detail'])} pages were asked twice (the coverage retry); on {same} of them the "
+        "second answer was the same as the first, so the retry changed nothing on the recordings.",
+        f"{repeated} groups of facts that the answer that stood lists more than once cite exactly the same words. "
+        "Storing keeps one of each (`repo.fact_key`, `repo._each_once`). The recordings cite the first run of words "
+        "holding a value for every repeat of it, so a live model that cites each occurrence's own words would not lose "
+        "them this way: the merged-as-duplicate count is an effect of how the recordings are written.",
+    ]
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    import argparse
+    import json
+
+    from app.core.packs import REPO, default_library
+    from app.evals.extraction_live import CODES, EVAL
+
+    parser = argparse.ArgumentParser(description="Write evals/miss-profile.md from a recorded run file.")
+    parser.add_argument("--run", type=Path, required=True, help="the file `app.evals.recorded_run` wrote")
+    parser.add_argument("--out", type=Path, default=REPO / "evals" / "miss-profile.md")
+    args = parser.parse_args(argv)
+    run = json.loads(args.run.read_text())
+    expected = json.loads((EVAL / "expected" / "facts.json").read_text())
+    rules = rules_from_pack(default_library().combine(*CODES))
+    commands = [
+        "make eval-data",
+        "git status --short    # must show nothing",
+        "cd api",
+        "poetry run python -m app.evals.recorded_run --out <a path outside the repo>/run.json   # needs the three "
+        "TEST_DATABASE_* scratch database URLs, see scripts/local_api_env.sh",
+        "poetry run python -m app.evals.miss_profile --run <a path outside the repo>/run.json",
+    ]
+    text = render(
+        build(run, expected, rules),
+        code_lines=lambda cause: code_location(cause, REPO),
+        commands=commands,
+        notes=notes_for(run, expected),
+    )
+    args.out.write_text(text)
+    print(f"wrote {args.out.name}: {len(text.splitlines())} lines")  # nothing from the run is printed
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
