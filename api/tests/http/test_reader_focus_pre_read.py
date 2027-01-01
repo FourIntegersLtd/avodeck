@@ -35,21 +35,12 @@ SECRETS = ("zz_secret_reason", "zz_secret_grade", "zz-model", "zz-prompt", "w7",
 
 def _versions(admin: psycopg.Connection, w: dict[str, Any], n: int) -> tuple[uuid.UUID, uuid.UUID]:
     """The page's current picture and words, as the pipeline records them."""
-    page, case = w["pages"][n], w["case"]
+    source = version_page(admin, w["case"], w["pages"][n])
     found = admin.execute(
-        "select s.id, t.id from app.page_source_versions s join app.page_text_versions t on t.source_version_id = s.id"
-        " where s.page_id = %s and s.superseded_at is null and t.superseded_at is null",
-        (page,),
+        "select id from app.page_text_versions where source_version_id = %s and superseded_at is null", (source,)
     ).fetchone()
-    if found:
-        return found[0], found[1]
-    source, text = version_page(admin, case, page), uuid.uuid4()
-    admin.execute(
-        "insert into app.page_text_versions (id, case_id, page_id, source_version_id, words_fingerprint, word_count,"
-        " source_event) values (%s, %s, %s, %s, %s, 1, %s)",
-        (text, case, page, source, bytes(32), f"zz:{text}"),
-    )
-    return source, text
+    assert found is not None
+    return source, found[0]
 
 
 def _owe(

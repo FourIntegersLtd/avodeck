@@ -358,9 +358,7 @@ def with_wording_check(reads: Reads, storage: CaseFileStorage) -> None:
     configure(ReportServices(crypto=CRYPTO, storage=storage, reads=reads, kit=AiKit(cell(), Quiet())))
 
 
-async def test_the_first_check_after_a_build_makes_no_draft(
-    case: Case, reads: Reads, storage: CaseFileStorage
-) -> None:
+async def test_the_first_check_after_a_build_makes_no_draft(case: Case, reads: Reads, storage: CaseFileStorage) -> None:
     """A report cannot be signed without the wording check, so the build already says the software checks it: the
     check itself changes nothing that is printed."""
     with_wording_check(reads, storage)
@@ -611,7 +609,11 @@ async def test_finding_what_a_check_read_opens_only_the_experts_sections_of_the_
     counting = Counting()
     async with case.worker_db.job(case.world.case) as conn:
         assert await report_checks.read_by_a_check(
-            conn, case.world.case, pack, counting, wanted  # type: ignore[arg-type]
+            conn,
+            case.world.case,
+            pack,
+            counting,
+            wanted,  # type: ignore[arg-type]
         )
     assert len(counting.opened) == len(newest)
 

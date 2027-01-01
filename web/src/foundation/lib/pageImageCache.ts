@@ -14,12 +14,15 @@ export const KEEP_PAGES = 6;
 interface Kept {
   url: Promise<string>;
   made?: string; // set once the picture has arrived
+  version?: string; // which version of the picture it is (its ETag)
 }
 
 const kept = new Map<string, Kept>();
 
-async function fetchPage(caseId: string, pageNo: number): Promise<string> {
-  const blob = await unwrap(api.GET("/v1/cases/{case_id}/pages/{page_no}/image", { params: { path: { case_id: caseId, page_no: pageNo } }, parseAs: "blob" }));
+async function fetchPage(caseId: string, pageNo: number, noteVersion: (version: string | undefined) => void): Promise<string> {
+  const answer = api.GET("/v1/cases/{case_id}/pages/{page_no}/image", { params: { path: { case_id: caseId, page_no: pageNo } }, parseAs: "blob" });
+  const blob = await unwrap(answer);
+  noteVersion((await answer).response.headers.get("etag")?.replace(/"/g, ""));
   return URL.createObjectURL(blob as Blob);
 }
 
@@ -37,11 +40,13 @@ export function pageImage(caseId: string, pageNo: number): Promise<string> {
     kept.set(key, seen); // the most recently used goes last
     return seen.url;
   }
-  const page: Kept = { url: fetchPage(caseId, pageNo) };
+  let version: string | undefined;
+  const page: Kept = { url: fetchPage(caseId, pageNo, (v) => (version = v)) };
   kept.set(key, page);
   page.url.then(
     (made) => {
       page.made = made;
+      page.version = version;
     },
     () => {
       if (kept.get(key) === page) kept.delete(key);
@@ -58,6 +63,11 @@ export function pageImage(caseId: string, pageNo: number): Promise<string> {
 /** The object URL of a page already fetched, at once (so a page seen before opens without an empty frame). */
 export function peekPage(caseId: string, pageNo: number): string | null {
   return kept.get(`${caseId}/${pageNo}`)?.made ?? null;
+}
+
+/** Which version of the page's picture is the kept one (what a read of it names); null when none is kept. */
+export function pageVersion(caseId: string, pageNo: number): string | null {
+  return kept.get(`${caseId}/${pageNo}`)?.version ?? null;
 }
 
 /** Releases every kept page (leaving the case, or a test). */
