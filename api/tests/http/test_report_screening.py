@@ -22,6 +22,7 @@ from psycopg.types.json import Jsonb
 from app.core.db import Database
 from app.core.packs import AiScreening, MergedPack, default_library
 from app.core.storage import CaseFileStorage
+from app.features.pipeline.focus_read_repo import CANNOT_ASSESS, SCREENING_FAILED
 from app.features.report.screening_appendix import appendix_lines
 from app.features.report.words import long_date
 from tests.fixtures.report.focus import add_core, confirm_focus, draw_sample, score_none_pile
@@ -218,6 +219,10 @@ def PAGE_NOS(screen: Screen) -> dict[uuid.UUID, int]:  # noqa: N802
     return {page: n for n, page in enumerate(screen.w.pages, start=1)}
 
 
+def mark_read(screen: Screen, reads: Reads, no: int) -> None:
+    reads.rows.add((screen.w.case, screen.page(no), no, screen.w.expert))
+
+
 def rows_of(found: list[str]) -> list[str]:
     return [line for line in found if line.startswith("Page ")]
 
@@ -316,6 +321,59 @@ async def test_it_says_when_the_list_was_not_complete(
     assert INCOMPLETE in await lines(client_for, worker_db, screen.w)
 
 
+@pytest.mark.usefixtures("obligations_on")
+async def test_a_page_read_but_not_in_its_present_picture_is_not_called_unread(
+    client_for: ClientFor, worker_db: Database, screen: Screen
+) -> None:
+    """A read from before pictures had versions, or from the words alone, names no picture."""
+    screen.owe(1, "core", "period")  # page 1 is in the read log, with no read of this picture
+
+    assert rows_of(await lines(client_for, worker_db, screen.w)) == [
+        "Page 1: I have read it, but there is no record that I read the picture it has now."
+    ]
+
+
+@pytest.mark.usefixtures("obligations_on")
+async def test_an_obligation_carried_to_a_new_picture_says_so(
+    client_for: ClientFor, admin: psycopg.Connection, worker_db: Database, screen: Screen
+) -> None:
+    old = screen.owe(3, "core", "period")
+    admin.execute("update app.page_text_versions set superseded_at = now() where id = %s", (screen.texts.pop(3),))
+    admin.execute("update app.page_source_versions set superseded_at = now() where id = %s", (screen.sources.pop(3),))
+    new = screen.owe(3, "core", "period")
+    admin.execute(
+        "insert into app.page_review_obligation_transfers (case_id, from_obligation_id, to_obligation_id, kind)"
+        " values (%s, %s, %s, 'carried_to_new_version')",
+        (screen.w.case, old, new),
+    )
+    admin.execute(
+        "insert into app.page_review_dispositions (obligation_id, case_id, kind) values (%s, %s, 'transferred')",
+        (old, screen.w.case),
+    )
+
+    assert rows_of(await lines(client_for, worker_db, screen.w)) == [
+        "Page 3: the page has a new picture, so the new picture had to be read.",
+        "Page 3: I have not read it yet.",
+    ]
+
+
+@pytest.mark.usefixtures("obligations_on")
+@pytest.mark.parametrize(
+    ("label", "why"),
+    [
+        (SCREENING_FAILED, "the screening gave no answer for an entry on it"),
+        (CANNOT_ASSESS, "the screening could not tell whether an entry on it is linked to an issue"),
+    ],
+)
+async def test_a_page_the_screening_gave_no_grade_for_says_which(
+    client_for: ClientFor, worker_db: Database, screen: Screen, label: str, why: str
+) -> None:
+    screen.owe(2, "processing_exception", label)
+    at = screen.read(2)
+
+    assert rows_of(await lines(client_for, worker_db, screen.w)) == [f"Page 2: {why}. Read on {at}."]
+
+
 # may, earlier screening, clear share --------------------------------------------------------------------------------
 
 
@@ -335,21 +393,86 @@ async def test_a_may_page_not_opened_is_listed_by_number_and_a_read_one_is_not(
 
 
 @pytest.mark.usefixtures("obligations_on")
+@pytest.mark.parametrize("finished", [True, False], ids=["finished", "abandoned"])
 async def test_a_clear_page_an_earlier_run_flagged_and_the_final_one_did_not_is_listed(
     client_for: ClientFor,
     worker_db: Database,
     screen: Screen,
+    reads: Reads,
+    finished: bool,
 ) -> None:
-    first = screen.run()
+    """Whether the earlier run finished or was given up: the expert was shown what it said."""
+    first = screen.run(finished=finished)
     entry = screen.grade(first, 3, "clear")
     kept = screen.grade(first, 2, "clear")
     second = screen.run()
     screen.grade(second, 3, "none", entry)
     screen.grade(second, 2, "clear", kept)
+    mark_read(screen, reads, 3)
 
     found = await lines(client_for, worker_db, screen.w)
 
     assert EARLIER.format("3") in found
+
+
+@pytest.mark.usefixtures("obligations_on")
+async def test_before_serving_an_unread_page_is_not_said_to_have_been_flagged_earlier(
+    client_for: ClientFor, worker_db: Database, screen: Screen
+) -> None:
+    """The draft can be read before the page is, so it does not give the page's grade (rule 3)."""
+    entry = screen.grade(screen.run(), 3, "clear")
+    screen.grade(screen.run(), 3, "none", entry)
+
+    draft = await lines(client_for, worker_db, screen.w)
+    async with worker_db.job(screen.w.case) as conn:
+        served = await appendix_lines(
+            conn, screen.w.case, screen.pack, page_nos=PAGE_NOS(screen), seen=set(), by_issue=True
+        )
+
+    assert not any("earlier screening" in line for line in draft)
+    assert EARLIER.format("3") in served
+
+
+@pytest.mark.usefixtures("obligations_on")
+async def test_with_one_screening_nothing_is_said_of_an_earlier_one(
+    client_for: ClientFor, admin: psycopg.Connection, worker_db: Database, screen: Screen
+) -> None:
+    """The page's words were read again and no screening has looked at them since."""
+    screen.grade(screen.run(), 2, "clear")
+    admin.execute("update app.page_text_versions set superseded_at = now() where id = %s", (screen.texts[2],))
+
+    assert not any("earlier screening" in line for line in await lines(client_for, worker_db, screen.w))
+
+
+@pytest.mark.usefixtures("obligations_on")
+async def test_only_the_final_focus_version_is_counted(
+    client_for: ClientFor, worker_db: Database, screen: Screen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Answers about issues since confirmed again are not today's answers, for an entry not asked about again too."""
+    threshold(monkeypatch, 0.4)
+    old = screen.run()
+    screen.grade(old, 3, "may")
+    screen.grade(old, 1, "none")
+    again = screen.entry(2)
+    second_issue(screen)
+    screen.grade(screen.run(), 2, "clear", again)
+
+    async with worker_db.job(screen.w.case) as conn:
+        found = await appendix_lines(conn, screen.w.case, screen.pack, page_nos=PAGE_NOS(screen), seen=set())
+
+    assert not any("did not open" in line for line in found)
+    assert any("marked 1 of the 1 entries" in line for line in found)
+
+
+@pytest.mark.usefixtures("obligations_on")
+async def test_a_may_page_set_aside_is_not_listed(
+    client_for: ClientFor, admin: psycopg.Connection, worker_db: Database, screen: Screen
+) -> None:
+    run = screen.run()
+    screen.grade(run, 3, "may")
+    admin.execute("update app.pages set quarantined = true where id = %s", (screen.page(3),))
+
+    assert not any("did not open" in line for line in await lines(client_for, worker_db, screen.w))
 
 
 @pytest.mark.usefixtures("obligations_on")
@@ -452,7 +575,7 @@ async def test_a_served_versions_appendix_is_stored_and_never_changes(
     screen.owe(1, "core", "period")
     screen.read(1)
     run = screen.run()
-    entry = screen.grade(run, 3, "may")
+    entry = grade_issues(screen, run, 3, {screen.issue(): "may"})
     version_id = screen._one("select id from app.focus_versions where case_id = %s", w.case)
     draw_sample(admin, w.case, version_id, w.expert, ["not_relevant"], entries=[entry])
     await build_now(client_for, worker_db, w)
@@ -473,7 +596,9 @@ async def test_a_served_versions_appendix_is_stored_and_never_changes(
     assert served.status_code == 200, served.text
     sealed = await stored()
     assert sealed is not None and ROWS_HEAD in sealed
+    assert "Possibly linked to issue 1, and not opened: pages 3." in sealed
     before = await appendix(client_for, w)
+    assert not any("linked to issue 1" in line for line in before), "the files the expert signs name no issue"
 
     later = screen.run()
     screen.grade(later, 2, "clear")
@@ -541,3 +666,30 @@ async def test_with_the_flag_off_the_final_check_has_no_screening(
     await build_now(client_for, worker_db, screen.w)
 
     assert "screening" not in await check_now(client_for, worker_db, screen.w)
+
+
+async def test_may_pages_the_pack_requires_are_not_said_to_be_optional(
+    client_for: ClientFor, worker_db: Database, screen: Screen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where `may` has to be read, its pages are among those still to read, and the screen's "You can still sign" is
+    not said of them."""
+    monkeypatch.setenv("FOCUS_OBLIGATIONS", "true")
+    monkeypatch.setattr(MergedPack, "ai_screening", lambda self: AiScreening(("clear", "may"), None))
+    screen.grade(screen.run(), 3, "may")
+    await build_now(client_for, worker_db, screen.w)
+
+    assert (await check_now(client_for, worker_db, screen.w))["screening"] == {"may_pages": []}
+
+
+async def test_only_the_named_expert_is_told_what_they_did_not_open(
+    client_for: ClientFor, worker_db: Database, screen: Screen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nobody else can see which pages the expert opened, so anyone else would be given a wrong count."""
+    monkeypatch.setenv("FOCUS_OBLIGATIONS", "true")
+    screen.grade(screen.run(), 3, "may")
+    await build_now(client_for, worker_db, screen.w)
+    assert "screening" in await check_now(client_for, worker_db, screen.w)
+
+    other = await (await client_for(screen.w.co_expert)).get(screen.w.url("report/final-check/latest"))
+
+    assert other.status_code == 200 and "screening" not in other.json()
