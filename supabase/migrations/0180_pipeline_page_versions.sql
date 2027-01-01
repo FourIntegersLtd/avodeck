@@ -82,11 +82,11 @@ grant select on app.page_source_versions, app.page_text_versions to app_api, app
 grant insert, update (superseded_at) on app.page_source_versions, app.page_text_versions to app_worker;
 
 create policy page_source_versions_view on app.page_source_versions for select to app_api
-  using (case_id in (select app.accessible_case_ids('case.view')));
+  using (case_id in (select app.accessible_case_ids('case.view_content')));
 create policy page_source_versions_job on app.page_source_versions to app_worker
   using (case_id = app.current_job_case_id()) with check (case_id = app.current_job_case_id());
 create policy page_text_versions_view on app.page_text_versions for select to app_api
-  using (case_id in (select app.accessible_case_ids('case.view')));
+  using (case_id in (select app.accessible_case_ids('case.view_content')));
 create policy page_text_versions_job on app.page_text_versions to app_worker
   using (case_id = app.current_job_case_id()) with check (case_id = app.current_job_case_id());
 

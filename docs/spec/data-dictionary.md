@@ -1584,5 +1584,6 @@ Switching it off deletes nothing: confirmed focus versions, scores and spot chec
 |---|---|
 | initialised_at | When every page first had a picture version |
 | reconciled_at | When the obligations were last complete; empty means not |
+| reconciled_job_id | The job that completed them, if any. That job ends just after, and its own end does not put the ledger in doubt; the end of any other run does. A job that starts again takes its name off first |
 | pages_total / pages_versioned / pages_reconciled | How many pages, and how many are done |
 | updated_at | When this last changed |
