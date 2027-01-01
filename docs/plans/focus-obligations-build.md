@@ -40,7 +40,7 @@ Statuses: not started, running, in review, merged, blocked.
 
 | Package | Branch | Owner | Needs | Status |
 |---|---|---|---|---|
-| P1a page versions and obligation tables | `slice/a-page-versions` | pipeline-owner, foundation-owner for the named files | none | running (cloud session started 2027-01-01) |
+| P1a page versions and obligation tables | `slice/a-page-versions` | pipeline-owner, foundation-owner for the named files | none | in review (PR #510) |
 | P2a screening measurement | `slice/a-focus-marks` | pipeline-owner | none | merged (PR #504, `21875331`) |
 | P1b version-bound reads | `slice/b-version-reads` | reader-owner | P1a (stacked) | running (cloud session started 2027-01-01) |
 | P1c obligations contract and blind-read gate | `slice/0-obligations-contract` | foundation-owner | P1b | running (cloud session started 2027-01-01) |
@@ -151,6 +151,7 @@ P1c and P1d follow P1b in order, because each changes a table or contract the ne
 - **Benchmark:** one paid live run on the synthetic bundle, Sonnet then Haiku, N = 1, 3, 5, 10, measuring latency, output tokens with thinking configured, the accepted output cap, the in-region token-count call and 429 behaviour. Needs an explicit yes. Only the production limiter values and the cap depend on it.
 - **Production limiter and cap values** after the benchmark.
 - **Switching `FOCUS_OBLIGATIONS` on** in a cell, and the stage 6 removal PR.
+- **Merging the final PR to main:** approved by the founder on 2027-01-01. The main parent merges it once every package but P6a is in and every check passes. This approval does not cover the benchmark, the flag or P6a.
 
 Decisions already taken by the founder and not to be reopened: no cap on issues per case; straightening is a new picture; `clear_share_warning` and `may` are never shown before the read.
 
