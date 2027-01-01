@@ -344,10 +344,3 @@ async def test_pre_migration_legacy_read_does_not_satisfy_a_post_migration_oblig
     made = await owe(w, page, uuid.UUID(str(version)))
     async with w.job() as conn:
         assert await review_obligations.open_on_version(conn, w.case_id, uuid.UUID(str(version))) == [made]
-
-
-async def test_the_flag_is_off_by_default_and_read_nowhere_else() -> None:
-    from app.core.config import focus_obligations_on
-
-    assert focus_obligations_on({}) is False
-    assert focus_obligations_on({"FOCUS_OBLIGATIONS": "true"}) is True

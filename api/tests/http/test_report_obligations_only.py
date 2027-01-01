@@ -14,7 +14,7 @@ import pytest
 
 from tests.fixtures.report.focus import add_core, confirm_focus, draw_sample
 from tests.fixtures.report.world import Reads, World
-from tests.http.test_report_focus_second_pass import code, unsigned
+from tests.http.test_report_focus_second_pass import code, flag, unsigned  # noqa: F401
 from tests.http.test_report_obligations import (  # noqa: F401
     KEY,
     NOT_RECONCILED,
@@ -24,8 +24,8 @@ from tests.http.test_report_obligations import (  # noqa: F401
     checked,
     combo,
     failures,
-    flag,
     found,
+    latest,
     ledger,
     owe,
     read_version,
@@ -53,7 +53,10 @@ def no_flag(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> 
 
 
 async def test_an_open_obligation_blocks_signing(
-    client_for: ClientFor, admin: psycopg.Connection, ready: World, steps: Steps  # noqa: F811
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,  # noqa: F811
+    steps: Steps,  # noqa: F811
 ) -> None:
     ledger(admin, ready)
     owe(admin, ready, ready.pages[2])
@@ -85,7 +88,10 @@ async def test_a_case_that_is_not_reconciled_blocks_signing_as_still_checking(
 
 
 async def test_a_case_with_every_obligation_satisfied_signs(
-    client_for: ClientFor, admin: psycopg.Connection, ready: World, steps: Steps  # noqa: F811
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,  # noqa: F811
+    steps: Steps,  # noqa: F811
 ) -> None:
     ledger(admin, ready)
     owe(admin, ready, ready.pages[0])
@@ -99,7 +105,10 @@ async def test_a_case_with_every_obligation_satisfied_signs(
 
 @pytest.mark.usefixtures("flag")
 async def test_a_focused_report_is_decided_by_the_obligations_alone(
-    admin: psycopg.Connection, ready: World, reads: Reads, steps: Steps  # noqa: F811
+    admin: psycopg.Connection,
+    ready: World,  # noqa: F811
+    reads: Reads,  # noqa: F811
+    steps: Steps,  # noqa: F811
 ) -> None:
     """An entry the old rules called core, with no obligation, blocks nothing: the pipeline writes what is owed."""
     ledger(admin, ready)
@@ -111,3 +120,24 @@ async def test_a_focused_report_is_decided_by_the_obligations_alone(
     keys = {r["key"] for r in run["results"]}
     assert KEY in keys and "core_read_in_full" not in keys
     assert found(run)["outcome"] == "passed"  # type: ignore[index]
+
+
+async def test_a_stored_run_holding_a_check_that_is_gone_is_out_of_date_and_does_not_show_it(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,  # noqa: F811
+    steps: Steps,  # noqa: F811
+) -> None:
+    """A run stored before the old coverage check was removed: the screen has no words for its row."""
+    ledger(admin, ready)
+    await checked(steps)
+    admin.execute(
+        "insert into app.final_check_runs select (jsonb_populate_record(r, jsonb_build_object('id',"
+        " gen_random_uuid(), 'created_at', now(), 'results', r.results || jsonb_build_array(jsonb_build_object("
+        " 'key', 'zz_retired', 'source', 'core', 'outcome', 'passed', 'count', 0, 'fix', null, 'fixes',"
+        " jsonb_build_array()))))).* from app.final_check_runs r where r.case_id = %s",
+        (ready.case,),
+    )
+    run = await latest(client_for, ready)
+    assert run["current"] is False
+    assert "zz_retired" not in {r["key"] for r in [*run["results"], *run["passed_checks"]]}

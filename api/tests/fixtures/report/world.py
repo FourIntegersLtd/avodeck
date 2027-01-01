@@ -272,6 +272,12 @@ async def make_ready(
     pack = default_library().combine(*w.combo.codes)
     if read_all:
         reads.rows.add((w.case, w.pages[2], 3, w.expert))
+    # The pipeline has reconciled the case: signing needs its list of the pages still to read to be complete.
+    admin.execute(
+        "insert into app.case_review_ledgers (case_id, initialised_at, reconciled_at, pages_total, pages_versioned,"
+        " pages_reconciled) values (%s, now(), now(), 3, 3, 3)",
+        (w.case,),
+    )
     admin.execute(
         "insert into app.experts (person_id, registration_body, registration_number) values (%s, 'zz_body', 'ZZ123')"
         " on conflict (person_id) do update set registration_body = 'zz_body', registration_number = 'ZZ123'",

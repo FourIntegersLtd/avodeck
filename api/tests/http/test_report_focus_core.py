@@ -1,16 +1,10 @@
-"""Slice F: the must-read core and the larger spot check at the final check and at signing (decision 0048).
+"""Slice F: what the final check asks of a focused review besides the appendix (decision 0048), now that the review
+obligations say what must be read.
 
-- `core_read_in_full`: every must-read entry, and every entry the sort never reached, is on a page the named expert has
-  read. One unread entry fails the final check, and signing is refused (409 `final_check_failed`, or
-  `final_check_needed` when it changed since the check). The result says how many of how many were read and links to at
-  most 50 pages.
-- A page whose entries could not be listed has no entry to be in the core, so it has to be read as well.
-- A version sorted before the core existed, one with no period set by the expert, or one being sorted now, never
-  passes: the result says which.
-- Only a read recorded in this case counts, also when another case has the same records.
-- `spot_check_done`: a finished check of the old size does not satisfy it, and is still reported.
-- A search that failed does not hold signing up; the appendix states it.
-- Who may sign, and the recent second factor, are as they were (rules 9 and 10).
+- `obligations_read` never passes while the sort is running or after it failed, nor for a version with no searches on
+  record or no must-read period set by the expert.
+- An entry the sort never reached is on a page the named expert has read, pages set aside left out.
+- `spot_check_done` and the appendix: as decision 0048 has them.
 """
 
 from __future__ import annotations
@@ -58,6 +52,7 @@ from tests.http.test_report_focus_second_pass import (  # noqa: F401
     worker_db,
     world,
 )
+from tests.http.test_report_obligations import owe, read_version
 from tests.repository.test_pipeline_record_entries import add_entry
 from tests.support.ai import cell
 from tests.support.db import ClientFor
@@ -66,7 +61,7 @@ from tests.support.seed import Seed
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("flag")]
 
-KEY = "core_read_in_full"
+KEY = "obligations_read"
 Steps = dict[str, Callable[[], Any]]
 
 
@@ -98,99 +93,36 @@ async def sign(client_for: ClientFor, w: World) -> Any:
     return await (await client_for(w.expert)).post(w.url("report/sign"), json=SIGN)
 
 
-async def test_one_unread_must_read_entry_fails_the_check_and_signing_until_its_page_is_read(
-    client_for: ClientFor,
+async def test_an_entry_never_sorted_on_a_page_set_aside_is_not_one_to_read(
     admin: psycopg.Connection,
     ready: World,
-    reads: Reads,  # noqa: F811
     steps: Steps,  # noqa: F811
 ) -> None:
     version = confirm_focus(admin, ready.case, ready.expert)
     draw_sample(admin, ready.case, version, ready.expert, [])
-    add_core(admin, ready.case, version, ready.pages[0])
-    add_core(admin, ready.case, version, ready.pages[2], reason="undated")
-    await steps["build"]()
-    run = await steps["check"]()
-
-    assert failures(run) == {KEY}
-    found = result(run, KEY)
-    assert (found["checked"], found["total"], found["unit"]) == (1, 2, "entry")
-    assert found["fix"] == {"screen": "S09", "item": "3"} and found["fixes"] == [found["fix"]]
-    assert "code" not in found or found["code"] is None
-    refused = await sign(client_for, ready)
-    assert refused.status_code == 409 and code(refused) == "final_check_failed", refused.text
-    assert unsigned(admin, ready)
-
-    reads.rows.add((ready.case, ready.pages[2], 3, ready.expert))
-    await steps["build"]()
-    run = await steps["check"]()
-    assert run["passed"] is True, failures(run)
-    assert (await sign(client_for, ready)).status_code == 200
-
-
-async def test_signing_looks_at_the_must_read_entries_again(
-    client_for: ClientFor,
-    admin: psycopg.Connection,
-    ready: World,
-    steps: Steps,  # noqa: F811
-) -> None:
-    """The check passed, then a finished sort left a must-read entry the expert has not read."""
-    version = confirm_focus(admin, ready.case, ready.expert)
-    draw_sample(admin, ready.case, version, ready.expert, [])
-    await steps["build"]()
-    assert (await steps["check"]())["passed"] is True
-    add_core(admin, ready.case, version, ready.pages[2])
-
-    refused = await sign(client_for, ready)
-    assert refused.status_code == 409 and code(refused) == "final_check_needed", refused.text
-    assert unsigned(admin, ready)
-
-
-async def test_someone_elses_reading_does_not_count(
-    admin: psycopg.Connection,
-    ready: World,
-    reads: Reads,  # noqa: F811
-    steps: Steps,  # noqa: F811
-) -> None:
-    version = confirm_focus(admin, ready.case, ready.expert)
-    add_core(admin, ready.case, version, ready.pages[2])
-    for person in (ready.co_expert, ready.assistant):
-        reads.rows.add((ready.case, ready.pages[2], 3, person))
-    await steps["build"]()
-    assert KEY in failures(await steps["check"]())
-
-
-async def test_a_must_read_entry_on_a_page_set_aside_is_not_one_to_read(
-    admin: psycopg.Connection,
-    ready: World,
-    steps: Steps,  # noqa: F811
-) -> None:
-    version = confirm_focus(admin, ready.case, ready.expert)
-    add_core(admin, ready.case, version, ready.pages[2])
+    add_entry(admin, ready.case, ready.pages[2], 1)
     admin.execute("update app.pages set quarantined = true where id = %s", (ready.pages[2],))
     await steps["build"]()
-    found = result(await steps["check"](), KEY)
-    assert found["outcome"] == "passed" and (found["checked"], found["total"]) == (0, 0)
+    assert result(await steps["check"](), KEY)["outcome"] == "passed"
 
 
-async def test_the_result_links_to_at_most_fifty_and_gives_the_true_total(
+async def test_the_result_links_to_at_most_fifty_and_gives_the_true_count(
     seed: Seed,
     admin: psycopg.Connection,
     ready: World,
     steps: Steps,  # noqa: F811
 ) -> None:
-    version = confirm_focus(admin, ready.case, ready.expert)
+    confirm_focus(admin, ready.case, ready.expert)
     for n in range(4, 4 + MAX_FIXES + 5):
         page = seed.page(ready.case, ready.document, n)
-        add_core(admin, ready.case, version, page, 1)
-        add_core(admin, ready.case, version, page, 2)  # two entries on one page: one place to go, two entries unread
+        owe(admin, ready, page)
     await steps["build"]()
     found = result(await steps["check"](), KEY)
     assert len(found["fixes"]) == MAX_FIXES == 50
-    assert (found["checked"], found["total"]) == (0, 2 * (MAX_FIXES + 5))
+    assert found["count"] == MAX_FIXES + 5
 
 
-async def test_a_version_sorted_before_the_core_existed_asks_for_the_records_to_be_sorted_again(
+async def test_a_version_sorted_before_searches_were_recorded_asks_for_the_records_to_be_sorted_again(
     client_for: ClientFor,
     admin: psycopg.Connection,
     ready: World,
@@ -296,14 +228,14 @@ async def test_a_finished_check_of_the_old_size_does_not_satisfy_the_new_one_and
     assert "I marked 1 as relevant and 4 as not relevant." in " ".join(await scope_text(client_for, ready))
 
 
-async def test_an_entry_the_sort_never_reached_has_to_be_read_like_a_must_read_one(
+async def test_an_entry_the_sort_never_reached_has_to_be_read(
     client_for: ClientFor,
     admin: psycopg.Connection,
     ready: World,
     reads: Reads,  # noqa: F811
     steps: Steps,  # noqa: F811
 ) -> None:
-    """An entry made after the sort (unread pages tried again) is in no pile and no core: nothing else would show it."""
+    """An entry made after the sort (unread pages tried again) is in no pile, and no screening has looked at it."""
     version = confirm_focus(admin, ready.case, ready.expert)
     pile = score_none_pile(admin, ready.case, version, ready.pages[0], 1)
     draw_sample(admin, ready.case, version, ready.expert, ["not_relevant"], entries=pile)
@@ -311,7 +243,6 @@ async def test_an_entry_the_sort_never_reached_has_to_be_read_like_a_must_read_o
     await steps["build"]()
     run = await steps["check"]()
     assert failures(run) == {KEY}
-    assert (result(run, KEY)["checked"], result(run, KEY)["total"]) == (0, 1)
     assert result(run, KEY)["fix"] == {"screen": "S09", "item": "3"}
     assert "Entries that were not sorted, so no search looked at them: 1. I marked 0 of them as read." in " ".join(
         await scope_text(client_for, ready)
@@ -325,60 +256,30 @@ async def test_a_page_whose_entries_could_not_be_listed_has_to_be_read(
     client_for: ClientFor,
     admin: psycopg.Connection,
     ready: World,
-    reads: Reads,  # noqa: F811
     steps: Steps,  # noqa: F811
 ) -> None:
-    """It has no entry, so it is in no pile and no core, and it may hold something inside the must-read dates."""
+    """The pipeline owes it as a page whose reading did not finish; the appendix says why it was not searched."""
     version = confirm_focus(admin, ready.case, ready.expert)
     draw_sample(admin, ready.case, version, ready.expert, [])
-    add_core(admin, ready.case, version, ready.pages[0])
     add_unlisted(admin, ready.pages[2])
-    for person in (ready.co_expert, ready.assistant):  # someone else's reading does not count
-        reads.rows.add((ready.case, ready.pages[2], 3, person))
+    owe(admin, ready, ready.pages[2], origin="processing_exception")
     await steps["build"]()
     run = await steps["check"]()
-    found = result(run, KEY)
     assert failures(run) == {KEY}
-    assert found["code"] == "pages_unlisted"
-    assert found["fixes"] == [{"screen": "S09", "item": "3"}] and found["count"] == 1
-    assert found.get("checked") is None and found.get("total") is None  # every entry is read: "1 of 1" would mislead
+    assert result(run, KEY)["fixes"] == [{"screen": "S09", "item": "3"}]
     refused = await sign(client_for, ready)
     assert refused.status_code == 409 and code(refused) == "final_check_failed", refused.text
     assert unsigned(admin, ready)
 
-    reads.rows.add((ready.case, ready.pages[2], 3, ready.expert))
+    read_version(admin, ready, ready.pages[2], ready.expert)
     await steps["build"]()
     run = await steps["check"]()
     assert run["passed"] is True, failures(run)
-    assert (result(run, KEY)["checked"], result(run, KEY)["total"]) == (1, 1)
     assert any("could not be listed by computer" in line for line in await scope_text(client_for, ready))
     assert (await sign(client_for, ready)).status_code == 200
 
 
-async def test_pages_that_could_not_be_listed_are_linked_in_order_with_the_unread_entries(
-    seed: Seed,
-    admin: psycopg.Connection,
-    ready: World,
-    steps: Steps,  # noqa: F811
-) -> None:
-    version = confirm_focus(admin, ready.case, ready.expert)
-    add_unlisted(admin, ready.pages[2])
-    add_core(admin, ready.case, version, seed.page(ready.case, ready.document, 4))
-    both = seed.page(ready.case, ready.document, 5)  # an entry the expert must read, on a page that then failed
-    add_core(admin, ready.case, version, both)
-    add_unlisted(admin, both)
-    gone = seed.page(ready.case, ready.document, 6)
-    add_unlisted(admin, gone)
-    admin.execute("update app.pages set quarantined = true where id = %s", (gone,))
-    await steps["build"]()
-    found = result(await steps["check"](), KEY)
-    assert [f["item"] for f in found["fixes"]] == ["3", "4", "5"]
-    assert (found["checked"], found["total"], found["unit"], found["code"]) == (0, 2, "entry", "pages_unlisted")
-
-
-@pytest.mark.parametrize("kind", ["must_read_entry", "page_not_listed"])
-async def test_reading_the_same_page_in_another_case_does_not_count(
-    kind: str,
+async def test_reading_the_same_page_in_another_case_does_not_count_for_an_entry_never_sorted(
     seed: Seed,
     admin: psycopg.Connection,
     ready: World,
@@ -401,10 +302,8 @@ async def test_reading_the_same_page_in_another_case_does_not_count(
         )
 
     version = confirm_focus(admin, ready.case, ready.expert)
-    if kind == "must_read_entry":
-        add_core(admin, ready.case, version, ready.pages[2])
-    else:
-        add_unlisted(admin, ready.pages[2])
+    draw_sample(admin, ready.case, version, ready.expert, [])
+    add_entry(admin, ready.case, ready.pages[2], 1)
     read(other, ready.pages[2])
     await steps["build"]()
     found = result(await steps["check"](), KEY)

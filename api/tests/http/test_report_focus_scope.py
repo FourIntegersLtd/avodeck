@@ -255,7 +255,7 @@ async def test_a_confirmed_focus_replaces_all_pages_read_in_its_place_and_an_unr
     run = await check_now(client_for, worker_db, world)
 
     swapped = (
-        CORE_WITHOUT_READ[:6] + ["core_read_in_full", "review_scope_stated", "spot_check_done"] + CORE_WITHOUT_READ[6:]
+        CORE_WITHOUT_READ[:6] + ["review_scope_stated", "spot_check_done", "obligations_read"] + CORE_WITHOUT_READ[6:]
     )
     assert keys(run) == swapped
     assert failed(run) == {}
