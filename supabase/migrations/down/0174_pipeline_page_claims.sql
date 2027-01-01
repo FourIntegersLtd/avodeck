@@ -7,5 +7,9 @@ alter table app.pages
 
 alter table app.case_processing drop column date_anchor;
 
+drop function app.close_bundle_siblings();
+drop function app.reopen_bundle_siblings();
+alter table app.case_processing drop column reopened_with_bundle;
+
 reset lock_timeout;
 reset role;

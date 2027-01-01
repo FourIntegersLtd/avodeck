@@ -22,7 +22,7 @@ from app.core.contracts.page_states import lock_if_progressive
 from app.core.contracts.pipeline import PROCESS_BUNDLE
 from app.core.contracts.served import cited_in_served_sql
 from app.core.crypto import CaseCrypto, key_provider_from_env
-from app.features.pipeline import gaps, verification_log
+from app.features.pipeline import gaps, page_states_repo, verification_log
 from app.features.pipeline.batches import BatchScope, PlannedBatch
 
 # A page is set aside as a copy only when the expert has confirmed it (PV-09), and a page a later page replaced is
@@ -581,7 +581,13 @@ async def set_image(
 
 async def mark_lost(conn: AsyncConnection, page_id: uuid.UUID) -> None:
     """A page no parser child could cut or draw: listed as unreadable, image still unset so a later run cuts it."""
-    await conn.execute("update app.pages set unreadable = true where id = %s", (page_id,))
+    cur = await conn.execute(
+        "update app.pages set unreadable = true where id = %s returning state, text_source is null", (page_id,)
+    )
+    row = await cur.fetchone()
+    # read again and not drawn: it has no words to be extracted, so it must not look done or still waiting
+    if row is not None and row[1] and row[0] in ("words_available", "extracted", "checked"):
+        await page_states_repo.walk(conn, {page_id: ("failed", "ocr_failed")})
 
 
 _IN_RANGE = (
@@ -3355,6 +3361,25 @@ async def renew_pages(conn: AsyncConnection, page_ids: Sequence[uuid.UUID], job_
         "update app.pages set extract_claimed_at = now() where id = any(%s) and extract_job = %s",
         (list(page_ids), job_id),
     )
+
+
+async def begin_own_run(conn: AsyncConnection, case_id: uuid.UUID) -> None:
+    """The case's own job answers for its processing state from here: no other case's job finishes it."""
+    await conn.execute(
+        "update app.case_processing set reopened_with_bundle = false, updated_at = now()"
+        " where case_id = %s and reopened_with_bundle",
+        (case_id,),
+    )
+
+
+async def reopen_bundle_siblings(conn: AsyncConnection) -> None:
+    """Every other `ready` case on the job's bundle leaves it: a page it shares is read or extracted again."""
+    await conn.execute("select app.reopen_bundle_siblings()")
+
+
+async def close_bundle_siblings(conn: AsyncConnection) -> None:
+    """The cases `reopen_bundle_siblings` moved are `ready` again. Call once no page of the bundle is waiting."""
+    await conn.execute("select app.close_bundle_siblings()")
 
 
 async def set_date_anchor(conn: AsyncConnection, case_id: uuid.UUID, anchor: dt.date | None) -> None:

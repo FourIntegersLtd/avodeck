@@ -16,6 +16,7 @@ import uuid
 from app.core.contracts import page_states
 from app.core.contracts.fact_dates import latest_printed_date
 from app.core.contracts.page_states import FailureReason, PageStateName, set_processing_state
+from app.core.errors import ProcessingPaused
 from app.core.jobs import JobContext
 from app.features.pipeline import extract, ingest, page_states_repo, repo, service, steplog
 from app.features.pipeline.wiring import PipelineServices
@@ -43,12 +44,17 @@ def _page_pending(page: repo.StreamPage) -> bool:
 async def reopen(ctx: JobContext) -> None:
     """The case leaves `ready`, and every page waiting to be extracted again goes back to `words_available`."""
     async with ctx.transaction() as conn:
+        await page_states.lock_bundle_revisions(conn)
+        await repo.begin_own_run(conn, ctx.case_id)
+        await repo.reset_undone(conn, ctx.case_id)  # before looking: a page brought back is waiting too
         state, _ = await repo.case_progress(conn, ctx.case_id)
         waiting = [
             p.id
             for p in await repo.stream_pages(conn, ctx.case_id)
             if p.has_words and not p.extracted and not p.copy and not p.quarantined and p.failure != "ocr_failed"
         ]
+        if waiting:
+            await repo.reopen_bundle_siblings(conn)
         if state == "ready" or (state is not None and waiting):
             await set_processing_state(conn, ctx.case_id, "extracting")
         await page_states_repo.walk(conn, {page_id: ("words_available", None) for page_id in waiting})
@@ -79,6 +85,9 @@ async def close(ctx: JobContext) -> None:
     they have run: a failure there leaves the case short of `ready`."""
     await _follow_states(ctx)
     async with ctx.transaction() as conn:
+        pending = any(_page_pending(p) for p in await repo.stream_pages(conn, ctx.case_id))
+        if not pending:  # whatever this case still lacks, the pages the others share are done
+            await repo.close_bundle_siblings(conn)
         state, has_pages = await repo.case_progress(conn, ctx.case_id)
         if state is None or not has_pages:  # a case begun without the flag, or none of whose files opened
             return
@@ -90,7 +99,7 @@ async def close(ctx: JobContext) -> None:
             return
         if await repo.pages_to_match(conn, ctx.case_id):
             return
-        if any(_page_pending(p) for p in await repo.stream_pages(conn, ctx.case_id)):
+        if pending:
             return
         await set_processing_state(conn, ctx.case_id, "ready")
         first_cut_ms, last_checked_ms = await repo.page_event_times(conn, ctx.case_id)
@@ -179,15 +188,22 @@ async def _reopen_claimed(ctx: JobContext, page_ids: list[uuid.UUID]) -> None:
         )
 
 
+async def _heed_stop(ctx: JobContext) -> None:
+    if await service._stop(ctx)():
+        raise ProcessingPaused("cancelled")
+
+
 async def sort(ctx: JobContext, services: PipelineServices) -> None:
     """Extraction outside the bundle job (retry, reprocess): the same claim, so no page is paid for twice."""
-    async with ctx.transaction() as conn:
-        await repo.reset_undone(conn, ctx.case_id)
     waiting = [p.id for p in await _pages(ctx) if p.has_words and not p.extracted and not p.copy and not p.quarantined]
-    if await _extract_claimed(ctx, services, waiting):
+    claimed = await _extract_claimed(ctx, services, waiting)
+    if claimed:
         await service._suggest_quarantine(ctx, services)
     else:
         await service._link_pages(ctx, services)
+    if len(claimed) < len(waiting):  # another job holds the rest: wait in the queue, and look again
+        await _heed_stop(ctx)
+        raise ProcessingPaused("busy_processing")
 
 
 async def _extract_as_ready(
@@ -198,8 +214,6 @@ async def _extract_as_ready(
     size = _batch_size(services)
     tried: set[uuid.UUID] = set()  # extracted once by this run: never asked again here
     compared: set[uuid.UUID] = set()
-    async with ctx.transaction() as conn:
-        await repo.reset_undone(conn, ctx.case_id)
     while True:
         for task in (splitting, reading):  # a failed or paused split or read opens no gate: no more extraction
             if task.done() and task.exception() is not None:
@@ -240,6 +254,7 @@ async def _extract_as_ready(
             )
             if claimed:
                 continue
+            await _heed_stop(ctx)  # another job holds these pages
         if cut and read and not ready:
             return bool(tried)
         await asyncio.sleep(POLL_S)
@@ -249,12 +264,17 @@ async def process(ctx: JobContext, services: PipelineServices) -> None:
     """The bundle job with progressive readiness."""
     ingest.ONE_PASS.set(False)
     async with ctx.transaction() as conn:
+        await page_states.lock_bundle_revisions(conn)
+        await repo.begin_own_run(conn, ctx.case_id)
+        await repo.reset_undone(conn, ctx.case_id)  # before looking: a page brought back is waiting too
         state, _ = await repo.case_progress(conn, ctx.case_id)
         more = bool(await repo.unscanned_records(conn, ctx.case_id) or await repo.clean_unsplit(conn, ctx.case_id))
         pages = await repo.stream_pages(conn, ctx.case_id)
         # a page being read again is waiting for its words whatever its state still says
-        if state == "ready" and (more or any(_page_pending(p) or not (p.has_words or p.quarantined) for p in pages)):
-            await set_processing_state(conn, ctx.case_id, "extracting")
+        if more or any(_page_pending(p) or not (p.has_words or p.quarantined) for p in pages):
+            await repo.reopen_bundle_siblings(conn)
+            if state == "ready":
+                await set_processing_state(conn, ctx.case_id, "extracting")
     await ctx.progress(service.STEP_STARTS["split"], step="split")
     splitting = asyncio.create_task(service.run_step(ctx, services, "split"))
     halted = asyncio.Event()
