@@ -28,11 +28,11 @@ class PageStates(BaseModel):
     pages: list[PageStateItem]
 
 
-class Region(BaseModel):
+class UnresolvedRegion(BaseModel):
     id: uuid.UUID
     word_ids: list[str]
     reason: RegionReason
 
 
-class PageRegions(BaseModel):
-    regions: list[Region]
+class UnresolvedRegions(BaseModel):
+    regions: list[UnresolvedRegion]

@@ -3349,7 +3349,7 @@
             "title": "Label"
           },
           "region": {
-            "$ref": "#/components/schemas/Region-Input"
+            "$ref": "#/components/schemas/Region"
           },
           "turn": {
             "anyOf": [
@@ -3423,7 +3423,7 @@
             "type": "integer"
           },
           "region": {
-            "$ref": "#/components/schemas/app__features__reader__clips_schemas__Region"
+            "$ref": "#/components/schemas/Region"
           },
           "removed_at": {
             "anyOf": [
@@ -14883,22 +14883,6 @@
         "title": "PageMark",
         "type": "object"
       },
-      "PageRegions": {
-        "properties": {
-          "regions": {
-            "items": {
-              "$ref": "#/components/schemas/app__features__pipeline__page_states_schemas__Region"
-            },
-            "title": "Regions",
-            "type": "array"
-          }
-        },
-        "required": [
-          "regions"
-        ],
-        "title": "PageRegions",
-        "type": "object"
-      },
       "PageReplacement": {
         "properties": {
           "document_id": {
@@ -17836,7 +17820,7 @@
         "title": "RecoveryCodes",
         "type": "object"
       },
-      "Region-Input": {
+      "Region": {
         "additionalProperties": false,
         "description": "Where on the page, as fractions 0..1 of the page as shown (x across from the left, y down from the top).",
         "properties": {
@@ -24579,6 +24563,57 @@
         "title": "UnreadableQueue",
         "type": "object"
       },
+      "UnresolvedRegion": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "no_fact",
+              "unreadable",
+              "struck",
+              "not_asked",
+              "conflict",
+              "unresolved_after_escalation"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "word_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Word Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "word_ids",
+          "reason"
+        ],
+        "title": "UnresolvedRegion",
+        "type": "object"
+      },
+      "UnresolvedRegions": {
+        "properties": {
+          "regions": {
+            "items": {
+              "$ref": "#/components/schemas/UnresolvedRegion"
+            },
+            "title": "Regions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "regions"
+        ],
+        "title": "UnresolvedRegions",
+        "type": "object"
+      },
       "Upload": {
         "properties": {
           "case_id": {
@@ -25643,71 +25678,6 @@
           "released_at"
         ],
         "title": "Hold",
-        "type": "object"
-      },
-      "app__features__pipeline__page_states_schemas__Region": {
-        "properties": {
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "reason": {
-            "enum": [
-              "no_fact",
-              "unreadable",
-              "struck",
-              "not_asked",
-              "conflict",
-              "unresolved_after_escalation"
-            ],
-            "title": "Reason",
-            "type": "string"
-          },
-          "word_ids": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Word Ids",
-            "type": "array"
-          }
-        },
-        "required": [
-          "id",
-          "word_ids",
-          "reason"
-        ],
-        "title": "Region",
-        "type": "object"
-      },
-      "app__features__reader__clips_schemas__Region": {
-        "additionalProperties": false,
-        "description": "Where on the page, as fractions 0..1 of the page as shown (x across from the left, y down from the top).",
-        "properties": {
-          "x0": {
-            "title": "X0",
-            "type": "number"
-          },
-          "x1": {
-            "title": "X1",
-            "type": "number"
-          },
-          "y0": {
-            "title": "Y0",
-            "type": "number"
-          },
-          "y1": {
-            "title": "Y1",
-            "type": "number"
-          }
-        },
-        "required": [
-          "x0",
-          "y0",
-          "x1",
-          "y1"
-        ],
-        "title": "Region",
         "type": "object"
       },
       "app__features__reader__schemas__Box": {
@@ -37402,7 +37372,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PageRegions"
+                  "$ref": "#/components/schemas/UnresolvedRegions"
                 }
               }
             },

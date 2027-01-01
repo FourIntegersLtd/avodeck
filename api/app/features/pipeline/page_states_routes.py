@@ -18,7 +18,13 @@ from app.core.contracts.reading import require_page_read
 from app.core.errors import ApiError
 from app.core.http import DbConn, router
 from app.features.pipeline import page_states_repo as repo
-from app.features.pipeline.page_states_schemas import PageRegions, PageStateCounts, PageStateItem, PageStates, Region
+from app.features.pipeline.page_states_schemas import (
+    PageStateCounts,
+    PageStateItem,
+    PageStates,
+    UnresolvedRegion,
+    UnresolvedRegions,
+)
 
 page_states_router = router()
 
@@ -34,20 +40,20 @@ async def page_states(
     pages = await contract.page_states(conn, case_id)
     return PageStates(
         revision=revision.number,
-        counts=PageStateCounts(**Counter(p.state for p in pages)),
+        counts=PageStateCounts.model_validate(Counter(p.state for p in pages)),
         pages=[PageStateItem(page_no=p.page_no, state=p.state) for p in pages],
     )
 
 
-@page_states_router.get("/{case_id}/pages/{page_no}/regions", response_model=PageRegions)
+@page_states_router.get("/{case_id}/pages/{page_no}/regions", response_model=UnresolvedRegions)
 async def page_regions(
     case_id: uuid.UUID,
     page_no: str,
     conn: DbConn,
     _: Annotated[CaseAccess, Depends(require_page_read())],
-) -> PageRegions:
+) -> UnresolvedRegions:
     page = await repo.page_id(conn, case_id, int(page_no))
     if page is None:
         raise ApiError("not_found", "We couldn't find that page.", 404)
     found = await contract.page_regions(conn, page)
-    return PageRegions(regions=[Region(id=r.id, word_ids=r.word_ids, reason=r.reason) for r in found])
+    return UnresolvedRegions(regions=[UnresolvedRegion(id=r.id, word_ids=r.word_ids, reason=r.reason) for r in found])

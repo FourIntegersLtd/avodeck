@@ -7147,7 +7147,7 @@ export interface components {
         ClipIn: {
             /** Label */
             label?: string | null;
-            region: components["schemas"]["Region-Input"];
+            region: components["schemas"]["Region"];
             /**
              * Turn
              * @description How the page was turned (clockwise degrees) where the box was drawn. Left out: the page's saved turn.
@@ -7185,7 +7185,7 @@ export interface components {
             label: string;
             /** Page No */
             page_no: number;
-            region: components["schemas"]["app__features__reader__clips_schemas__Region"];
+            region: components["schemas"]["Region"];
             /** Removed At */
             removed_at: string | null;
             /**
@@ -11638,11 +11638,6 @@ export interface components {
              */
             role: "entry" | "later";
         };
-        /** PageRegions */
-        PageRegions: {
-            /** Regions */
-            regions: components["schemas"]["app__features__pipeline__page_states_schemas__Region"][];
-        };
         /** PageReplacement */
         PageReplacement: {
             /**
@@ -12669,7 +12664,7 @@ export interface components {
          * Region
          * @description Where on the page, as fractions 0..1 of the page as shown (x across from the left, y down from the top).
          */
-        "Region-Input": {
+        Region: {
             /** X0 */
             x0: number;
             /** X1 */
@@ -15255,6 +15250,26 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** UnresolvedRegion */
+        UnresolvedRegion: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "no_fact" | "unreadable" | "struck" | "not_asked" | "conflict" | "unresolved_after_escalation";
+            /** Word Ids */
+            word_ids: string[];
+        };
+        /** UnresolvedRegions */
+        UnresolvedRegions: {
+            /** Regions */
+            regions: components["schemas"]["UnresolvedRegion"][];
+        };
         /** Upload */
         Upload: {
             /**
@@ -15643,35 +15658,6 @@ export interface components {
             set_by: string;
             /** Until */
             until: string | null;
-        };
-        /** Region */
-        app__features__pipeline__page_states_schemas__Region: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Reason
-             * @enum {string}
-             */
-            reason: "no_fact" | "unreadable" | "struck" | "not_asked" | "conflict" | "unresolved_after_escalation";
-            /** Word Ids */
-            word_ids: string[];
-        };
-        /**
-         * Region
-         * @description Where on the page, as fractions 0..1 of the page as shown (x across from the left, y down from the top).
-         */
-        app__features__reader__clips_schemas__Region: {
-            /** X0 */
-            x0: number;
-            /** X1 */
-            x1: number;
-            /** Y0 */
-            y0: number;
-            /** Y1 */
-            y1: number;
         };
         /**
          * Box
@@ -23267,7 +23253,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PageRegions"];
+                    "application/json": components["schemas"]["UnresolvedRegions"];
                 };
             };
             /** @description Validation Error */
