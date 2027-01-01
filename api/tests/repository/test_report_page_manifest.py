@@ -16,7 +16,7 @@ import pytest
 from psycopg import AsyncConnection, AsyncCursor
 
 from app.features.report import manifest as manifests
-from tests.fixtures.report.focus import read_via_entry
+from tests.fixtures.report.focus import read_via_entry, serve_page
 from tests.fixtures.report.manifest import (
     check_page,
     cite_page,
@@ -263,3 +263,34 @@ async def test_a_page_read_through_an_entry_is_counted_once(
     said = " ".join(manifests.statement_lines(await build_for(api_dsn, world, reads), "en"))
     assert "I read 2 pages in full" in said and "1 page as read from an entry" in said
     assert "I have read 2 pages" in said and "I have read 3 pages" not in said
+
+
+@pytest.mark.parametrize("opened_first", [False, True])
+@pytest.mark.parametrize("reason", ["ocr_failed", "extraction_failed"])
+async def test_a_failed_page_checked_by_eye_is_not_also_said_to_be_unread(
+    admin: psycopg.Connection,
+    api_dsn: str,
+    world: World,
+    reads: Reads,
+    draft: uuid.UUID,
+    reason: str,
+    opened_first: bool,
+) -> None:
+    processed(admin, world)
+    admin.execute(
+        "update app.pages set state = 'failed', state_reason = %s, unreadable = %s where id = %s",
+        (reason, reason == "ocr_failed", world.pages[2]),
+    )
+    reads.rows.discard((world.case, world.pages[2], 3, world.expert))
+    if opened_first:
+        serve_page(admin, world.pages[2], world.expert)
+    own_eyes(admin, world.case, world.pages[2], world.assistant)
+    unread = ("did not open", "but did not read", "have not read", "not opened", "not read")
+    before = " ".join(manifests.statement_lines(await build_for(api_dsn, world, reads), "en"))
+    assert any(words in before for words in unread), before  # someone else's eyes are not the expert's
+    own_eyes(admin, world.case, world.pages[2], world.expert, "illegible")
+    said = " ".join(manifests.statement_lines(await build_for(api_dsn, world, reads), "en"))
+    assert not any(words in said for words in unread), said
+    assert "I read 2 pages in full" in said and "read all of them" not in said
+    assert "checked by eye and found illegible: 3" in said
+    assert "could not be processed automatically: 3" in said

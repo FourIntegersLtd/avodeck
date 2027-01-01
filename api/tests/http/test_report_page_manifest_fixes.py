@@ -170,3 +170,47 @@ async def test_a_failed_page_the_named_expert_checked_by_eye_does_not_block_sign
     assert run["passed"] is signs, [r for r in run["results"] if r["outcome"] == "failed"]
     resp = await (await client_for(ready.expert)).post(ready.url("report/sign"), json=SIGN)
     assert resp.status_code == (200 if signs else 409), resp.text
+
+
+async def test_a_check_by_eye_after_the_final_check_sends_the_expert_back_to_it(
+    client_for: ClientFor, checked: World, admin: psycopg.Connection
+) -> None:
+    own_eyes(admin, checked.case, checked.pages[0], checked.assistant)  # the page changes, the revision does not
+    resp = await (await client_for(checked.expert)).post(checked.url("report/sign"), json=SIGN)
+    assert resp.status_code == 409 and code(resp) == "processing_changed", resp.text
+    assert newest(admin, checked.case)["status"] == "draft"
+
+
+@pytest.mark.parametrize("step", ["second_file", "seal"])
+async def test_a_signature_that_breaks_half_way_leaves_no_signed_file(
+    client_for: ClientFor,
+    checked: World,
+    admin: psycopg.Connection,
+    storage: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    step: str,
+) -> None:
+    real_put = storage.put
+    written: list[str] = []
+
+    async def put(path: str, data: bytes) -> None:
+        if step == "second_file" and written:
+            raise OSError("synthetic")
+        written.append(path)
+        await real_put(path, data)
+
+    def fails(*args: Any) -> str:
+        raise OSError("synthetic")
+
+    monkeypatch.setattr(storage, "put", put)
+    if step == "seal":
+        monkeypatch.setattr(routes_sign, "version_hash", fails)
+    client = await client_for(checked.expert)
+    try:
+        assert (await client.post(checked.url("report/sign"), json=SIGN)).status_code == 500
+    except OSError:
+        pass  # the test client may raise what the server would answer with a 500
+    assert newest(admin, checked.case)["status"] == "draft" and written
+    for path in written:
+        with pytest.raises(Exception):  # noqa: B017, PT011 - whatever the store raises for a missing file
+            await storage.get(path)
