@@ -74,7 +74,7 @@ from app.evals.extraction_live import (
     _scratch_from,
     check_scratch_dsn,
 )
-from app.features.pipeline import dates, lane_report, lanes, repo
+from app.features.pipeline import dates, lane_report, lanes, progressive, repo
 
 TASKS = ("T-07b", "T-07s")
 PRICED_ON = "2026-12-10"  # Anthropic's first-party list prices, US dollars per million tokens (prompts up to 100k)
@@ -935,14 +935,26 @@ def _date_words(found: Sequence[Any], order: Sequence[str], record: Sequence[str
 @contextlib.contextmanager
 def _environment(env: Mapping[str, str], page_numbers: Callable[[str], str]) -> Iterator[None]:
     """The run's settings in `os.environ`, nothing of the app's own database or services, and a blind sample drawn
-    by page number so a replay samples the same pages. All put back afterwards."""
+    by page number so a replay samples the same pages. Extraction waits until every page is read, so which pages go
+    together, and which a run stopped early has read, never depend on timing. All put back afterwards."""
     before = dict(os.environ)
     sampler, waiting = lanes.HashSampler, repo.pages_to_extract
+    case_pages, extract_as_ready = progressive._pages, progressive._extract_as_ready
 
     async def shuffled(*args: Any, **kwargs: Any) -> Any:
         return send_order(await waiting(*args, **kwargs))
 
+    async def shuffled_pages(ctx: Any) -> list[Any]:
+        return send_order(await case_pages(ctx))
+
+    async def extract_once_read(
+        ctx: Any, services: Any, splitting: asyncio.Task[None], reading: asyncio.Task[None]
+    ) -> bool:
+        await asyncio.wait({splitting, reading})
+        return await extract_as_ready(ctx, services, splitting, reading)
+
     repo.pages_to_extract = shuffled
+    progressive._pages, progressive._extract_as_ready = shuffled_pages, extract_once_read
     for name in [n for n in os.environ if n.startswith(("DATABASE_URL", "SUPABASE_", "RESEND_", "SENTRY_"))]:
         del os.environ[name]
     os.environ.update(env)
@@ -953,6 +965,7 @@ def _environment(env: Mapping[str, str], page_numbers: Callable[[str], str]) -> 
     finally:
         lanes.HashSampler = sampler  # type: ignore[misc]
         repo.pages_to_extract = waiting
+        progressive._pages, progressive._extract_as_ready = case_pages, extract_as_ready
         os.environ.clear()
         os.environ.update(before)
 
