@@ -5,6 +5,8 @@ from __future__ import annotations
 from statistics import median
 from typing import Any
 
+import pytest
+
 from app.evals import capacity_sim as sim
 from app.evals import capacity_sim_report as report
 
@@ -117,3 +119,167 @@ def test_cost_is_left_out_without_a_price() -> None:
         del lane["price_input_usd_per_million"]
     text = report.render(values, runs=2, sizes=(100,), concurrent=())
     assert "Cost left out" in text
+
+
+def _clock(values: dict[str, Any], **changes: Any) -> None:
+    values["clock"].update(scan_s=5.0, scan_s_per_1000_pages=0.0, split_s=3.0, workers=1)
+    values["clock"].update(render_pages_per_s_per_worker=10.0, scan_factor_samples=[1.0], render_factor_samples=[1.0])
+    values["clock"].update(changes)
+
+
+def _charged(calls: list[sim.Call], at: float, hold: str) -> int:
+    """What a minute holds at `at`, worked from the calls' own times and not from the limiter's sum: an open
+    call at what it holds while it runs (its reservation, or the strict rule's larger figure), an ended one at what it settled at, from the time it ended."""
+    open_calls = [c for c in calls if c.admitted_s <= at < c.ended_s]
+    ended = [c for c in calls if at - 60.0 < c.ended_s <= at and c.admitted_s <= at]
+    running = sum(c.reserved if hold == "reservation" else c.held for c in open_calls)
+    return running + sum(c.settled for c in ended)
+
+
+def test_an_open_call_stays_counted_until_it_ends_and_its_settlement_for_a_minute_more() -> None:
+    values = _plain()
+    values["limiter_hold"] = "reservation"
+    lane = values["lanes"]["lane1"]
+    lane.update(tpm=20_000, service_samples=[[100.0, 1_000_000_000.0]], output_tokens_per_page_samples=[1_000])
+    result = sim.simulate(values, pages=10, seed=1, ocr_done=[0.0] * 10)
+    # One reservation of 19,500 fits. The first call runs for 100 s and then counts 57,500 until 160 s.
+    assert [round(c.admitted_s) for c in result.calls] == [0, 160]
+    assert [c.reserved for c in result.calls] == [19_500, 19_500]
+    assert [c.settled for c in result.calls] == [57_500, 57_500]
+
+
+@pytest.mark.parametrize("hold", ["reservation", "settled"])
+def test_the_quota_holds_by_settlement_time(hold: str) -> None:
+    values = _inputs(tpm=600_000, service_samples=[[70.0, 100.0], [1.0, 400.0]])
+    values["limiter_hold"] = hold
+    for seed in range(10):
+        calls = [c for c in sim.simulate(values, pages=400, seed=seed).calls if c.lane == "lane1"]
+        for call in calls:
+            assert _charged(calls, call.admitted_s, hold) <= 600_000
+            if hold == "settled":  # the strict rule: not even the settled tokens of any minute pass it
+                ended = [c for c in calls if call.ended_s - 60.0 < c.ended_s <= call.ended_s]
+                assert sum(c.settled for c in ended) <= 600_000
+
+
+def test_a_cut_off_group_is_split_then_a_lone_page_gets_the_wider_cap_then_escalates() -> None:
+    values = _plain()
+    values["lanes"]["lane1"].update(truncation_rate=1.0, truncation_fits_wider_share=0.0)
+    result = sim.simulate(values, pages=5, seed=1, ocr_done=[0.0] * 5)
+    first = [c for c in result.calls if c.lane == "lane1"]
+    assert [c.pages for c in first] == [5, 2, 1, 1, 1, 1, 3, 1, 1, 2, 1, 1, 1, 1]
+    assert [c.kind for c in first][:4] == ["batch", "split", "split", "wider"]
+    assert all(a.ended_s <= b.admitted_s for a, b in zip(first, first[1:], strict=False))  # one after another
+    second = [page for c in result.calls if c.lane == "lane2" for page in c.page_ids]
+    assert sorted(second) == [0, 1, 2, 3, 4]
+    assert (result.pages_checked, result.pages_failed) == (5, 0)
+
+
+def test_a_lone_page_that_fits_the_wider_cap_does_not_escalate() -> None:
+    values = _plain()
+    values["lanes"]["lane1"].update(truncation_rate=1.0, truncation_fits_wider_share=1.0)
+    result = sim.simulate(values, pages=5, seed=1, ocr_done=[0.0] * 5)
+    assert not [c for c in result.calls if c.lane == "lane2"]
+    assert result.pages_checked == 5
+
+
+def test_a_longer_answer_is_cut_off_more_often() -> None:
+    shares = []
+    for size in (1, 5):
+        values = _plain()
+        values["batching"]["pages_per_call"] = size
+        values["lanes"]["lane1"]["truncation_rate"] = 0.05
+        calls = [c for c in sim.simulate(values, pages=2_000, seed=1).calls if c.kind == "batch" and c.lane == "lane1"]
+        shares.append(sum(c.outcome == "truncated" for c in calls) / len(calls))
+    assert shares[1] > 3 * shares[0] > 0
+
+
+def test_escalations_come_at_their_rates_and_together_in_hard_runs() -> None:
+    values = _plain()
+    values["escalation"].update(check_rate=0.15, hard_run_share=0.2, hard_multiplier=3.0, run_pages=20)
+    result = sim.simulate(values, pages=20_000, seed=1, ocr_done=[0.0] * 20_000)
+    second = {page for c in result.calls if c.lane == "lane2" for page in c.page_ids}
+    assert 0.13 < len(second) / 20_000 < 0.17
+    runs = [sum(page in second for page in range(start, start + 20)) for start in range(0, 20_000, 20)]
+    mean = len(second) / len(runs)
+    # Independent pages would spread the count of a run by about its mean; runs of hard pages spread it further.
+    assert sum((count - mean) ** 2 for count in runs) / len(runs) > 1.5 * mean
+
+
+def test_each_sweep_question_is_a_call_and_an_unresolved_one_goes_to_lane_2() -> None:
+    for unresolved, escalated in ((0.0, 0), (1.0, 10)):
+        values = _plain()
+        values["escalation"].update(sweep_rate=1.0, sweep_unresolved_share=unresolved)
+        result = sim.simulate(values, pages=10, seed=1)
+        assert len([c for c in result.calls if c.kind == "sweep" and c.lane == "lane1"]) == 10
+        assert len({p for c in result.calls if c.lane == "lane2" for p in c.page_ids}) == escalated
+        assert result.pages_checked == 10
+
+
+def test_the_blind_qa_call_is_not_waited_for() -> None:
+    values = _plain()
+    values["escalation"]["qa_rate"] = 1.0
+    values["lanes"]["lane2"]["service_samples"] = [[500.0, 1_000_000_000.0]]
+    result = sim.simulate(values, pages=5, seed=1, ocr_done=[0.0] * 5)
+    assert [c.lane for c in result.calls] == ["lane1", "lane2"]
+    assert round(result.completion_s[0]) == 10
+
+
+def test_percentile_is_the_nearest_rank() -> None:
+    samples = [float(n) for n in range(20, 0, -1)]
+    assert [report.percentile(samples, share) for share in (50, 90, 95, 99)] == [10.0, 18.0, 19.0, 20.0]
+    assert report.percentile([], 95) == 0.0
+
+
+def test_bundles_compete_for_scan_split_and_render() -> None:
+    values = _plain()
+    _clock(values)
+    assert sim.simulate(values, pages=100, seed=1).visible_s == [pytest.approx(18.0)]
+    # One worker scans and splits one bundle at a time (8 s, then 16 s); the two then share 10 pages a second.
+    assert sim.simulate(values, pages=100, seed=1, bundles=2).visible_s == pytest.approx([20.0, 28.0], abs=0.15)
+    _clock(values, workers=2)
+    assert sim.simulate(values, pages=100, seed=1, bundles=2).visible_s == pytest.approx([18.0, 18.0], abs=0.15)
+
+
+def test_scan_and_render_spread_from_their_samples() -> None:
+    values = _plain()
+    _clock(values, scan_factor_samples=[1.0, 2.0], render_factor_samples=[1.0, 2.0])
+    assert len({sim.simulate(values, pages=100, seed=s).visible_s[0] for s in range(20)}) == 4
+
+
+def test_a_small_bundle_waits_behind_a_large_one() -> None:
+    values = _inputs(tpm=2_000_000)
+    alone = sim.simulate(values, pages=100, seed=1).completion_s[0]
+    behind = sim.simulate(values, pages=2_000, seed=1, behind=(100, 60.0))
+    assert behind.pages == 2_100
+    assert behind.completion_s[1] > 2 * alone
+
+
+def test_a_full_lane_is_told_apart_from_a_spent_quota() -> None:
+    values = _plain()
+    values["lanes"]["lane1"]["concurrency"] = 1
+    stats = sim.simulate(values, pages=15, seed=1, ocr_done=[0.0] * 15).lanes["lane1"]
+    assert (stats.full, stats.throttles) == (2, 0)
+
+
+def test_the_report_names_what_binds_and_what_it_leaves_open() -> None:
+    values = report.load_inputs(report.INPUTS)
+    text = report.render(values, runs=2, sizes=(100,), concurrent=((2, 100),), workers=1)
+    for wanted in (
+        "What binds",
+        "Truncation rate",
+        "Pages per call",
+        "scanner cold",
+        "Small bundle behind",
+        "first come, first served",
+        "concurrency",
+        "noise",
+        "Synthetic",
+    ):
+        assert wanted in text, wanted
+    assert "never passes the minute quota" not in text
+
+
+def test_the_same_report_comes_from_one_process_or_several() -> None:
+    values = report.load_inputs(report.INPUTS)
+    sizes: dict[str, Any] = {"runs": 2, "sizes": (100,), "concurrent": ()}
+    assert report.render(values, workers=1, **sizes) == report.render(values, workers=3, **sizes)
