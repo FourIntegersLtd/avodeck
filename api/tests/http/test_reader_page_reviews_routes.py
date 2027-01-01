@@ -32,7 +32,7 @@ pytestmark = pytest.mark.anyio
 CRYPTO = CaseCrypto(LocalKeyProvider.generate())
 PICTURE = b"a made-up page picture"
 IMAGE_PATH = "cases/zz/pages/1/page.jpg"
-WORDS = {"w1": "9", "w2": "ug/L", "w3": "7"}
+WORDS = {"w1": "9", "w2": "ug/L", "w3": "7", "w4": "ug/L"}
 
 
 class OnePicture:
@@ -234,13 +234,13 @@ async def test_a_conflict_shows_both_provenances_and_settling_makes_it_citable(
     fid = fact(admin, world, "conflict")
     admin.execute(
         'update app.facts set field_word_ids = \'{"value": ["w1", "w2"]}\','
-        ' conflict_word_ids = \'{"value": [["w3", "w2"]]}\' where id = %s',
+        ' conflict_word_ids = \'{"value": [["w3", "w4"]]}\' where id = %s',
         (fid,),
     )
     seen = await review(world)
     [item] = seen["items"]
     assert item["fact_id"] == str(fid) and item["needs"] == ["conflict"]
-    assert item["conflicts"] == [{"field": "value", "first_word_ids": ["w1", "w2"], "other_word_ids": [["w3", "w2"]]}]
+    assert item["conflicts"] == [{"field": "value", "first_word_ids": ["w1", "w2"], "other_word_ids": [["w3", "w4"]]}]
     assert (await verify(world, admin, fid)).status_code == 409
     response = await world["client"].post(
         f"{world['url']}/facts/{fid}/resolve",
@@ -249,17 +249,17 @@ async def test_a_conflict_shows_both_provenances_and_settling_makes_it_citable(
             "item": "conflict",
             "field": "value",
             "choice": "keep_other",
-            "word_ids": ["w3", "w2"],
+            "word_ids": ["w3", "w4"],
         },
     )
     assert response.status_code == 200, response.text
     assert (await review(world))["items"] == []
     checked = await verify(world, admin, fid)
     assert checked.status_code == 200, checked.text
-    assert checked.json()["value"] == "7 ug/L" and set(checked.json()["word_ids"]) == {"w2", "w3"}
+    assert checked.json()["value"] == "7 ug/L" and set(checked.json()["word_ids"]) == {"w3", "w4"}
     assert fid in await citable(world, aconn)
     row = admin.execute("select choice, word_ids from app.fact_resolutions where fact_id = %s", (fid,)).fetchone()
-    assert row == ("keep_other", ["w3", "w2"])
+    assert row == ("keep_other", ["w3", "w4"])
 
 
 async def test_settling_a_duplicate_settles_both_facts(world: dict[str, Any], admin: psycopg.Connection) -> None:
