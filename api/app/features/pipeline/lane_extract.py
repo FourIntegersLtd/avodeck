@@ -24,6 +24,7 @@ from app.core.ai.answers import page_subject
 from app.core.ai.bedrock import ModelRequestRefused
 from app.core.ai.kit import InvalidOutput, OutputTruncated
 from app.core.ai.ocr import OcrWord
+from app.core.config import pipeline_progressive_ready
 from app.core.contracts import page_states
 from app.core.errors import ProcessingPaused
 from app.core.jobs import JobContext
@@ -38,6 +39,7 @@ from app.features.pipeline import (
     lanes,
     merge,
     occurrences,
+    page_states_repo,
     paths,
     point,
     repo,
@@ -808,6 +810,8 @@ class _Run:
                 try:
                     async with conn.transaction():
                         await self.write(conn, page)
+                    if pipeline_progressive_ready():
+                        await self.finish(conn, page)
                     written.append(page.page_no)
                 except Exception as exc:  # noqa: BLE001 - raised once the other pages are kept
                     error = error or exc
@@ -817,6 +821,12 @@ class _Run:
         if error is not None:
             raise error
         return written
+
+    async def finish(self, conn: Any, page: _Page) -> None:
+        """Lanes and sweep are done and the rows are stored: the page is `checked`, unless no lane could read it."""
+        if page.loaded.read_failure or (page.report and not page.answers):
+            return  # already `failed`
+        await page_states_repo.walk(conn, {page.page_id: ("checked", None)})
 
     async def mark_unwritten(self, conn: Any, page_ids: Sequence[uuid.UUID]) -> None:
         """A page moved on in this transaction whose write was rolled back is not left looking extracted."""
@@ -984,6 +994,7 @@ async def extract_by_lanes(
     pack: MergedPack,
     who: Any,
     received: date,
+    quiet: bool = False,  # the caller reports progress (progressive.py)
 ) -> int:
     run = _Run(ctx, services, pack, who, received, scope)
     size = run.size_of(min(run.config.lanes))
@@ -1005,9 +1016,10 @@ async def extract_by_lanes(
                 raise
             finally:
                 usage.log(ctx.job_id, ctx.case_id)
-        await service._report_batch(ctx, scope, done, len(waiting))
+        if not quiet:
+            await service._report_batch(ctx, scope, done, len(waiting))
 
-    if scope is None:
+    if scope is None and not quiet:
         service._start_sort_clock(ctx)
     try:
         with service._database_gate(ctx):
@@ -1019,6 +1031,6 @@ async def extract_by_lanes(
     except Exception:
         await run.link()  # what was stored before the failure is not read again, so it is linked now
         raise
-    if scope is None:
+    if scope is None and not quiet:
         await ctx.progress(55, step="sort", step_done=len(waiting), step_total=len(waiting))
     return len(waiting)

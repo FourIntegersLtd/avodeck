@@ -3191,3 +3191,60 @@ async def has_unfinished_pages(conn: AsyncConnection, case_id: uuid.UUID) -> boo
     )
     row = await cur.fetchone()
     return bool(row and row[0])
+
+
+# --- page events (progressive.py, ADR 0050) ---------------------------------------------------------------------
+
+CLAIM_LEASE = "15 minutes"  # a claim older than this belongs to a worker that died
+
+
+async def claim_pages(conn: AsyncConnection, page_ids: Sequence[uuid.UUID], job_id: uuid.UUID) -> list[uuid.UUID]:
+    """The pages `job_id` may now extract: those nobody else holds. Two claimers cannot both win a page (the second
+    waits for the first's row lock, then sees its claim)."""
+    cur = await conn.execute(
+        "update app.pages set extract_job = %(job)s, extract_claimed_at = now() where id = any(%(ids)s)"
+        " and (extract_job is null or extract_job = %(job)s or extract_claimed_at < now() - %(lease)s::interval)"
+        " returning id",
+        {"job": job_id, "ids": list(page_ids), "lease": CLAIM_LEASE},
+    )
+    return [r[0] for r in await cur.fetchall()]
+
+
+async def release_pages(conn: AsyncConnection, page_ids: Sequence[uuid.UUID], job_id: uuid.UUID) -> None:
+    await conn.execute(
+        "update app.pages set extract_job = null, extract_claimed_at = null where id = any(%s) and extract_job = %s",
+        (list(page_ids), job_id),
+    )
+
+
+@dataclass(frozen=True)
+class StreamPage:
+    id: uuid.UUID
+    page_no: int
+    has_words: bool
+    state: str
+    quarantined: bool
+    extracted: bool
+    copy: bool  # set aside as a copy or replaced: it is not sent to a model
+    original_state: str | None  # of the page it follows; None when there is none, or that page is set aside
+    to_compare: bool  # read, and not yet compared with the pages before it
+    failure: str | None  # what an extracted page failed with
+
+
+async def stream_pages(conn: AsyncConnection, case_id: uuid.UUID) -> list[StreamPage]:
+    """Every page of the case's bundle in page order."""
+    cur = await conn.execute(
+        "select p.id, p.bundle_page_no, p.text_source is not null, p.state, p.quarantined,"  # noqa: S608
+        " a.extracted_at is not null,"
+        " (not " + NOT_SET_ASIDE + " or " + SHOWN_AS_COPY + "),"
+        " orig.state,"
+        " a.word_count is not null and a.duplicate_checked_at is null and not p.quarantined and " + stored_by() + ","
+        " case when a.read_failure is not null then 'ocr_failed'"
+        "  when a.extraction is null and a.reason = 'invalid_output' then 'extraction_failed' end"
+        " from app.pages p left join app.page_analysis a on a.page_id = p.id"
+        " left join app.pages orig on orig.id = coalesce(p.superseded_by_page_id, p.duplicate_of_page_id)"
+        "  and not orig.quarantined"
+        " where p.bundle_id = (select bundle_id from app.cases where id = %s) order by p.bundle_page_no",
+        (str(case_id), case_id),
+    )
+    return [StreamPage(*r) for r in await cur.fetchall()]
