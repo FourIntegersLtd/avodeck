@@ -77,7 +77,10 @@ Checks (each is a configurable threshold with a code default):
 - provenance rejections on the page above `LANE_MAX_REJECTED_SHARE` (default 0.2). The share counts each
   fact the lane offered once if it was refused, lost a field to a refusal or is incomplete,
   over the facts it offered from words that are not crossed out (a fact of crossed-out words only is left
-  out); no single refusal escalates;
+  out); no single refusal escalates. A fact given by both the page answer and the sweep counts once:
+  they are one fact when they cite the same words, when one's words are within the other's, or when
+  either is faulted and they share a mandatory field's words (never its date); a faulted reading never
+  replaces a sound one. A sweep answer that cites a word the page does not have is offered and faulted;
 - coverage below the floor in `coverage.py` (unchanged). For the router, `no_facts` fails
   only when entries cover less than half the countable words or a sweep region is open. A region the
   sweep answered "no fact" counts as closed. So a page with no fact from the main call and every region
