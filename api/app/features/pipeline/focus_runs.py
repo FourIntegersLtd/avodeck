@@ -1,14 +1,16 @@
 """Which run of the AI read of focused review said what (`focus_runs` and its events and results, migration 0184).
 
 A run is one immutable statement of what was asked and with what. A job continues the unfinished run of its case with
-the same configuration, unless it asks again about an entry that run already holds an answer for (its words changed):
-that is a new run, and the new answer points back at the old one. Events and results are only ever added, and a run's
+the same configuration, unless it asks again about an entry that run already holds an answer for, or about a page whose
+words have changed since that run had an answer there: that is a new run, and a new answer about the same entry points
+back at the old one. Events and results are only ever added, and a run's
 status is computed from them. Ids, state codes and counts only, never a word, a word id or a fingerprint (rule 6)."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass
@@ -19,6 +21,14 @@ from psycopg.types.json import Jsonb
 
 Status = Literal["running", "finished", "finished_with_unread", "abandoned"]
 _LIVE_JOBS = ("queued", "running", "paused")
+
+# Run `r` has an answer about one of the entries, or about words their pages no longer have. Extracting a page again
+# gives its entries new ids, so the entry alone does not tell.
+_ANSWERED = (
+    "exists (select 1 from app.focus_run_results a where a.run_id = r.id and (a.entry_id = any(%(entries)s) or exists"
+    " (select 1 from app.page_text_versions v join app.record_entries e on e.page_id = v.page_id"
+    " where v.id = a.text_version_id and v.superseded_at is not null and e.id = any(%(entries)s))))"
+)
 
 
 @dataclass(frozen=True)
@@ -64,10 +74,9 @@ def status_of(events: Sequence[Event], live_jobs: Collection[uuid.UUID]) -> Stat
     return "running" if any(e.job_id in live_jobs for e in events) else "abandoned"
 
 
-async def job_code_version(conn: AsyncConnection, job_id: uuid.UUID) -> str | None:
-    cur = await conn.execute("select code_version from app.jobs where id = %s", (job_id,))
-    row = await cur.fetchone()
-    return row[0] if row else None
+def code_version() -> str | None:
+    """The release that asks. A job's own `code_version` is the release that queued it."""
+    return os.environ.get("CODE_VERSION") or None
 
 
 async def _lock(conn: AsyncConnection, case_id: uuid.UUID) -> None:
@@ -122,9 +131,8 @@ async def open_run(
     cur = await conn.execute(
         "select r.id from app.focus_runs r where r.case_id = %(case)s and r.config_hash = %(hash)s"
         " and not exists (select 1 from app.focus_run_events e where e.run_id = r.id and e.kind = 'run_finished')"
-        " and not exists (select 1 from app.focus_run_results a where a.run_id = r.id"
-        " and a.entry_id = any(%(waiting)s)) order by r.started_at desc limit 1",
-        {"case": case_id, "hash": wanted, "waiting": list(waiting)},
+        f" and not {_ANSWERED} order by r.started_at desc limit 1",
+        {"case": case_id, "hash": wanted, "entries": list(waiting)},
     )
     row = await cur.fetchone()
     if row is None:
@@ -157,6 +165,26 @@ async def open_run(
     return run_id
 
 
+async def run_for_batch(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    config: RunConfig,
+    run_id: uuid.UUID,
+    *,
+    job_id: uuid.UUID,
+    claimed: Collection[uuid.UUID],
+) -> uuid.UUID:
+    """The run a batch belongs to: the job's, unless another job of it got an answer about one of the entries since
+    this one opened it. Called once the entries are claimed, so no other job can answer about them any more."""
+    cur = await conn.execute(
+        f"select 1 from app.focus_runs r where r.id = %(run)s and {_ANSWERED}",
+        {"run": run_id, "entries": list(claimed)},
+    )
+    if await cur.fetchone() is None:
+        return run_id
+    return await open_run(conn, case_id, config, job_id=job_id, waiting=claimed)
+
+
 async def dispatched(
     conn: AsyncConnection,
     case_id: uuid.UUID,
@@ -181,10 +209,11 @@ async def record(
     run_id: uuid.UUID,
     job_id: uuid.UUID,
     entry_ids: Collection[uuid.UUID],
+    batch_id: uuid.UUID | None = None,
 ) -> None:
-    """The stored answer of each of these entries that this job asked about, or found it could not ask about, as a
-    result of the run. An entry still `asking`, or stored by another job, is left. Called in the transaction that
-    stored the answer."""
+    """The stored answer of each of these entries that this job asked about in the batch, or (no batch) found it could
+    not ask about, as a result of the run. An entry still `asking`, or stored by another job or batch, is left. Called
+    in the transaction that stored the answer."""
     cur = await conn.execute(
         "insert into app.focus_run_results (case_id, run_id, entry_id, page_id, text_version_id, batch_id, status,"
         " grade, reason_key, word_ids, model_id, supersedes_id)"
@@ -192,10 +221,11 @@ async def record(
         " a.reason_key, a.word_ids, a.model_id, (select p.id from app.focus_run_results p where p.case_id = a.case_id"
         " and p.entry_id = a.entry_id order by p.seq desc limit 1)"
         " from app.focus_ai_reads a where a.case_id = %(case)s and a.entry_id = any(%(entries)s)"
-        " and a.job_id = %(job)s and a.status <> 'asking' and a.page_id is not null"
+        " and a.job_id = %(job)s and (%(batch)s::uuid is null or a.batch_id = %(batch)s)"
+        " and a.status <> 'asking' and a.page_id is not null"
         " and a.focus_version_id = (select focus_version_id from app.focus_runs where id = %(run)s)"
-        " on conflict (run_id, entry_id) do nothing returning entry_id, status, batch_id",
-        {"case": case_id, "run": run_id, "job": job_id, "entries": list(entry_ids)},
+        " on conflict (run_id, batch_id, entry_id) do nothing returning entry_id, status, batch_id",
+        {"case": case_id, "run": run_id, "job": job_id, "batch": batch_id, "entries": list(entry_ids)},
     )
     for entry_id, state, batch_id in await cur.fetchall():
         await _states(conn, case_id, run_id, job_id, [entry_id], state, batch_id)
@@ -210,13 +240,14 @@ async def released(
         " select e.case_id, e.run_id, 'entry_state', e.job_id, e.batch_id, e.entry_id, a.status"
         " from app.focus_run_events e join app.focus_ai_reads a on a.entry_id = e.entry_id and a.batch_id = e.batch_id"
         " where e.case_id = %s and e.job_id = %s and e.batch_id = any(%s) and e.state = 'asking'"
-        " and a.status <> 'asking'",
+        " and a.status <> 'asking' and not exists (select 1 from app.focus_run_events l where l.run_id = e.run_id"
+        " and l.entry_id = e.entry_id and l.seq > e.seq)",
         (case_id, job_id, list(batch_ids)),
     )
 
 
 async def end(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID) -> None:
-    """The job is done with its runs. The last job of a run that is still working finishes it."""
+    """The job is done with its runs. The last job of a run that may still go on finishes it."""
     await _lock(conn, case_id)
     cur = await conn.execute(
         "select distinct e.run_id from app.focus_run_events e where e.case_id = %s and e.job_id = %s"
@@ -226,10 +257,10 @@ async def end(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID) -> N
     for (run_id,) in await cur.fetchall():
         others = await conn.execute(
             "select exists (select 1 from app.focus_run_events e join app.jobs j on j.id = e.job_id"
-            " where e.run_id = %(run)s and e.job_id <> %(job)s and j.status = 'running' and not exists"
+            " where e.run_id = %(run)s and e.job_id <> %(job)s and j.status = any(%(live)s) and not exists"
             " (select 1 from app.focus_run_events l where l.run_id = e.run_id and l.job_id = e.job_id"
             " and l.kind = 'job_left'))",
-            {"run": run_id, "job": job_id},
+            {"run": run_id, "job": job_id, "live": list(_LIVE_JOBS)},
         )
         busy = await others.fetchone()
         await _event(conn, case_id, run_id, "job_left" if busy and busy[0] else "run_finished", job_id)

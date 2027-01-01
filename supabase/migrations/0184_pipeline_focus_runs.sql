@@ -82,7 +82,7 @@ create table app.focus_run_results (
   supersedes_id uuid,
   at timestamptz not null default clock_timestamp(),
   unique (id, case_id),
-  unique (run_id, entry_id),
+  unique (run_id, batch_id, entry_id),
   foreign key (case_id) references app.cases (id) on delete restrict,
   foreign key (run_id, case_id) references app.focus_runs (id, case_id) on delete restrict,
   foreign key (text_version_id, page_id, case_id)

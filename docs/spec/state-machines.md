@@ -299,7 +299,7 @@ The AI read (`ai_read`), when the version froze it, is first written by the sort
 
 ## Run of the AI read (computed from `focus_run_events`, never stored)
 
-`running` (no `run_finished` event and a job of the run is queued, running or paused) -> `finished` (every entry's last state is `read`) or `finished_with_unread`; `running` -> `abandoned` (no job of the run can go on and none finished it). An `abandoned` run with the same configuration is continued by the next job, so it can be `running` again; a finished one never is. The last job of a run that is still working writes `run_finished`.
+`running` (no `run_finished` event and a job of the run is queued, running or paused) -> `finished` (every entry's last state is `read`) or `finished_with_unread`; `running` -> `abandoned` (no job of the run can go on and none finished it). An `abandoned` run with the same configuration is continued by the next job, so it can be `running` again; a finished one never is. The last job of a run that may still go on (queued, running or paused) writes `run_finished`; the others write `job_left`.
 
 ## Focus spot check (`focus_spot_checks.answered_at`)
 

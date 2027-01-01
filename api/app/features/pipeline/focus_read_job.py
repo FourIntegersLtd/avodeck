@@ -117,24 +117,26 @@ async def read_focus_entries(ctx: JobContext) -> None:
         log.warning("no AI read for case %s: no model in this cell", ctx.case_id)
     task, reasons = focus_read.task_for(pack), [reason.key for reason in pack.focus_raise_reasons()]
     size = extract.pages_per_call(kit.settings.extraction_batch_size, kit.primary_limits.pages_per_call) if kit else 1
-    run_id: uuid.UUID | None = None
+    cap = checkout_cap(pool_max=ctx.database.max_size, concurrency=services.worker_concurrency)
+    at_once = min(AT_ONCE, cap, kit.primary_limits.concurrency if kit else 1)
+    run_id, config = None, None
     if kit is not None and asked and rows:  # something to screen, with a model to ask
         direct = kit.settings.direct_models.get(task.model) if kit.direct else None
+        config = focus_runs.RunConfig(
+            focus_version_id=version.id,
+            model_id=direct or kit.settings.models[task.model],
+            prompt_version=task.prompt_version,
+            prompt_hash=focus_runs.prompt_hash(task.system, task.schema),
+            pack_versions=pack.versions,
+            max_output_tokens=task.max_tokens,
+            batch_settings={
+                "entries_per_call": focus_read.MAX_ENTRIES,
+                "pages_per_call": size,
+                "batches_at_once": at_once,
+            },
+            code_version=focus_runs.code_version(),
+        )
         async with ctx.transaction() as conn:
-            config = focus_runs.RunConfig(
-                focus_version_id=version.id,
-                model_id=direct or kit.settings.models[task.model],
-                prompt_version=task.prompt_version,
-                prompt_hash=focus_runs.prompt_hash(task.system, task.schema),
-                pack_versions=pack.versions,
-                max_output_tokens=task.max_tokens,
-                batch_settings={
-                    "entries_per_call": focus_read.MAX_ENTRIES,
-                    "pages_per_call": size,
-                    "batches_at_once": AT_ONCE,
-                },
-                code_version=await focus_runs.job_code_version(conn, ctx.job_id),
-            )
             run_id = await focus_runs.open_run(
                 conn, ctx.case_id, config, job_id=ctx.job_id, waiting=[row.entry_id for row in rows]
             )
@@ -178,6 +180,7 @@ async def read_focus_entries(ctx: JobContext) -> None:
     async def one(batch: list[EntryRow]) -> None:
         nonlocal finished
         done, models = BatchRead({}), dict[uuid.UUID, str]()
+        batch_run = run_id
         claim, sent, billed = Claim(uuid.uuid4(), frozenset()), set[uuid.UUID](), set[uuid.UUID]()
         if kit is not None and not stop.now:
             async with ctx.transaction() as conn:
@@ -208,9 +211,12 @@ async def read_focus_entries(ctx: JobContext) -> None:
                     )
                     claims.append(claim.batch_id)
                     items = [item for item in items if item.entry_id in claim.entry_ids]
-                    if run_id is not None and items:
+                    if run_id is not None and config is not None and items:
+                        batch_run = await focus_runs.run_for_batch(
+                            conn, ctx.case_id, config, run_id, job_id=ctx.job_id, claimed=claim.entry_ids
+                        )
                         await focus_runs.dispatched(
-                            conn, ctx.case_id, run_id, ctx.job_id, claim.batch_id, claim.entry_ids
+                            conn, ctx.case_id, batch_run, ctx.job_id, claim.batch_id, claim.entry_ids
                         )
             if items:
                 done = await focus_read.read_batch(lambda some: ask(kit, some, models, sent, billed), items, reasons)
@@ -232,10 +238,10 @@ async def read_focus_entries(ctx: JobContext) -> None:
                     job_id=ctx.job_id,
                 )
             )
-            if run_id is not None and claim.entry_ids:
+            if batch_run is not None and claim.entry_ids:
                 if done.reads:
-                    await focus_runs.answered(conn, ctx.case_id, run_id, ctx.job_id, claim.batch_id, len(done.reads))
-                await focus_runs.record(conn, ctx.case_id, run_id, ctx.job_id, claim.entry_ids)
+                    await focus_runs.answered(conn, ctx.case_id, batch_run, ctx.job_id, claim.batch_id, len(done.reads))
+                await focus_runs.record(conn, ctx.case_id, batch_run, ctx.job_id, claim.entry_ids, claim.batch_id)
             await focus_raises_repo.lock_run(conn, version.id, "ai_read")  # batches stored together count each other
             await record(conn)
         finished += 1
@@ -253,12 +259,11 @@ async def read_focus_entries(ctx: JobContext) -> None:
             if await focus_read_repo.to_ask(conn, ctx.case_id, version.id, uuid.uuid4()):  # as a new job sees it
                 await queue_focus_reading(conn, ctx.case_id, registry())
 
-    cap = checkout_cap(pool_max=ctx.database.max_size, concurrency=services.worker_concurrency)
     ctx.limit_checkouts(cap)
     if kit is not None:
         kit.usage_hooks.append(_note_model)
     try:
-        await bounded(todo, one, min(AT_ONCE, cap, kit.primary_limits.concurrency if kit else 1))
+        await bounded(todo, one, at_once)
         async with ctx.transaction() as conn:
             await focus_runs.end(conn, ctx.case_id, ctx.job_id)
             latest = await current_focus_version(conn, ctx.case_id)

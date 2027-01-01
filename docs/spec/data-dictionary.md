@@ -1567,7 +1567,7 @@ Switching it off deletes nothing: confirmed focus versions, scores and spot chec
 |---|---|
 | focus_version_id | Which confirmed issues were asked about |
 | model_id / prompt_version / prompt_hash | Which model was asked, and with which instructions and answer shape |
-| pack_versions / code_version | Which packs and which release of the software |
+| pack_versions / code_version | Which packs, and which release of the software asked (not the one that queued the job) |
 | max_output_tokens / batch_settings | How large an answer could be, and how many entries and pages went in one request |
 | config_hash | One value for all of the above: a different one is a new run |
 | started_at | When it began |
@@ -1585,5 +1585,6 @@ Switching it off deletes nothing: confirmed focus versions, scores and spot chec
 | run_id / entry_id / page_id | Which run got this answer, and about what |
 | text_version_id | Which reading of the page's words the answer was about; empty when the page had none yet |
 | status / grade / reason_key / word_ids | The answer, as in `focus_ai_reads`. Content |
-| supersedes_id | The earlier answer about the same entry that this one takes over from; that one is not changed |
+| batch_id / model_id | Which request got the answer, and which model gave it |
+| supersedes_id | The earlier answer about the same entry that this one takes over from; that one is not changed. Reading a page again gives its entries new ids, so an answer about earlier words is also superseded when its `text_version_id` is (`page_text_versions.superseded_at`) |
 
