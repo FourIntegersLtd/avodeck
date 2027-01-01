@@ -101,7 +101,7 @@ _LEDGER = (
     " where o.case_id = %(case)s"
     " union all"
     " select null, p.id, p.bundle_page_no, null, null, null, null, null, null, now_.id, p.quarantined,"
-    " null, null, null,"
+    " p.quarantined_at, null, null,"
     f" null, {_READ_AT.format(version='now_.id').replace('o.case_id', 'k.id').replace('o.page_id', 'p.id')},"
     " '{}', '{}', l.copy_of, l.half_of, l.replaced_by, null"
     " from (select page_id from links union select copy_of from links union select half_of from links"
@@ -125,6 +125,7 @@ class _Page:
     copy_of: uuid.UUID | None
     half_of: uuid.UUID | None
     replaced_by: uuid.UUID | None
+    quarantined_at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -225,9 +226,18 @@ class _Ledger:
                         ends.append(other)
         return tuple(ends)
 
-    def all_read(self, page_ids: Sequence[uuid.UUID]) -> bool:
-        """The named expert has read the current picture of each."""
-        return all(self._pages[i].read_at for i in page_ids)
+    def untold(self) -> list[tuple[_Row, _Page]]:
+        """A replaced page's line does not say what became of its replacement, so each page that now stands for one,
+        unread there, needs a line of its own. Those with no row saying it (a removed page is asked of nobody): each
+        with the first unread row that led to it."""
+        told = {r.page_id for r in self.rows if r.disposition in (None, "page_removed") or self.came_back(r)}
+        found: dict[uuid.UUID, tuple[_Row, _Page]] = {}
+        for r in self.rows:
+            if self.unread(r):
+                for end in self.replacements(r.page_id):
+                    if end not in told:
+                        found.setdefault(end, (r, self._pages[end]))
+        return list(found.values())
 
     def is_open(self, r: _Row) -> bool:
         return self.unread(r) and not self.removed(r.page_id, r.quarantined)
@@ -338,8 +348,10 @@ async def _ledger(conn: AsyncConnection, case_id: uuid.UUID) -> _Ledger:
     for row in await cur.fetchall():
         if row[0] is None:
             _, page_id, page_no, *_, copy_of, half_of, replaced_by, _ = row
-            current_id, quarantined, read_at = row[9], row[10], row[15]
-            pages.append(_Page(page_id, page_no, quarantined, current_id, read_at, copy_of, half_of, replaced_by))
+            current_id, quarantined, quarantined_at, read_at = row[9], row[10], row[11], row[15]
+            pages.append(
+                _Page(page_id, page_no, quarantined, current_id, read_at, copy_of, half_of, replaced_by, quarantined_at)
+            )
         else:
             rows.append(_Row(*row[:-4]))
     ledger = _Ledger(rows, pages)
@@ -441,8 +453,7 @@ class ObligationRecord:
     `disposition` is `transferred` or `page_removed`; `moved_to` the pages its copies are on. `quarantined_at` is when
     its page was quarantined, empty unless it is now. `came_back`: it was handed to a page kept that has since been
     removed unread, so it is this page's again, `read_at` includes a read of this page's current picture, and it must
-    not be told as moved. `replaced_by`: the pages that replaced its page, empty if none; `replacement_read`: the named
-    expert has read all of them."""
+    not be told as moved. `replaced_by`: the pages that replaced its page, empty if none."""
 
     id: uuid.UUID
     page_id: uuid.UUID
@@ -456,17 +467,16 @@ class ObligationRecord:
     quarantined_at: datetime | None
     came_back: bool
     replaced_by: tuple[uuid.UUID, ...]
-    replacement_read: bool
 
 
 async def obligation_history(conn: AsyncConnection, case_id: uuid.UUID) -> list[ObligationRecord]:
-    """Every obligation of the case, oldest first."""
+    """Every obligation of the case, oldest first; then one, not stored, for each replacement page no other speaks
+    of."""
     ledger = await _ledger(conn, case_id)
     out = []
     for r in ledger.rows:
         back = ledger.came_back(r)
         reads = [at for at in (r.read_own, r.read_current if back else None) if at is not None]
-        replaced_by = ledger.replacements(r.page_id)
         out.append(
             ObligationRecord(
                 r.id,
@@ -480,8 +490,24 @@ async def obligation_history(conn: AsyncConnection, case_id: uuid.UUID) -> list[
                 tuple(ledger.page_of(to) for to in [*r.copied_to, *r.moved_to]),
                 r.quarantined_at if r.quarantined else None,
                 back,
-                replaced_by,
-                bool(replaced_by) and ledger.all_read(replaced_by),
+                ledger.replacements(r.page_id),
+            )
+        )
+    for r, page in ledger.untold():
+        out.append(
+            ObligationRecord(
+                uuid.uuid5(r.id, str(page.page_id)),
+                page.page_id,
+                r.origin,
+                r.label_key,
+                r.issue_id,
+                page.read_at,
+                None,
+                None,
+                (),
+                page.quarantined_at if page.quarantined else None,
+                False,
+                (),
             )
         )
     return out

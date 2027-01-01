@@ -215,8 +215,6 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "screening_new_picture": "Page {page}: the page has a new picture, so the new picture had to be read.",
         "screening_removed": "Page {page}: closed on {date} because the page was removed.",
         "screening_replaced": "Page {page}: replaced by a clearer copy, page {numbers}.",
-        "screening_replaced_open": "Page {page}: replaced by a clearer copy, page {numbers}, which I have not read"
-        " yet.",
         "screening_why_period": "it is dated in the period I had to read in full",
         "screening_why_undated": "it has no date",
         "screening_why_kind": "its type is always read in full",
