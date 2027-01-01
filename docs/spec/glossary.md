@@ -33,6 +33,13 @@ Use these words in the interface. Users are GPs aged roughly 50–60 who are not
 | Final check | Validation, compliance check |
 | Your report has been served | Report submitted, finalised |
 | Something went wrong. Your work is saved. | Error 500, exception |
+| Waiting to be processed | Cut, queued, pending (ADR 0050; proposed wording until tried with GPs) |
+| Text found; facts still to come | OCR complete, words available |
+| Could not be processed automatically. Please check this page yourself | Failed, could not read, text extraction error |
+| New information found since you read this page. Please check it before using it | Late facts, facts added |
+| Parts of this page to check yourself | Unresolved regions |
+| Page image checked by you | Visual review, own-eyes check |
+| Pages processed / Facts found on 980 pages / Unsorted | Engine progress, coverage, uncategorised |
 | The named expert / you're the expert on this case | Case owner, assignee |
 | Who is this case for? (your practice or a team) | Organisation, tenant, workspace |
 | People, role | Members, membership, RBAC |
