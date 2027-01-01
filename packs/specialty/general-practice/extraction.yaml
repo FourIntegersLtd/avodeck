@@ -1,0 +1,187 @@
+# Identity and mandatory fields, span shapes, the risk list, sweep words and context cues (decision 0049).
+# Country-free; local words are added by the overlay. Draft: clinical adviser to confirm. Never built from
+# the evaluation's expected answers, recordings or generator word lists.
+identity_fields:
+  consultation: [date, clinician_name, setting]
+  phone_consultation: [date, clinician_name, setting]
+  home_visit: [date, clinician_name, setting]
+  result: [test, value, unit, date]
+  prescription: [drug, dose, date, repeat]
+  referral: [to, urgency, date]
+  letter: [from, to, specialty, date]
+  examination: [finding, value, unit, date]
+  safety_netting: [advice, date]
+  missed_appointment: [appointment_type, date]
+  task: [description, date]
+mandatory_fields:
+  consultation: [date]
+  phone_consultation: [date]
+  home_visit: [date]
+  result: [test, value]
+  prescription: [drug]
+  referral: [to]
+  letter: [date]
+  examination: [finding]
+  safety_netting: [advice]
+  missed_appointment: [date]
+  task: [description]
+value_is_not_a_span: []
+span_shapes: {consultation.date: date_like, phone_consultation.date: date_like, home_visit.date: date_like, result.date: date_like,
+  result.received_on: date_like, result.actioned_on: date_like, prescription.date: date_like, referral.date: date_like,
+  referral.acknowledged_on: date_like, letter.date: date_like, letter.received_on: date_like, letter.acknowledges_referral_dated: date_like,
+  examination.date: date_like, safety_netting.date: date_like, missed_appointment.date: date_like, task.date: date_like,
+  task.done_on: date_like, prescription.dose: has_number, prescription.quantity: has_number, prescription.drug: words,
+  result.test: words, referral.to: words, letter.from: words, letter.to: words, missed_appointment.appointment_type: words}
+high_stakes:
+- {kind: prescription, sample_rate: 0.1}
+- {kind: result, sample_rate: 0.1}
+- {kind: referral, sample_rate: 0.1}
+- {kind: task, sample_rate: 0.1}
+action_kinds: [referral, task]
+clause_splitters: [;, and then, ', then', and also]
+sweep:
+  terms:
+    drug: [paracetamol, ibuprofen, naproxen, aspirin, codeine, co-codamol, co-dydramol, dihydrocodeine, tramadol,
+      morphine, oxycodone, fentanyl, buprenorphine, gabapentin, pregabalin, amitriptyline, nortriptyline, sertraline,
+      citalopram, escitalopram, fluoxetine, paroxetine, mirtazapine, venlafaxine, duloxetine, diazepam, lorazepam,
+      temazepam, zopiclone, olanzapine, quetiapine, risperidone, lithium, sodium valproate, carbamazepine, lamotrigine,
+      levetiracetam, phenytoin, amoxicillin, co-amoxiclav, flucloxacillin, penicillin, clarithromycin, erythromycin,
+      azithromycin, doxycycline, trimethoprim, nitrofurantoin, ciprofloxacin, metronidazole, cefalexin, aciclovir,
+      fluconazole, nystatin, clotrimazole, omeprazole, lansoprazole, ranitidine, famotidine, metoclopramide, domperidone,
+      cyclizine, ondansetron, loperamide, mebeverine, senna, lactulose, macrogol, docusate, amlodipine, ramipril,
+      lisinopril, perindopril, losartan, candesartan, bisoprolol, atenolol, propranolol, doxazosin, indapamide,
+      bendroflumethiazide, furosemide, bumetanide, spironolactone, digoxin, amiodarone, atorvastatin, simvastatin,
+      rosuvastatin, clopidogrel, warfarin, apixaban, rivaroxaban, edoxaban, dabigatran, heparin, enoxaparin, glyceryl
+        trinitrate, GTN, isosorbide mononitrate, metformin, gliclazide, sitagliptin, linagliptin, empagliflozin,
+      dapagliflozin, insulin, levothyroxine, carbimazole, prednisolone, dexamethasone, hydrocortisone, betamethasone,
+      salbutamol, beclometasone, budesonide, formoterol, salmeterol, fluticasone, tiotropium, montelukast, cetirizine,
+      loratadine, fexofenadine, chlorphenamine, adrenaline, methotrexate, azathioprine, sulfasalazine, hydroxychloroquine,
+      allopurinol, colchicine, alendronic acid, colecalciferol, ferrous sulfate, ferrous fumarate, folic acid, hydroxocobalamin,
+      tamsulosin, finasteride, sildenafil, solifenacin, oxybutynin, tranexamic acid, norethisterone, desogestrel,
+      levonorgestrel, medroxyprogesterone, estradiol, donepezil, memantine, co-careldopa, sumatriptan, prochlorperazine,
+      nicotine, naloxone, methadone, NSAID, PPI, SSRI, statin, antibiotic, antibiotics]
+    dose_unit: [mg, g, gram, grams, microgram, micrograms, mcg, nanograms, ml, litre, units, unit, IU, mmol, '%',
+      tablet, tablets, tab, tabs, capsule, capsules, cap, caps, puff, puffs, drop, drops, sachet, sachets, patch,
+      patches, spray, sprays, pessary, suppository, ampoule, application, spoonful]
+    frequency: [od, o.d., bd, b.d., tds, t.d.s., qds, q.d.s., om, 'on', mane, nocte, prn, p.r.n., stat, once daily,
+      twice daily, three times daily, four times daily, once a day, twice a day, three times a day, four times a
+        day, daily, weekly, fortnightly, monthly, at night, in the morning, as required, as needed, when required,
+      as directed, every four hours, every six hours, every eight hours, alternate days]
+    investigation: [FBC, full blood count, haemoglobin, Hb, white cell count, WCC, platelets, MCV, ferritin, iron
+        studies, B12, folate, U&E, urea and electrolytes, sodium, potassium, urea, creatinine, eGFR, LFT, liver
+        function, ALT, ALP, bilirubin, albumin, calcium, TFT, thyroid function, TSH, T4, HbA1c, glucose, lipids,
+      cholesterol, HDL, CRP, ESR, PSA, INR, CA125, troponin, D-dimer, BNP, NT-proBNP, amylase, urate, coeliac screen,
+      blood culture, bloods, blood test, urinalysis, urine dip, MSU, stool sample, faecal calprotectin, FIT, swab,
+      smear, biopsy, histology, ECG, echocardiogram, echo, x-ray, xray, CXR, ultrasound, USS, CT, MRI, mammogram,
+      DEXA, endoscopy, colonoscopy, spirometry, peak flow, blood pressure, BP, pulse, heart rate, temperature, respiratory
+        rate, oxygen saturation, sats, SpO2, weight, height, BMI]
+    procedure: [injection, joint injection, vaccination, immunisation, dressing, suture, sutures, stitches, removal
+        of sutures, incision and drainage, excision, cryotherapy, catheter, catheterisation, ear syringing, microsuction,
+      coil fitting, implant, operation, surgery, transfusion, lumbar puncture, gastroscopy, cystoscopy, laparoscopy,
+      angiogram, angioplasty, stent, arthroscopy, appendicectomy, cholecystectomy, hysterectomy, caesarean, plaster
+        cast, nebuliser, resuscitation]
+    result_unit: [g/L, g/dL, mg/L, mg/dL, ug/L, ng/L, ng/ml, pg/ml, pmol/L, nmol/L, umol/L, micromol/L, mmol/L,
+      mmol/mol, mmHg, bpm, /min, kg, cm, kg/m2, L/min, IU/L, U/L, mIU/L, mU/L, fL, pg, x10^9/L, 10*9/L, 10^12/L,
+      mm/hr, ml/min, degrees, '%']
+    result_flag: [high, low, H, L, abnormal, normal, raised, reduced, elevated, borderline, critical, positive,
+      negative, detected, not detected, above range, below range, out of range, satisfactory, no action, repeat
+        advised]
+    action: [arrange, arranged, book, booked, request, requested, order, ordered, check, recheck, repeat, review,
+      reviewed, contact, call, ring, phone, chase, follow up, monitor, start, started, stop, stopped, continue,
+      increase, increased, decrease, reduce, reduced, switch, change, changed, prescribe, prescribed, advise, advised,
+      discuss, discussed, refer, admit, send, sent, discharge, weigh, examine, safety net]
+    referral: [refer, referred, referral, referral letter, urgent referral, routine referral, suspected cancer,
+      fast track, choose and book, advice and guidance, outpatient, clinic appointment, specialist opinion, secondary
+        care, for admission, self-refer, self-referral, rejected referral]
+    alert: [allergy, allergic, allergies, adverse reaction, anaphylaxis, intolerance, NKDA, no known drug allergies,
+      alert, warning, caution, safeguarding, at risk, vulnerable, do not prescribe, contraindicated, flag on record]
+    symptom: [pain, ache, headache, chest pain, abdominal pain, back pain, breathlessness, short of breath, SOB,
+      cough, wheeze, haemoptysis, palpitations, dizziness, collapse, syncope, fainting, fever, rigors, night sweats,
+      fatigue, tiredness, weight loss, loss of appetite, nausea, vomiting, haematemesis, diarrhoea, constipation,
+      change in bowel habit, rectal bleeding, PR bleeding, melaena, dysphagia, indigestion, dysuria, frequency of
+        urine, haematuria, retention, incontinence, vaginal bleeding, discharge, rash, itch, swelling, lump, bruising,
+      bleeding, numbness, tingling, weakness, visual disturbance, blurred vision, hearing loss, seizure, fit, confusion,
+      memory loss, low mood, anxiety, insomnia, suicidal, self-harm, c/o, complains of, presents with, worse, worsening]
+    diagnosis: [diagnosis, diagnosed, impression, imp, likely, probable, possible, query, differential, problem,
+      infection, URTI, LRTI, UTI, viral illness, pneumonia, sepsis, asthma, COPD, hypertension, diabetes, angina,
+      myocardial infarction, heart failure, atrial fibrillation, stroke, TIA, DVT, pulmonary embolism, cancer, carcinoma,
+      tumour, anaemia, depression, dementia, epilepsy, migraine, IBS, reflux, gastritis, appendicitis, meningitis,
+      cellulitis, eczema, psoriasis, osteoarthritis, rheumatoid arthritis, gout, fracture, sciatica, hypothyroidism,
+      kidney disease, CKD]
+    examination: [on examination, O/E, examination, examined, looks well, looks unwell, alert and orientated, apyrexial,
+      afebrile, chest clear, crackles, crepitations, heart sounds, murmur, abdomen soft, tender, non-tender, guarding,
+      rebound, bowel sounds, mass, palpable, lymph nodes, no abnormality, NAD, throat, tonsils, ears, tympanic membrane,
+      range of movement, straight leg raise, reflexes, power, sensation, gait, fundi, PR exam, breast exam, mental
+        state]
+    history: [history of, past medical history, PMH, previous, previously, family history, FH, social history, smoker,
+      non-smoker, ex-smoker, alcohol, units per week, occupation, lives alone, lives with, since, for several weeks,
+      recurrent, longstanding, drug history]
+    treatment_decision: [start, started, commence, commenced, stop, stopped, discontinued, withheld, hold, restart,
+      restarted, declined, refused, changed to, switched to, dose increased, dose reduced, titrate, trial of, continue,
+      continued, not for, watchful waiting, conservative management, no treatment, deferred, palliative]
+    safety_netting: [safety net, safety netting, safety-netting, return if, come back if, ring if, call if, seek
+        help if, seek urgent, if worse, if symptoms persist, if not improving, red flags, emergency department,
+      call an ambulance, review if, see again if, advice given, SOS]
+    consent: [consent, consented, verbal consent, written consent, informed, risks and benefits, explained, agreed,
+      agrees, declined, refused, does not wish, prefers, preference, wishes, capacity, lacks capacity, best interests,
+      chaperone, next of kin, advance decision, power of attorney, DNACPR]
+    hospital_event: [admitted, admission, inpatient, discharged, discharge summary, emergency department, ambulance,
+      paramedics, attended, attendance, clinic, outpatient, ward, intensive care, operation, theatre, transferred,
+      did not attend, DNA, out of hours, walk-in]
+    conclusion: [conclusion, impression, opinion of report, report, summary, findings, consistent with, suggestive
+        of, no evidence of, features of, in keeping with, comment, interpretation, sinus rhythm, no acute abnormality,
+      no growth, sensitive to, resistant to, malignancy]
+    follow_up: [follow up, follow-up, f/u, review in, see in, repeat in, recall, awaiting, outstanding, pending,
+      to chase, chase, not yet received, to be arranged, due, overdue, in two weeks, in one week, in 3 months, next
+        appointment, book again, monitor]
+  kinds:
+    drug: [prescription]
+    dose_unit: [prescription]
+    frequency: [prescription]
+    investigation: [result, examination]
+    procedure: &id001 [consultation, phone_consultation, home_visit, letter]
+    result_unit: [result, examination]
+    result_flag: [result]
+    action: [task, referral, consultation, phone_consultation, home_visit]
+    referral: [referral, letter]
+    alert: *id001
+    symptom: [consultation, phone_consultation, home_visit]
+    diagnosis: *id001
+    examination: [examination, consultation, phone_consultation, home_visit]
+    history: *id001
+    treatment_decision: [prescription, consultation, phone_consultation, home_visit, letter]
+    safety_netting: [safety_netting]
+    consent: *id001
+    hospital_event: [letter, missed_appointment]
+    conclusion: [result, letter]
+    follow_up: [task, safety_netting, missed_appointment]
+  not_a_fact:
+    administrative: [date of birth, DOB, address, postcode, telephone, printed on, printed by, page, of pages, registration
+        date, scanned, filed, attached, reference, ref no, confidential, dictated, typed, letter sent, message left,
+      invite sent, questionnaire sent]
+    allergy_list: [allergies, allergy list, allergies and adverse reactions, drug allergies, sensitivities]
+    past_medication_list: [past medication, past medications, past drugs, previous medication, discontinued medication,
+      stopped medication, medication history, inactive repeats]
+    furniture: [continued, continued overleaf, end of report, summary, contents, index, date, time, entry, author,
+      value, units, reference range, normal range, signature, signed, yours sincerely, dear doctor]
+context:
+  polarity:
+    negated: ['no', not, nil, without, denies, denied, no evidence of, no history of, no sign of, negative for,
+      absent, never, none, ruled out, excluded, free from, not complaining of]
+  temporality:
+    historical: [previous, previously, past, history of, PMH, in the past, years ago, months ago, last year, as
+        a child, childhood, resolved, former, old, h/o]
+    planned: [plan, will, to be, due, arrange, for review, next week, next month, booked for, awaiting, intends
+        to, if needed, consider, in future]
+  attribution:
+    relative: [family history, FH, mother, father, mum, dad, sister, brother, son, daughter, grandmother, grandfather,
+      aunt, uncle, cousin, parent, parents, sibling]
+    third_party: [wife, husband, partner, carer, friend, neighbour, reports that, according to, states that, says,
+      per patient, paramedics report, care home report]
+  action_status:
+    requested: [requested, ordered, arranged, sent, referred, booked, please, asked to, form given]
+    done: [done, completed, performed, taken, given, administered, actioned, seen, received, carried out]
+    declined: [declined, refused, does not want, did not want, opted not, not keen, turned down]
+    considered: [consider, considered, may need, might, could, discussed, if no better, possibility of, weighed
+        up]
+    not_indicated: [not indicated, not needed, not required, no need, unnecessary, not warranted, not appropriate]
