@@ -119,3 +119,59 @@ def test_output_holds_no_values(tmp_path: Path, capsys: pytest.CaptureFixture[st
     seen = capsys.readouterr()
     assert "secret-value" not in seen.out + seen.err
     assert "leaky-extra" not in seen.out + seen.err
+
+
+def test_one_kind_below_recall_fails_even_when_the_blend_passes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    truth = _truth(95, "alpha") + _truth(5, "beta")
+    assert _run(tmp_path, _found(truth[:97]), truth) == 1
+    err = capsys.readouterr().err
+    assert "GATE FAILED: recall.kind.beta" in err and "(2 of 5)" in err
+    assert "GATE FAILED: recall 0" not in err
+
+
+def test_only_the_named_kinds_are_gated_when_kinds_are_named(tmp_path: Path) -> None:
+    truth = _truth(95, "alpha") + _truth(5, "beta")
+    assert _run(tmp_path, _found(truth[:97]), truth, "--gate-kinds", "alpha") == 0
+    assert _run(tmp_path, _found(truth[:97]), truth, "--gate-kinds", "alpha,beta") == 1
+
+
+def test_clinical_actions_are_gated_together(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    truth = _truth(90, "alpha") + _truth(5, "beta") + _truth(5, "gamma")
+    args = ("--gate-kinds", "alpha", "--action-kinds", "beta,gamma")
+    assert _run(tmp_path, _found(truth[:98]), truth, *args) == 1
+    assert "GATE FAILED: recall.clinical_actions" in capsys.readouterr().err
+    assert _run(tmp_path, _found(truth[:99]), truth, *args) == 0
+
+
+@pytest.mark.parametrize("option", ["--action-kinds", "--gate-kinds"])
+def test_a_named_kind_with_no_expected_facts_exits_2(
+    tmp_path: Path, option: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    truth = _truth(10)
+    assert _run(tmp_path, _found(truth), truth, option, "alpha,mistyped") == 2
+    assert "mistyped" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("expected", [[], ["not a fact"], [{"page": "one", "kind": "alpha", "value": "v"}], {}])
+def test_an_empty_or_malformed_expected_file_exits_2(
+    tmp_path: Path, expected: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _run(tmp_path, [], expected) == 2
+    assert "expected facts" in capsys.readouterr().err
+
+
+def test_finding_nothing_has_no_precision() -> None:
+    assert recorded_score.score([], _truth(3)).precision == 0.0
+
+
+def test_merge_replay_sees_a_different_field_and_a_repeated_fact() -> None:
+    low: list[dict[str, Any]] = [{"page": 1, "kind": "k", "value": "one", "fields": {"dose": "5"}}]
+    high: list[dict[str, Any]] = [{"page": 1, "kind": "k", "value": "one", "fields": {"dose": "10"}}]
+
+    def first(ordered: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+        return list(ordered[0])
+
+    assert recorded_score.merge_replay({1: [low, high], 2: [low, low + low]}, first) == [1, 2]
+    assert recorded_score.merge_replay({1: [low, high], 2: [low, low + low]}, recorded_score.union) == []
