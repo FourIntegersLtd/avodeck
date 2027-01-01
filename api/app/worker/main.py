@@ -33,6 +33,7 @@ from app.core.config import (
     job_time_limits,
     pipeline_batch_settings,
     queue_retention_days,
+    worker_sandbox_settings,
 )
 from app.core.crypto import key_provider_from_env
 from app.core.db import Database
@@ -165,7 +166,9 @@ async def run(env: Mapping[str, str] | None = None, *, features: str = DEFAULT_P
     scanner_from_env(source)  # no scanner configured ends the process now, not at the first scan job
     check_cell_key(source)  # no cell key ends it now, not at the first deferred mail
     sweep_scratch()  # plaintext a crashed run left in the scratch directory (DP-06)
-    await sandbox.start(prewarm=SANDBOX_PREWARM)  # parser children start now with the parsing modules imported (DP-09)
+    await sandbox.start(
+        worker_sandbox_settings(source), prewarm=SANDBOX_PREWARM
+    )  # parser children start now with the parsing modules imported (DP-09)
     concurrency = env_int(source, "WORKER_CONCURRENCY", 4, minimum=1)
     check_pipeline_window(source, concurrency=concurrency)
     await open_database_with_retry(worker.database)

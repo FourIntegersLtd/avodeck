@@ -17,6 +17,7 @@ import asyncio
 import logging
 import os
 import struct
+import time
 from collections.abc import AsyncIterable, Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
@@ -140,6 +141,46 @@ class RecordedScanner:
                 return ScanResult(clean=False, signature=EICAR_SIGNATURE)
             tail = window[-(len(_EICAR) - 1) :]
         return ScanResult(clean=True)
+
+
+class ScannerWake:
+    """Wakes a sleeping scanner in the background when an upload starts, so its start-up overlaps the upload.
+
+    `start()` never waits and never raises; uploads that start while a wake is running share it. A wake is only a
+    connection check (`ping`, with the scanner's own wake budget): it is never a verdict, and every file is still
+    scanned in full. The log line carries an outcome label and milliseconds only (rule 6).
+    """
+
+    def __init__(self, scanner: object) -> None:
+        self._scanner = scanner
+        self._task: asyncio.Task[None] | None = None
+
+    def start(self) -> None:
+        ping = getattr(self._scanner, "ping", None)
+        if ping is None or (self._task is not None and not self._task.done()):
+            return
+        self._task = asyncio.get_running_loop().create_task(self._wake(ping))
+
+    async def _wake(self, ping: Callable[[], Awaitable[None]]) -> None:
+        began = time.monotonic()
+        outcome = "ready"
+        try:
+            await ping()
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
+        except Exception:  # noqa: BLE001 - a failed wake only means the scan waits for the scanner itself
+            outcome = "unavailable"
+        finally:
+            log.info("scanner wake: %s in %d ms", outcome, int((time.monotonic() - began) * 1000))
+
+    async def aclose(self) -> None:
+        task, self._task = self._task, None
+        if task is not None and not task.done():
+            task.cancel()
+        if task is not None:
+            with suppress(asyncio.CancelledError):
+                await task
 
 
 # A deployed cell is a Railway service (ADR 0021): Railway puts this variable in every service's environment, so nobody

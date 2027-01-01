@@ -301,6 +301,20 @@ def sandbox_settings(env: Mapping[str, str] | None = None) -> SandboxSettings:
     )
 
 
+WORKER_SANDBOX_KEYS = ("POOL_SIZE", "LAZY", "IDLE_SECONDS")
+
+
+def worker_sandbox_settings(env: Mapping[str, str] | None = None) -> SandboxSettings:
+    """The worker's parser sandbox: `sandbox_settings` with `WORKER_SANDBOX_POOL_SIZE`, `WORKER_SANDBOX_LAZY` and
+    `WORKER_SANDBOX_IDLE_SECONDS` taking the place of the `SANDBOX_*` value when set. Unset, it is the shared value."""
+    source = os.environ if env is None else env
+    merged = dict(source)
+    for key in WORKER_SANDBOX_KEYS:
+        if source.get(f"WORKER_SANDBOX_{key}", "").strip():
+            merged[f"SANDBOX_{key}"] = source[f"WORKER_SANDBOX_{key}"]
+    return sandbox_settings(merged)
+
+
 DEFAULT_SSE_SAFETY_POLL_SECONDS = 30.0
 
 
