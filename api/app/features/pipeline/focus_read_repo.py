@@ -9,11 +9,12 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
-from psycopg import AsyncConnection
+from psycopg import AsyncConnection, sql
+from psycopg.rows import dict_row
 
 from app.core.contracts.focus import READ_FOCUS, SCORE_FOCUS, RouteRun, RouteStatus
 from app.core.contracts.set_aside import not_set_aside_sql
@@ -255,3 +256,97 @@ async def run_of(
         started_at=started_at,
         finished_at=datetime.now(UTC),
     )
+
+
+Mark = Literal["sorted_at", "first_ai_answer_at", "screened_at", "core_graded_at"]
+
+
+@dataclass(frozen=True)
+class BatchCost:
+    """What one batch cost (`focus_batch_usage`). None means not measured."""
+
+    batch_id: uuid.UUID
+    entries: int
+    issues: int
+    calls: int
+    input_tokens: int | None
+    output_tokens: int | None
+    thinking_tokens: int | None
+    estimated_input_tokens: int | None
+    limiter_wait_ms: int
+    rate_limited: int
+    wall_ms: int
+
+
+async def mark(conn: AsyncConnection, job_id: uuid.UUID, name: Mark, at: datetime | None = None) -> None:
+    """Records a mark of a job, now unless `at` is given. A mark already recorded is not moved."""
+    await conn.execute(
+        sql.SQL(
+            "insert into app.focus_job_marks as m (job_id, {c}) values (%s, coalesce(%s::timestamptz, now()))"
+            " on conflict (job_id) do update set {c} = coalesce(m.{c}, excluded.{c})"
+        ).format(c=sql.Identifier(name)),
+        (job_id, at),
+    )
+
+
+async def store_usage(conn: AsyncConnection, job_id: uuid.UUID, cost: BatchCost) -> None:
+    await conn.execute(
+        "insert into app.focus_batch_usage (job_id, batch_id, entries, issues, calls, input_tokens, output_tokens,"
+        " thinking_tokens, estimated_input_tokens, limiter_wait_ms, rate_limited, wall_ms)"
+        " values (%(job_id)s, %(batch_id)s, %(entries)s, %(issues)s, %(calls)s, %(input_tokens)s, %(output_tokens)s,"
+        " %(thinking_tokens)s, %(estimated_input_tokens)s, %(limiter_wait_ms)s, %(rate_limited)s, %(wall_ms)s)",
+        asdict(cost) | {"job_id": job_id},
+    )
+
+
+async def answered(conn: AsyncConnection, case_id: uuid.UUID, batch_id: uuid.UUID) -> bool:
+    """Whether an answer of this batch was stored: one whose entry changed while it was asked about is not."""
+    cur = await conn.execute(
+        "select exists (select 1 from app.focus_ai_reads where case_id = %s and batch_id = %s and status = 'read')",
+        (case_id, batch_id),
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
+async def left_to_screen(
+    conn: AsyncConnection, case_id: uuid.UUID, focus_version_id: uuid.UUID, job_id: uuid.UUID
+) -> set[uuid.UUID] | None:
+    """The entries this search is for that have no answer and no try used: screened only if they have no words. None
+    when an entry is certainly not screened: not reached, with a try left, or being asked about by another job that
+    runs. One left as `asking` by a run that ended, this job's own earlier run included, is out of tries."""
+    cur = await conn.execute(
+        "select s.entry_id, a.id is null or a.times_asked > 0"
+        + _ASKED_ABOUT
+        + " and (a.id is null or (a.status <> 'read' and (a.times_asked < %(most)s or (a.status = 'asking'"
+        " and a.job_id <> %(job)s and exists (select 1 from app.jobs j where j.id = a.job_id"
+        " and j.status = 'running')))))",
+        {"case": case_id, "version": focus_version_id, "job": job_id, "most": MOST_SORTS},
+    )
+    rows = await cur.fetchall()
+    return None if any(open_ for _, open_ in rows) else {entry_id for entry_id, _ in rows}
+
+
+async def measurements(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The marks of each read job of a case, and its batch rows, oldest first. Each row's `job` numbers its job."""
+    async with conn.cursor(row_factory=dict_row) as cur:
+        jobs = (
+            " from (select id, row_number() over (order by created_at, id) as job from app.jobs"
+            " where case_id = %s and kind = %s) j"
+        )
+        await cur.execute(
+            "select j.job, m.sorted_at, m.first_ai_answer_at, m.screened_at, m.core_graded_at"
+            + jobs
+            + " join app.focus_job_marks m on m.job_id = j.id order by j.job",
+            (case_id, READ_FOCUS),
+        )
+        marks = await cur.fetchall()
+        await cur.execute(
+            "select j.job, u.entries, u.issues, u.calls, u.input_tokens, u.output_tokens, u.thinking_tokens,"
+            " u.estimated_input_tokens, u.limiter_wait_ms, u.rate_limited, u.wall_ms"
+            + jobs
+            + " join app.focus_batch_usage u on u.job_id = j.id order by j.job, u.at, u.id",
+            (case_id, READ_FOCUS),
+        )
+        batches = await cur.fetchall()
+    return marks, batches
