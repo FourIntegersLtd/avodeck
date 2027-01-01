@@ -309,44 +309,45 @@ async def sign_report(
     attempt = uuid.uuid4().hex  # each attempt writes its own files; the row records the ones that won
     paths = {fmt: file_path(case_id, version_id, f"signed-{attempt}.{fmt}") for fmt in FILE_KINDS}
     hashes = {fmt: sha256(files[fmt]) for fmt in FILE_KINDS}
-    for fmt in FILE_KINDS:
-        await storage.put(paths[fmt], await crypto.encrypt(conn, case_id, files[fmt], purpose=paths[fmt]))
-        await conn.execute(
-            "insert into app.report_snapshots (case_id, report_version_id, kind, content_ref, sha256)"
-            " values (%s, %s, %s, %s, %s)",
-            (case_id, version_id, fmt, paths[fmt], hashes[fmt]),
-        )
-    for snap_kind, content in (await frozen(conn, case_id, pack, signature, figures)).items():
-        plain = canonical(content)
-        sealed = await crypto.encrypt(conn, case_id, plain, purpose=snapshot_purpose(snap_kind))
-        await conn.execute(
-            "insert into app.report_snapshots (case_id, report_version_id, kind, content, sha256)"
-            " values (%s, %s, %s, %s, %s)",
-            (case_id, version_id, snap_kind, sealed, sha256(plain)),
-        )
-    name = await _signed_name(conn, case_id, kind, pack.language)
-    try:  # after the slow steps, next to the seal
-        # The revision lock stops neither a change of state, a page read nor another person's own-eyes check.
+    try:
+        for fmt in FILE_KINDS:
+            await storage.put(paths[fmt], await crypto.encrypt(conn, case_id, files[fmt], purpose=paths[fmt]))
+            await conn.execute(
+                "insert into app.report_snapshots (case_id, report_version_id, kind, content_ref, sha256)"
+                " values (%s, %s, %s, %s, %s)",
+                (case_id, version_id, fmt, paths[fmt], hashes[fmt]),
+            )
+        for snap_kind, content in (await frozen(conn, case_id, pack, signature, figures)).items():
+            plain = canonical(content)
+            sealed = await crypto.encrypt(conn, case_id, plain, purpose=snapshot_purpose(snap_kind))
+            await conn.execute(
+                "insert into app.report_snapshots (case_id, report_version_id, kind, content, sha256)"
+                " values (%s, %s, %s, %s, %s)",
+                (case_id, version_id, snap_kind, sealed, sha256(plain)),
+            )
+        name = await _signed_name(conn, case_id, kind, pack.language)
+        # After the slow steps, next to the seal. The revision lock stops neither a change of state, a page read nor
+        # another person's own-eyes check.
         if manifest is not None:
             if (await _open_nothing(conn, case_id, pack, crypto, reads, version_id)).hash != manifest.hash:
                 raise _changed()
         await _scope_unchanged(conn, case_id, pack, crypto, reads, version_id)
         await _findings_decided(conn, case_id)
         await _wording_help_said(conn, case_id, pack, crypto, version_id)  # the opinion screen takes no lock of ours
-    except ApiError:
+        if manifest is not None:  # what was signed over, kept with the version (rule 8)
+            await conn.execute(
+                "insert into app.report_page_manifests (report_version_id, case_id, revision_number, manifest_hash,"
+                " manifest_rows) values (%s, %s, %s, %s, %s)",
+                (version_id, case_id, manifest.revision, manifest.hash, Jsonb(manifests.rows_json(manifest.rows))),
+            )
+        cur = await conn.execute(
+            "update app.report_versions set status = 'locked', display_name = %s, docx_path = %s, pdf_path = %s,"
+            " sha256 = %s where id = %s returning locked_at, sha256",
+            (name, paths["docx"], paths["pdf"], version_hash(hashes["docx"], hashes["pdf"]), version_id),
+        )
+    except Exception:
         await storage.delete(list(paths.values()))  # the rows roll back with the request; the files do not
         raise
-    if manifest is not None:  # what was signed over, kept with the version (rule 8)
-        await conn.execute(
-            "insert into app.report_page_manifests (report_version_id, case_id, revision_number, manifest_hash,"
-            " manifest_rows) values (%s, %s, %s, %s, %s)",
-            (version_id, case_id, manifest.revision, manifest.hash, Jsonb(manifests.rows_json(manifest.rows))),
-        )
-    cur = await conn.execute(
-        "update app.report_versions set status = 'locked', display_name = %s, docx_path = %s, pdf_path = %s,"
-        " sha256 = %s where id = %s returning locked_at, sha256",
-        (name, paths["docx"], paths["pdf"], version_hash(hashes["docx"], hashes["pdf"]), version_id),
-    )
     locked = await cur.fetchone()
     assert locked is not None
     await conn.execute(

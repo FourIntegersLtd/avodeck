@@ -229,7 +229,7 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
       {check?.warnings_status === "pending" && <p className="av-muted">{w("check.warnings_pending")}</p>}
       {check?.warnings_status === "not_run" && <p className="av-muted">{w("check.warnings_not_run")}</p>}
 
-      {ready && version && <SignPanel signing={signing} caseId={caseId} version={version} declarations={declarations} onDone={report.reload} onCheckAgain={() => void checkAgain()} onRefused={(message) => { setRefused(message); found.reload(); }} />}
+      {ready && version && <SignPanel signing={signing} caseId={caseId} version={version} declarations={declarations} onDone={() => { setRefused(null); report.reload(); }} onCheckAgain={() => void checkAgain()} onRefused={(message) => { setRefused(message); found.reload(); }} />}
 
       {spotOpen && <SpotCheck caseId={caseId} />}
 

@@ -332,7 +332,7 @@ def reading_statement(
     `full`: pages read in full; those read only through an entry are `via_entry`."""
     pages = counted(language, "page", total)
     set_aside = word(language, "scope_set_aside", n=counted(language, "page", aside)) if aside else ""
-    if via_entry or opened or unopened or unreadable:
+    if full < total - aside:
         head = word(language, "scope_records", total=pages, aside=set_aside, read=counted(language, "page", full))
         if via_entry:
             head += word(language, "scope_via_entry", via=counted(language, "page", via_entry))
@@ -384,6 +384,9 @@ def statement(manifest: Manifest, language: str) -> tuple[list[str], list[str]]:
     every = manifest.rows
     rows = [r for r in every if not r.excluded]
     status = {r.page_no: r.reads[NAMED] for r in rows}
+    # A failed page the expert checked by eye is said to be that below, and not also to be unread.
+    by_eye = {r.page_no for r in rows if r.state == "failed" and _latest_whole_page(r, True) is not None}
+    unread = [r for r in rows if r.reads[NAMED] not in READ and r.page_no not in by_eye]
     read = [n for n, s in status.items() if s in READ]
     via_entry = [n for n, s in status.items() if s == "read_via_entry"]
     full = len(read) - len(via_entry)
@@ -393,9 +396,9 @@ def statement(manifest: Manifest, language: str) -> tuple[list[str], list[str]]:
         aside=len(every) - len(rows),
         full=full,
         via_entry=len(via_entry),
-        opened=[r.page_no for r in rows if not r.untyped and r.reads[NAMED] == "opened"],
-        unopened=[r.page_no for r in rows if not r.untyped and r.reads[NAMED] == "unread"],
-        unreadable=[r.page_no for r in rows if r.untyped and r.reads[NAMED] not in READ],
+        opened=[r.page_no for r in unread if not r.untyped and r.reads[NAMED] == "opened"],
+        unopened=[r.page_no for r in unread if not r.untyped and r.reads[NAMED] == "unread"],
+        unreadable=[r.page_no for r in unread if r.untyped],
         copies=sum(1 for r in rows if r.suggested_copy),
     )
 
