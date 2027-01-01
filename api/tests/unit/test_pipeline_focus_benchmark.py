@@ -613,3 +613,49 @@ def test_a_first_model_of_no_known_family_leaves_the_second_to_run(
     assert {p["modelId"] for p in boto.sent} == {HAIKU}
     assert report(out)["models"]["sonnet"] == {"run": False, "why": "no known request shape for its family"}
     assert len(rows(out, "arm", "haiku")) == len(ARMS) * 2
+
+
+@pytest.mark.parametrize(
+    ("code", "status"),
+    [("ValidationException", 400), ("ThrottlingException", 429), ("AccessDeniedException", 403)],
+)
+def test_a_run_in_which_every_request_was_refused_is_incomplete(
+    stand_in: Callable[..., Boto], tmp_path: Path, capsys: pytest.CaptureFixture[str], code: str, status: int
+) -> None:
+    def refuse(n: int, params: dict[str, Any]) -> None:
+        raise _error(code, status)
+
+    stand_in(refuse, count=_error(code, status))
+    out = tmp_path / "b.json"
+
+    assert bench(out) == 1
+
+    found = report(out)
+    assert found["partial"] is True and found["stopped"] is None and found["failed"] is None
+    assert "sonnet" in found["incomplete"] and "haiku" in found["incomplete"]
+    table = out.with_suffix(".md").read_text()
+    assert "partial" in table.splitlines()[0] and found["incomplete"] in table
+    assert found["incomplete"] in capsys.readouterr().out
+
+
+def test_a_model_whose_every_arm_request_was_refused_makes_the_run_incomplete(
+    stand_in: Callable[..., Boto], tmp_path: Path
+) -> None:
+    def refuse_haiku(n: int, params: dict[str, Any]) -> None:
+        if params["modelId"] == HAIKU:
+            raise _error("ValidationException", 400)
+
+    stand_in(refuse_haiku)
+    out = tmp_path / "b.json"
+
+    assert bench(out) == 1
+    assert report(out)["incomplete"] == "haiku: no arm request was answered"
+    assert len(rows(out, "arm")) == len(ARMS) * 2  # what sonnet measured is kept
+
+
+def test_a_whole_run_says_nothing_is_missing(stand_in: Callable[..., Boto], tmp_path: Path) -> None:
+    stand_in()
+    out = tmp_path / "b.json"
+
+    assert bench(out) == 0
+    assert report(out)["incomplete"] is None
