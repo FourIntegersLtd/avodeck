@@ -116,3 +116,14 @@ def test_the_answer_shape_has_no_free_text() -> None:
     properties = task.schema["properties"]["regions"]["items"]["properties"]
     assert set(properties) == {"candidate_id", "has_fact", "kind", "entry_anchor", "record_anchor", "fields"}
     assert "value" not in properties
+
+
+def test_an_answer_citing_only_words_outside_its_region_does_not_close_it() -> None:
+    got = read(pointed("w4:region", fields=[{"name": "value", "word_ids": ["w2"]}]), batch=(SECOND,))
+    assert (got.pointed, got.unresolved) == ((), (UnresolvedRegion(("w4",), "not_asked"),))
+
+
+def test_a_bad_second_answer_leaves_the_region_unresolved() -> None:
+    got = read(pointed(), pointed(fields=[{"name": "value", "word_ids": ["w99"]}]), batch=(FIRST,))
+    assert len(got.pointed) == 1
+    assert (got.unresolved, got.refused) == ((UnresolvedRegion(("w2", "w3"), "not_asked"),), 0)

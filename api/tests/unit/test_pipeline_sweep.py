@@ -254,3 +254,101 @@ def test_words_outside_every_occurrence_are_still_swept() -> None:
 
 def test_a_struck_word_raises_nothing() -> None:
     assert run([PageWord("w1", "zzdrug", struck=True)], []) == ()
+
+
+def test_an_action_without_a_target_is_still_a_candidate() -> None:
+    words, occurrences = page("zzarrange bloods and then zzreview chart and then zzcontact")
+    found = run(words, occurrences)
+    assert any(ids(words, "zzcontact")[0] in c.word_ids for c in found)
+
+
+def test_a_reference_range_with_a_unit_is_not_a_result_of_its_own() -> None:
+    for line in ("zzalpha 12 zzu (3 - 9 zzu)", "zzalpha 12 3-9 zzu"):
+        words, occurrences = page(line, kind="row")
+        cited = [fact("measurement", ids(words, "zzalpha", "12") + tuple(w.word_id for w in words if w.text == "zzu"))]
+        assert checks(run(words, occurrences, cited[:1])) == [], line
+    # a range that is the only figure is still a result
+    assert checks(run(*page("zzalpha 3-9 zzu", kind="row"))) == ["result_row_without_fact"]
+
+
+def by_columns(*rows: str) -> tuple[list[PageWord], list[Occurrence]]:
+    """A table whose words are stored column by column; each row is an occurrence."""
+    table = [row.split() for row in rows]
+    words: list[PageWord] = []
+    at: list[list[str]] = [[] for _ in table]
+    for column in range(len(table[0])):
+        for n, row in enumerate(table):
+            words.append(PageWord(f"w{len(words) + 1}", row[column]))
+            at[n].append(words[-1].word_id)
+    return words, [Occurrence(ids_[0], "row", tuple(ids_)) for ids_ in at]
+
+
+def test_nearness_is_measured_in_row_order() -> None:
+    assert "prescription_like" in classes(run(*by_columns(*["zzdrug 5 zzdaily"] * 12)))
+    assert "number_unit" in classes(run(*by_columns(*["zzalpha 12 3-9"] * 12)))
+
+
+def test_a_not_a_fact_match_lowers_rank_and_keeps_the_checks() -> None:
+    words, occurrences = page("zzphone zzalpha 12 zzu", kind="row")
+    (found,) = run(words, occurrences, [fact("measurement", ids(words, "12", "zzu"))])
+    assert found.check == "result_row_without_fact"
+    assert found.rank < 1
+    listed = page("zzphone zzdrug 5", "zzphone zzother 10")
+    assert checks(run(*listed)) == ["medication_row_without_fact"] * 2
+
+
+def test_an_allergy_line_does_not_mark_the_list_below_it() -> None:
+    words, occurrences = page("zzallergies none", "zzdrug 5 mg zzdaily", "zzother 10 mg zzdaily")
+    found = [c for c in run(words, occurrences) if "drug" in c.classes]
+    assert [c.check for c in found] == ["medication_row_without_fact"] * 2
+    assert all(c.rank > 1 for c in found)
+
+
+def test_a_heading_carries_into_the_context_below_it() -> None:
+    for heading in ("zzfamily history", "ZZFAMILY HISTORY", "Zzfamily History:"):
+        found = run(*page(heading, "zzache"))
+        (under,) = [c for c in found if "diagnosis" in c.classes]
+        assert under.context["attribution"] == "relative", heading
+    after = run(*page("zzfamily history", "OTHER", "zzache"))
+    assert [c.context["attribution"] for c in after if "diagnosis" in c.classes] == ["patient"]
+
+
+def test_a_context_cue_stays_in_its_clause() -> None:
+    rules = Rules(clause_splitters=("zzbut", ";"))
+    words, occurrences = page("zzno fever zzbut zzache today")
+    (found,) = sweep.candidates(words, occurrences, (), PACK, rules)
+    assert found.context["polarity"] == "stated"
+
+
+def test_a_context_value_with_no_cue_is_marked_as_a_default() -> None:
+    (found,) = run(*page("zzno zzache today"))
+    assert found.context["defaulted"] == "attribution,temporality"
+
+
+def test_overlapping_action_terms_give_one_candidate() -> None:
+    rules = Rules()
+    rules.sweep["terms"]["action"] = ["zzarrange", "zzarrange urgent"]
+    words, occurrences = page("zzarrange urgent bloods and then zzarrange chart")
+    found = sweep.candidates(words, occurrences, (), PACK, rules)
+    assert len({c.candidate_id for c in found}) == len(found)
+
+
+def test_common_date_forms_are_candidates() -> None:
+    for line in ("seen 3rd April 2024", "seen April 2024", "seen 3 Apr 24"):
+        assert "date" in classes(run(*page(line))), line
+    for line in ("seen in 2024", "took 3 of 24"):
+        assert "date" not in classes(run(*page(line))), line
+
+
+def test_a_title_case_heading_is_a_heading() -> None:
+    assert "heading_value" in classes(run(*page("Current Problems", "gout")))
+
+
+def test_words_outside_every_occurrence_are_split_by_line() -> None:
+    boxed = [
+        PageWord(f"w{n + 1}", "zzdrug", polygon=(0.0, y, 1.0, y, 1.0, y + 1, 0.0, y + 1))
+        for n, y in enumerate((0.0, 0.0, 5.0))
+    ]
+    assert [c.word_ids for c in run(boxed, [])] == [("w1", "w2"), ("w3",)]
+    unboxed = [PageWord(f"w{n}", "zzdrug") for n in range(3000)]
+    assert max(len(c.word_ids) for c in run(unboxed, [])) <= 40
