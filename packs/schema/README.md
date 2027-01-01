@@ -14,6 +14,7 @@ Required keys per layer are listed in `docs/architecture.md` 3.7. Pack lint rule
 ## `ai_screening` (optional)
 
 In a case-type `pack.yaml`; an overlay `pack.yaml` may carry it too, and each key it states replaces the case type's.
+A case type that `extends:` another keeps the other's keys in the same way.
 
 - `requires_read`: the screening grades whose pages must be read before sign-off, a non-empty list of unique values from
   `none`, `may`, `clear`, `cannot_assess`. Default `[clear]`.

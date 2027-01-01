@@ -1227,6 +1227,9 @@ class PackLibrary:
         for name, content in pack.files.items():
             files[name] = _merge(files[name], content) if name in files else content
         meta = {**parent.meta, **pack.meta}
+        ours, theirs = pack.meta.get("ai_screening"), parent.meta.get("ai_screening")
+        if isinstance(ours, dict) and isinstance(theirs, dict):  # key by key; a wrong block is left for the schema
+            meta["ai_screening"] = {**theirs, **ours}
         return Pack(layer, code, pack.root, meta, files, {**parent.sources, **pack.sources}, pack.raw_text)
 
     def _check_overlays(self) -> None:
