@@ -24,6 +24,7 @@ create table app.page_source_versions (
   legacy boolean not null default false,
   from_at timestamptz not null default now(),
   superseded_at timestamptz,
+  created_at timestamptz not null default now(),
   unique (id, page_id, case_id),
   unique (page_id, source_event),
   foreign key (case_id) references app.cases (id) on delete restrict
@@ -41,6 +42,7 @@ create table app.page_text_versions (
   source_event text not null check (length(source_event) <= 100),
   from_at timestamptz not null default now(),
   superseded_at timestamptz,
+  created_at timestamptz not null default now(),
   unique (id, page_id, case_id),
   unique (page_id, source_event),
   foreign key (case_id) references app.cases (id) on delete restrict,

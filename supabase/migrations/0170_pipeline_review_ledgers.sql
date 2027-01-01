@@ -20,6 +20,7 @@ create table app.case_review_ledgers (
   pages_total integer not null check (pages_total >= 0),
   pages_versioned integer not null check (pages_versioned >= 0),
   pages_reconciled integer not null check (pages_reconciled >= 0),
+  created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 

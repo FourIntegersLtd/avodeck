@@ -2433,13 +2433,6 @@ async def split_family(conn: AsyncConnection, document_id: uuid.UUID) -> tuple[u
     return None if row is None else (row[0], list(row[1]))
 
 
-async def queued_job(conn: AsyncConnection, case_id: uuid.UUID, kind: str) -> bool:
-    cur = await conn.execute(
-        "select 1 from app.jobs where case_id = %s and kind = %s and status = 'queued' limit 1", (case_id, kind)
-    )
-    return await cur.fetchone() is not None
-
-
 async def split_count(conn: AsyncConnection, case_id: uuid.UUID) -> int:
     cur = await conn.execute(
         "select count(*) from app.documents"
