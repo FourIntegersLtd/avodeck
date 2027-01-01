@@ -19,6 +19,7 @@ from app.core.contracts.focus import Evidence, priority_level
 from app.core.packs import default_library
 from tests.http.test_reader_focus_piles_routes import aconn, app, base, serve, storage, world  # noqa: F401
 from tests.repository.test_pipeline_record_entries import add_entry
+from tests.support.page_versions import version_page
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -32,9 +33,9 @@ TOP = {"status", "focus_version", "counts", "entries", "next_cursor", "checking"
 SECRETS = ("zz_secret_reason", "zz_secret_grade", "zz-model", "zz-prompt", "w7", "w9", "anaemia", "ai_positive")
 
 
-def _versions(admin: psycopg.Connection, world: dict[str, Any], n: int) -> tuple[uuid.UUID, uuid.UUID]:
+def _versions(admin: psycopg.Connection, w: dict[str, Any], n: int) -> tuple[uuid.UUID, uuid.UUID]:
     """The page's current picture and words, as the pipeline records them."""
-    page, case = world["pages"][n], world["case"]
+    page, case = w["pages"][n], w["case"]
     found = admin.execute(
         "select s.id, t.id from app.page_source_versions s join app.page_text_versions t on t.source_version_id = s.id"
         " where s.page_id = %s and s.superseded_at is null and t.superseded_at is null",
@@ -42,11 +43,7 @@ def _versions(admin: psycopg.Connection, world: dict[str, Any], n: int) -> tuple
     ).fetchone()
     if found:
         return found[0], found[1]
-    source, text = uuid.uuid4(), uuid.uuid4()
-    admin.execute(
-        "insert into app.page_source_versions (id, case_id, page_id, source_event) values (%s, %s, %s, %s)",
-        (source, case, page, f"zz:{source}"),
-    )
+    source, text = version_page(admin, case, page), uuid.uuid4()
     admin.execute(
         "insert into app.page_text_versions (id, case_id, page_id, source_version_id, words_fingerprint, word_count,"
         " source_event) values (%s, %s, %s, %s, %s, 1, %s)",
@@ -56,29 +53,29 @@ def _versions(admin: psycopg.Connection, world: dict[str, Any], n: int) -> tuple
 
 
 def _owe(
-    admin: psycopg.Connection, world: dict[str, Any], n: int, origin: str, label: str, entry: bool = True
+    admin: psycopg.Connection, w: dict[str, Any], n: int, origin: str, label: str, entry: bool = True
 ) -> uuid.UUID:
-    source, text = _versions(admin, world, n)
+    source, text = _versions(admin, w, n)
     made = uuid.uuid4()
     admin.execute(
         "insert into app.page_review_obligations (id, case_id, page_id, source_version_id, origin, label_key, entry_id,"
         " text_version_id) values (%s, %s, %s, %s, %s, %s, %s, %s)",
-        (made, world["case"], world["pages"][n], source, origin, label, world["entries"][n] if entry else None, text),
+        (made, w["case"], w["pages"][n], source, origin, label, w["entries"][n] if entry else None, text),
     )
     return made
 
 
-def _raise(admin: psycopg.Connection, world: dict[str, Any], n: int, route: str, term: bool = False) -> None:
+def _raise(admin: psycopg.Connection, w: dict[str, Any], n: int, route: str, term: bool = False) -> None:
     admin.execute(
         "insert into app.entry_focus_raises (entry_id, case_id, focus_version_id, route, reason_key, term_id, word_ids,"
         " model_id, prompt_version) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
-            world["entries"][n],
-            world["case"],
-            world["version"],
+            w["entries"][n],
+            w["case"],
+            w["version"],
             route,
             None if route == "words" else "zz_secret_reason",
-            world["term"] if term else None,
+            w["term"] if term else None,
             ["w7"],
             "zz-model" if route == "ai_read" else None,
             "zz-prompt" if route == "ai_read" else None,
@@ -86,32 +83,34 @@ def _raise(admin: psycopg.Connection, world: dict[str, Any], n: int, route: str,
     )
 
 
-def _grade(admin: psycopg.Connection, world: dict[str, Any], n: int, grade: str) -> None:
+def _grade(admin: psycopg.Connection, w: dict[str, Any], n: int, grade: str) -> None:
     run = uuid.uuid4()
     admin.execute(
         "insert into app.focus_runs (id, case_id, focus_version_id, model_id, prompt_version, prompt_hash,"
         " pack_versions, max_output_tokens, batch_settings, config_hash)"
         " values (%s, %s, %s, 'zz-model', 'zz-prompt', 'zz', '{}', 1, '{}', 'zz')",
-        (run, world["case"], world["version"]),
+        (run, w["case"], w["version"]),
     )
-    _, text = _versions(admin, world, n)
+    _, text = _versions(admin, w, n)
     admin.execute(
         "insert into app.focus_run_results (case_id, run_id, entry_id, page_id, text_version_id, batch_id, status,"
         " grade, reason_key, word_ids, model_id)"
         " values (%s, %s, %s, %s, %s, %s, 'read', %s, 'zz_secret_grade', %s, 'zz-model')",
-        (world["case"], run, world["entries"][n], world["pages"][n], text, uuid.uuid4(), grade, ["w9"]),
+        (w["case"], run, w["entries"][n], w["pages"][n], text, uuid.uuid4(), grade, ["w9"]),
     )
 
 
 async def _read(client: Any, serve: Any, admin: psycopg.Connection, world: dict[str, Any], person: Any, n: int) -> None:  # noqa: F811
     source, _ = _versions(admin, world, n)
     await serve(world, person, n)
-    got = await client.post(f"{base(world)}/pages/{n}/read", json={"dwell_seconds": 9, "source_version_id": str(source)})
+    got = await client.post(
+        f"{base(world)}/pages/{n}/read", json={"dwell_seconds": 9, "source_version_id": str(source)}
+    )
     assert got.status_code == 200, got.text
 
 
-async def _listed(client: Any, world: dict[str, Any], **params: Any) -> dict[str, Any]:
-    got = await client.get(f"{base(world)}/entries", params=params)
+async def _listed(client: Any, w: dict[str, Any], **params: Any) -> dict[str, Any]:
+    got = await client.get(f"{base(w)}/entries", params=params)
     assert got.status_code == 200, got.text
     body: dict[str, Any] = got.json()
     return body
@@ -168,7 +167,7 @@ async def test_the_sort_order_is_the_packs_level_of_what_was_found(client_for: A
     assert order == sorted(order)
 
 
-async def _case_packs(world: dict[str, Any]) -> tuple[str, str, str]:
+async def _case_packs(w: dict[str, Any]) -> tuple[str, str, str]:
     from tests.support.packs import FIXTURE
 
     return FIXTURE.codes
@@ -181,7 +180,10 @@ async def test_a_page_with_no_listed_reason_looks_like_an_ai_found_one(
     _owe(admin, found, 2, "ai_positive", "zz_secret_grade")
     client = await client_for(found["expert"])
     entries = _by_page(await _listed(client, found))
-    same = lambda e: {k: v for k, v in e.items() if k not in ("id", "first_page", "section_position")}
+
+    def same(e: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in e.items() if k not in ("id", "first_page", "section_position")}
+
     assert same(entries[5]) == same(entries[2])
     assert entries[2]["list"] == "to_read"
 
@@ -227,7 +229,10 @@ async def test_no_filter_picks_entries_by_why_they_are_listed(
 
 
 async def test_after_the_read_the_entry_says_everything(
-    client_for: Any, admin: psycopg.Connection, serve: Any, found: dict[str, Any]  # noqa: F811
+    client_for: Any,
+    admin: psycopg.Connection,
+    serve: Any,  # noqa: F811
+    found: dict[str, Any],  # noqa: F811
 ) -> None:
     _owe(admin, found, 1, "core", "period")
     _grade(admin, found, 1, "clear")
@@ -238,7 +243,9 @@ async def test_after_the_read_the_entry_says_everything(
     assert set(entry) == AFTER and entry["read"] is True
     assert entry["kind"] == "consultation" and entry["list"] == "other"  # read: no longer owed
     assert [(o["origin"], o["label_key"]) for o in entry["obligations"]] == [("core", "period")]
-    assert entry["matched"] == [{"term_id": str(found["term"]), "term": "anaemia", "page_no": 1, "word_ids": ["w1", "w2"]}]
+    assert entry["matched"] == [
+        {"term_id": str(found["term"]), "term": "anaemia", "page_no": 1, "word_ids": ["w1", "w2"]}
+    ]
     assert [r["word_ids"] for r in entry["raises"]] == [["w7"]]
     (link,) = entry["issues"]
     assert link["issue_number"] == 1
@@ -251,7 +258,10 @@ async def test_after_the_read_the_entry_says_everything(
 
 
 async def test_another_persons_read_opens_nothing_for_the_expert(
-    client_for: Any, admin: psycopg.Connection, serve: Any, found: dict[str, Any]  # noqa: F811
+    client_for: Any,
+    admin: psycopg.Connection,
+    serve: Any,  # noqa: F811
+    found: dict[str, Any],  # noqa: F811
 ) -> None:
     _owe(admin, found, 1, "core", "period")
     assistant = await client_for(found["assistant"])
@@ -261,7 +271,10 @@ async def test_another_persons_read_opens_nothing_for_the_expert(
 
 
 async def test_a_new_picture_locks_the_entry_again(
-    client_for: Any, admin: psycopg.Connection, serve: Any, found: dict[str, Any]  # noqa: F811
+    client_for: Any,
+    admin: psycopg.Connection,
+    serve: Any,  # noqa: F811
+    found: dict[str, Any],  # noqa: F811
 ) -> None:
     client = await client_for(found["expert"])
     await _read(client, serve, admin, found, found["expert"], 1)
@@ -274,7 +287,10 @@ async def test_a_new_picture_locks_the_entry_again(
 
 
 async def test_sign_off_counts_by_origin_and_names_no_issue_for_an_open_page(
-    client_for: Any, admin: psycopg.Connection, serve: Any, found: dict[str, Any]  # noqa: F811
+    client_for: Any,
+    admin: psycopg.Connection,
+    serve: Any,  # noqa: F811
+    found: dict[str, Any],  # noqa: F811
 ) -> None:
     _owe(admin, found, 1, "core", "period")
     _owe(admin, found, 2, "ai_positive", "zz_secret_grade")
@@ -293,7 +309,10 @@ async def test_sign_off_counts_by_origin_and_names_no_issue_for_an_open_page(
 
 
 async def test_an_entry_added_to_a_read_page_is_locked_for_no_one_who_read_it(
-    client_for: Any, admin: psycopg.Connection, serve: Any, found: dict[str, Any]  # noqa: F811
+    client_for: Any,
+    admin: psycopg.Connection,
+    serve: Any,  # noqa: F811
+    found: dict[str, Any],  # noqa: F811
 ) -> None:
     client = await client_for(found["expert"])
     await _read(client, serve, admin, found, found["expert"], 1)
