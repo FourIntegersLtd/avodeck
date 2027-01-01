@@ -109,7 +109,13 @@ def test_asked_to_think_takes_no_temperature_and_no_forced_tool(family: str) -> 
 
 @pytest.mark.parametrize(
     ("model_id", "thinking"),
-    [("anthropic.claude-haiku-4-5-v1:0", "low"), ("anthropic.claude-sonnet-5-test-v1:0", "lots")],
+    [
+        ("anthropic.claude-haiku-4-5-v1:0", "low"),
+        ("anthropic.claude-sonnet-5-test-v1:0", "lots"),
+        # this effort came after these two
+        ("anthropic.claude-sonnet-4-6", "xhigh"),
+        ("anthropic.claude-opus-4-6-v1", "xhigh"),
+    ],
 )
 def test_a_thinking_value_the_model_cannot_take_is_refused(model_id: str, thinking: str) -> None:
     with pytest.raises(ShapeNotSupported):
@@ -123,6 +129,10 @@ def test_a_thinking_value_the_model_cannot_take_is_refused(model_id: str, thinki
         "anthropic.claude-sonnet-9-v1:0",
         "anthropic.claude-sonnet-4-20250514-v1:0",
         "anthropic.claude-fable-5-2",
+        # a later version is not read as the one its number starts with
+        "anthropic.claude-sonnet-5-10-v1:0",
+        "anthropic.claude-opus-5-12",
+        "anthropic.claude-sonnet-5-5-1",
         "anthropic.titan-text-v1",
     ],
 )
