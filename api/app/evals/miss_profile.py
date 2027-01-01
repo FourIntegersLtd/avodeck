@@ -34,7 +34,7 @@ from typing import Any
 from app.core.ai import mask
 from app.core.ai.provenance import atoms
 from app.evals import live_score
-from app.features.pipeline import coverage
+from app.features.pipeline import coverage, lanes
 
 ABSENT = "absent_from_recording"
 REJECTED = "rejected_by_provenance"
@@ -338,6 +338,20 @@ def annotation_errors(run: Mapping[str, Any], expected: Sequence[Mapping[str, An
     return out
 
 
+def _over_share(answer: Mapping[str, Any], rules: Rules) -> bool:
+    """The router's rejected share for one answer: each refused fact once, crossed-out ones not offered."""
+    statuses = [f["status"] for f in answer.get("facts") or []]
+    return lanes.over_rejected_share(statuses.count("kept"), statuses.count("refused"), rules.max_rejected_share)
+
+
+def _below_floor(detail: Mapping[str, Any]) -> bool:
+    """The router's coverage check on the stored reason. A run file with no entry share or open regions for a
+    page cannot show it was read, so `no_facts` then counts."""
+    reason = detail.get("reason")
+    share, regions = float(detail.get("entry_share") or 0.0), int(detail.get("open_regions") or 0)
+    return reason in COVERAGE_REASONS and lanes.coverage_failed(reason, share, regions)
+
+
 def signals_for(
     run: Mapping[str, Any], fact: Mapping[str, Any], rules: Rules, at: Collection[str] | None = None
 ) -> dict[str, bool | None]:
@@ -352,17 +366,13 @@ def signals_for(
     cited = {w for f in kept if set(f["word_ids"]) & at for w in f["word_ids"]} & at
     uncited = bool(at) and not cited
 
-    def rejected_share(a: Mapping[str, Any]) -> float:
-        facts = a.get("facts") or []
-        return sum(f["status"] == "refused" for f in facts) / len(facts) if facts else 0.0
-
     wrong = any(set(f["word_ids"]) & at and not _names(f, fact) for f in kept)
     conf = [float(w["conf"]) for w in words if w["id"] in at] or [float(w["conf"]) for w in words]
     low = bool(conf) and sum(conf) / len(conf) < rules.low_confidence
     page_words = {text[w].casefold() for w in text if not any(x["id"] == w and x.get("struck") for x in words)}
     return {
-        "provenance_rejection": any(rejected_share(a) > rules.max_rejected_share for a in answers),
-        "coverage_below_floor": detail.get("reason") in COVERAGE_REASONS,
+        "provenance_rejection": any(_over_share(a, rules) for a in answers),
+        "coverage_below_floor": _below_floor(detail),
         "refusal_on_fact_region": any(
             f["status"] == "refused" and set(f["word_ids"]) & at for a in answers for f in a.get("facts") or []
         ),
@@ -462,12 +472,9 @@ def signal_pages(run: Mapping[str, Any], rules: Rules) -> dict[str, int | None]:
         uncited = bool(coverage.countable_words(list(live.items()), cited))
         lower = {t.casefold() for t in live.values()}
         low = any(float(w["conf"]) < rules.low_confidence for w in words if str(w["id"]) in live)
-        shares = [
-            sum(f["status"] == "refused" for f in a["facts"]) / len(a["facts"]) for a in answers if a.get("facts")
-        ]
         hits = {
-            "provenance_rejection": any(v > rules.max_rejected_share for v in shares),
-            "coverage_below_floor": detail.get("reason") in COVERAGE_REASONS,
+            "provenance_rejection": any(_over_share(a, rules) for a in answers),
+            "coverage_below_floor": _below_floor(detail),
             "refusal_on_fact_region": any(f["status"] == "refused" for f in facts),
             "words_cited_by_nothing": uncited,
             "narrative_candidate": bool(lower & (rules.narrative_words or frozenset())),

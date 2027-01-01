@@ -489,3 +489,26 @@ def test_the_headline_also_counts_without_the_merged_misses_and_with_those_not_f
     text = mp.render(mp.build(run, truth, RULES), code_lines=lambda c: c, commands=[])
     assert "Without the merged misses and with those not found: 0 of 1 (0.0%)." in text
     assert "without the merged misses rests on 0 of those 1" in text
+
+
+def test_the_rejected_share_leaves_crossed_out_facts_out_as_the_router_does() -> None:
+    refused = fact(["w1", "w2"], status="refused")
+    crossed = [fact(["w3"], status="struck") for _ in range(4)]
+    run = one(answers=[answer(refused, *crossed)])
+    assert fires(run, "provenance_rejection") is True
+    assert mp.signal_pages(run, RULES)["provenance_rejection"] == 1
+
+
+@pytest.mark.parametrize(
+    ("over", "below"),
+    [
+        ({"entry_share": 1.0}, False),
+        ({"entry_share": 1.0, "open_regions": 1}, True),
+        ({"entry_share": 0.2}, True),
+        ({}, True),
+    ],
+)
+def test_no_facts_is_below_the_floor_only_for_a_page_not_read(over: dict[str, Any], below: bool) -> None:
+    run = one(reason="no_facts", **over)
+    assert fires(run, "coverage_below_floor") is below
+    assert mp.signal_pages(run, RULES)["coverage_below_floor"] == int(below)
