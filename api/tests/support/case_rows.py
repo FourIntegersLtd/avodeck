@@ -770,7 +770,7 @@ def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> di
     def one(query: str, *params: object) -> uuid.UUID:
         row = admin.execute(query, params).fetchone()
         assert row is not None
-        return row[0]
+        return uuid.UUID(str(row[0]))
 
     source = one(
         "insert into app.page_source_versions (case_id, page_id, source_event) values (%s, %s, 'zz:1') returning id",

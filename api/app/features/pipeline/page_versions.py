@@ -154,7 +154,8 @@ async def stored_words(
     """The page's stored words, opened, in `n` order. The positions are read as doubles: the database prints a 4-byte
     float with six digits, which is not the number it holds."""
     cur = await conn.execute(
-        "select word_id, n, polygon::float8[], text, handwritten, struck from app.ocr_words where page_id = %s order by n",
+        "select word_id, n, polygon::float8[], text, handwritten, struck from app.ocr_words where page_id = %s"
+        " order by n",
         (page_id,),
     )
     return [
