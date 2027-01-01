@@ -330,6 +330,34 @@ async def test_an_obligation_made_after_the_check_is_refused_by_the_server_at_si
 
 
 @pytest.mark.usefixtures("on")
+async def test_an_obligation_made_while_the_report_is_being_signed_is_refused(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    storage: CaseFileStorage,  # noqa: F811
+    steps: Steps,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Another connection commits it after signing's first look and before the seal: the last look finds it."""
+    ledger(admin, ready)
+    assert (await checked(steps))["passed"] is True
+    real_put = storage.put
+    owed: list[str] = []
+
+    async def owe_then_put(path: str, data: bytes) -> None:
+        if not owed:
+            owe(admin, ready, ready.pages[2])
+            owed.append(path)
+        await real_put(path, data)
+
+    monkeypatch.setattr(storage, "put", owe_then_put)
+    refused = await sign(client_for, ready)
+    assert owed, "signing was refused before it reached its files"
+    assert refused.status_code == 409 and code(refused) == "final_check_needed", refused.text
+    assert unsigned(admin, ready)
+
+
+@pytest.mark.usefixtures("on")
 async def test_a_read_made_after_the_check_makes_it_stale(
     client_for: ClientFor,
     admin: psycopg.Connection,
