@@ -30,7 +30,7 @@ Statuses: not started, running, in review, merged, blocked.
 | P0b stage timings | `slice/a-stage-timings` | pipeline-owner, foundation-owner for the named files | none | running (cloud session started 2027-01-01) |
 | P0c recall gate | `slice/0-recall-gate` | foundation-owner | none | running (cloud session started 2027-01-01) |
 | P0d scanner wake and worker sandbox | `slice/0-scan-wake` | foundation-owner | none | running (cloud session started 2027-01-01) |
-| P1e pack additions | `slice/0-lane-packs` | foundation-owner | P0a | running (cloud session started 2027-01-01) |
+| P1e pack additions | `slice/0-lane-packs` | foundation-owner | P0a | not started |
 | P1a point, don't write | `slice/a-point-schema` | pipeline-owner | P0a, P1e | not started |
 | P1b recall sweep | `slice/a-recall-sweep` | pipeline-owner | P0a, P1e | not started |
 | P1c merge, never replace | `slice/a-merge-rules` | pipeline-owner | P0a, P1e | not started |
