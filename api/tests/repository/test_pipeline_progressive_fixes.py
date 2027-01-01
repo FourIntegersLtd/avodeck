@@ -6,13 +6,17 @@ import asyncio
 import datetime as dt
 import logging
 import uuid
+from pathlib import Path
 from typing import Any
 
+import psycopg
 import pytest
 
 from app.core.ai.bedrock import ModelRequest, ServiceBusy
 from app.core.contracts import page_states
+from app.core.db import Database
 from app.core.errors import ProcessingPaused
+from app.core.storage import CaseFileStorage
 from app.features.pipeline import lane_extract, lanes, progressive, repo, service
 from tests.repository import test_pipeline_progressive as base
 from tests.repository.test_pipeline_progressive import (
@@ -25,6 +29,17 @@ from tests.repository.test_pipeline_progressive import (
     texts,
     until,
 )
+from tests.repository.test_pipeline_support import (
+    expected,
+    facts_of,
+    harness,
+    recorded_book,
+    rekeyed_store,
+    subset_document,
+    subset_page_bytes,
+)
+from tests.support.packs import LAUNCH
+from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
 storage, world = base.storage, base.world
@@ -282,3 +297,48 @@ async def test_the_api_reads_and_the_worker_writes_the_claim_columns(world: Open
             assert await cur.fetchall() == [(None, None)]
         async with w.h.worker_db.job(w.h.case_id) as conn:
             assert await repo.claim_pages(conn, ids, uuid.uuid4()) == ids
+
+
+async def test_the_recorded_bundle_gives_the_same_facts_with_the_flag_on(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,  # noqa: F811 - the fixture above
+) -> None:
+    """The acceptance check of P2e. A copy is the one difference by design: flag on, it is never sent to a model."""
+    caplog.set_level(logging.INFO, logger=progressive.__name__)
+    store = rekeyed_store(tmp_path / "recordings", subset_document(), subset_page_bytes())
+    case = expected("case.json")
+    results = []
+    for flag in (None, "1"):
+        if flag:
+            monkeypatch.setenv("PIPELINE_PROGRESSIVE_READY", flag)
+        else:
+            monkeypatch.delenv("PIPELINE_PROGRESSIVE_READY", raising=False)
+        expert = seed.person()
+        case_id = seed.case(seed.org(members={expert: "owner"}), expert, packs=LAUNCH.case_row())
+        async with harness(
+            admin=admin, api_db=api_db, worker_dsn=worker_dsn, auth_env=auth_env, client_for=None, storage=storage,
+            expert=expert, case_id=case_id, ocr_store=store, bedrock=recorded_book(store),
+            names=list(case["case_names"]), dates_of_birth=[dt.date.fromisoformat(case["dob"])],
+        ) as h:  # fmt: skip
+            await h.upload(subset_document())
+            finished = await h.drain(timeout=300)
+            assert set(finished.values()) == {"done"}, finished
+            copies = {p["bundle_page_no"] for p in h.pages() if p["duplicate_of_page_id"]}
+            facts = sorted(
+                (f["bundle_page_no"], f["kind"], f["value"], str(f["event_date"]), tuple(f["word_ids"]))
+                for f in facts_of(h)
+            )
+            results.append((copies, facts))
+    (off_copies, off), (on_copies, on) = results
+    assert off_copies == on_copies
+    assert on and on == [f for f in off if f[0] not in on_copies]
+    for record in caplog.records:
+        if record.name == progressive.__name__:
+            print(f"pages={len(h.pages())} facts_off={len(off)} facts_on={len(on)} {record.getMessage()}")
