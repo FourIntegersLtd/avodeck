@@ -744,7 +744,9 @@ A joint expert is one with two or more current instructing parties; no separate 
 |---|---|
 | entry_id | The record entry the AI was asked about: one that no other search had found |
 | focus_version_id | Which confirmed list of issues it was asked with |
-| status | asking (a job is asking about it now, or died while it did), read (it was answered) or not_read (there was no usable answer). Only a read entry counts as covered |
+| status | asking (a job is asking about it now, or died while it did), read (it was answered), not_read (there was no usable answer), not_eligible (it cannot be asked about) or stale (the page's words changed while it was asked). Only a read entry counts as covered |
+| not_eligible_reason | Why it cannot be asked about: no words, or too long |
+| page_id / text_version_id | The page, and the version of its words the question was asked about |
 | grade | clear (it bears on an issue), may (it could) or none. The first two add a find to `entry_focus_raises`; "none" is kept as a record, never shown, and lowers nothing. Empty when not read |
 | reason_key | A short key from the pack's closed list saying why; empty for none and when not read |
 | word_ids | The ids of the entry's own words the answer rests on (ids only, never text) |
@@ -1533,3 +1535,55 @@ Decision 0039 (amended), flag `focus_filter`. One row per case, made with the ca
 | set_by | The named expert, in whose name the choice stands: carried over from their account setting, or made with the case's own switch (that leaves an audit row, `focus.choice_changed`) |
 | created_at / set_at | When the row was made and when it last changed |
 Switching it off deletes nothing: confirmed focus versions, scores and spot checks stay, and a served report stays locked. The staff flag is still the kill switch: with it off for the named expert, focused review is off whatever is chosen here.
+
+### page_source_versions
+| Field | In plain words |
+|---|---|
+| page_id | The page |
+| picture_sha256 | A fingerprint of the picture file the expert is shown; empty for pages that existed before versions |
+| rotation / straightened | How the picture is turned, and whether Avodeck turned it |
+| source_event | What made this version (for example the upload, or straightening) |
+| legacy | Made for a page that existed before versions |
+| from_at / superseded_at | From when until when it was the current picture |
+
+### page_text_versions
+| Field | In plain words |
+|---|---|
+| source_version_id | The picture the words were read from |
+| words_fingerprint | A keyed fingerprint of the words, so two copies with the same words can be told apart from different ones. Never logged |
+| word_count | How many words |
+| source_event / from_at / superseded_at | What made it, and from when until when it was current |
+
+### page_review_obligations
+| Field | In plain words |
+|---|---|
+| page_id / source_version_id | The picture that has to be read |
+| origin | core, processing_exception or ai_positive (later) |
+| label_key | A short key saying why |
+| issue_id / run_id | The issue and screening run, later |
+| entry_id, entry_kind, entry_first_n, entry_last_n | What the record entry was at the time; the entry itself may be gone |
+| text_version_id | The words it was judged on, where any |
+| created_at | When it was written |
+
+### page_review_obligation_transfers
+| Field | In plain words |
+|---|---|
+| from_obligation_id / to_obligation_id | The old one and the copy |
+| kind | carried to a new version, to a split half, or to a duplicate |
+| at | When |
+
+### page_review_dispositions
+| Field | In plain words |
+|---|---|
+| obligation_id | The obligation that ended |
+| kind | transferred or page_removed |
+| by_person_id / at | Who removed the page, and when |
+
+### case_review_ledgers
+| Field | In plain words |
+|---|---|
+| initialised_at | When every page first had a picture version |
+| reconciled_at | When the obligations were last complete; empty means not. A run empties it as it starts |
+| reconciled_job_id | The job that completed them, if any. That job ends just after, and its own end does not put the ledger in doubt; the end of any other run does. Empty while the case is not reconciled |
+| pages_total / pages_versioned / pages_reconciled | How many pages, and how many are done |
+| updated_at | When this last changed |

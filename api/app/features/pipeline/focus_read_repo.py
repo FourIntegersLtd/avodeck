@@ -18,7 +18,7 @@ from psycopg.rows import dict_row
 
 from app.core.contracts.focus import READ_FOCUS, SCORE_FOCUS, RouteRun, RouteStatus
 from app.core.contracts.set_aside import not_set_aside_sql
-from app.features.pipeline import focus_raises_repo
+from app.features.pipeline import focus_raises_repo, page_versions, review_obligations
 from app.features.pipeline.focus import ONE_RAISE, POSSIBLE, Scored
 from app.features.pipeline.focus_read import Read, raised
 from app.features.pipeline.focus_repo import EntryRow
@@ -41,7 +41,8 @@ def _open_to(row: str) -> str:
     return (
         f"({row}.times_asked < %(most)s and (({row}.status = 'not_read' and {row}.job_id <> %(job)s)"
         f" or ({row}.status = 'asking' and ({row}.job_id = %(job)s or not exists (select 1 from app.jobs j"
-        f" where j.id = {row}.job_id and j.status = 'running')))))"
+        f" where j.id = {row}.job_id and j.status = 'running')))"
+        f" or ({row}.status = 'stale' and {row}.job_id <> %(job)s)))"
     )
 
 
@@ -87,8 +88,10 @@ async def claim(
     await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"ai_read_claim:{focus_version_id}",))
     cur = await conn.execute(
         "insert into app.focus_ai_reads as held (entry_id, case_id, focus_version_id, status, times_asked,"
-        " prompt_version, batch_id, job_id)"
-        " select s.entry_id, s.case_id, s.focus_version_id, 'asking', 1, %(prompt)s, %(batch)s, %(job)s"
+        " prompt_version, batch_id, job_id, page_id, text_version_id)"
+        " select s.entry_id, s.case_id, s.focus_version_id, 'asking', 1, %(prompt)s, %(batch)s, %(job)s, e.page_id,"
+        " (select v.id from app.page_text_versions v where v.page_id = e.page_id and v.case_id = s.case_id"
+        " and v.superseded_at is null)"
         + _ASKED_ABOUT
         + " and exists (select 1 from jsonb_to_recordset(%(places)s::jsonb)"
         " as r(entry_id uuid, page_id uuid, first_n int, last_n int) where e.id = r.entry_id and e.page_id = r.page_id"
@@ -96,7 +99,9 @@ async def claim(
         f" and (a.id is null or {_open_to('a')}) order by s.entry_id"
         " on conflict (entry_id, focus_version_id) do update set status = excluded.status,"
         " times_asked = held.times_asked + 1, prompt_version = excluded.prompt_version,"
-        " batch_id = excluded.batch_id, job_id = excluded.job_id, updated_at = now()"
+        " batch_id = excluded.batch_id, job_id = excluded.job_id, page_id = excluded.page_id,"
+        " text_version_id = excluded.text_version_id, grade = null, reason_key = null, word_ids = '{}',"
+        " updated_at = now()"
         f" where {_open_to('held')} returning held.entry_id",
         {
             "case": case_id,
@@ -133,11 +138,31 @@ async def store_batch(
     unused: Collection[uuid.UUID],
     prompt_version: str,
     job_id: uuid.UUID,
-) -> None:
+) -> set[uuid.UUID]:
     """One row for each entry of a batch, `not_read` for one with no usable answer, and a raise for each link found.
     An entry that has gone, or whose words changed since they were read, is skipped. An answer already stored is never
     replaced, nor is the row of an entry claimed under another `batch_id`. `unused`: the entries claimed for a request
-    that cannot have reached the model, whose try is given back."""
+    that cannot have reached the model, whose try is given back.
+
+    An entry whose page's words changed since it was claimed is stored `stale`: its answer is kept for the history, it
+    raises nothing and its try is given back. Returns those entries, which are to be asked about again."""
+    stale = await _stale(conn, case_id, focus_version_id, batch_id)
+    for entry_id in sorted(stale):
+        read = reads.get(entry_id)
+        await conn.execute(
+            "update app.focus_ai_reads set status = 'stale', grade = %s, reason_key = %s, word_ids = %s,"
+            " model_id = %s, times_asked = greatest(times_asked - 1, 0), updated_at = now()"
+            " where entry_id = %s and focus_version_id = %s and batch_id = %s",
+            (
+                read.grade if read else None,
+                read.reason_key if read else None,
+                list(read.word_ids) if read else [],
+                models.get(entry_id),
+                entry_id,
+                focus_version_id,
+                batch_id,
+            ),
+        )
     answers = [
         _place(row)
         | {
@@ -148,6 +173,7 @@ async def store_batch(
             "model_id": models[row.entry_id] if read is not None else None,
         }
         for row in rows
+        if row.entry_id not in stale
         for read in (reads.get(row.entry_id),)
     ]
     cur = await conn.execute(
@@ -185,6 +211,74 @@ async def store_batch(
             prompt_version=prompt_version,
         )
     await lift(conn, case_id, focus_version_id)
+    return stale
+
+
+async def _stale(
+    conn: AsyncConnection, case_id: uuid.UUID, focus_version_id: uuid.UUID, batch_id: uuid.UUID
+) -> set[uuid.UUID]:
+    """The claimed entries, locked, whose page's current words are not those claimed. A claim made before the page had
+    a text version stays good while the only versions since were made from the words already stored."""
+    cur = await conn.execute(
+        "select a.entry_id, a.text_version_id, v.id, split_part(v.source_event, ':', 1) from app.focus_ai_reads a"
+        " left join app.page_text_versions v on v.page_id = a.page_id and v.case_id = a.case_id"
+        " and v.superseded_at is null where a.case_id = %s and a.focus_version_id = %s and a.batch_id = %s"
+        " and a.status = 'asking' order by a.entry_id for update of a",
+        (case_id, focus_version_id, batch_id),
+    )
+    return {
+        entry_id
+        for entry_id, claimed, latest, made_by in await cur.fetchall()
+        if claimed != latest and not (claimed is None and made_by in ("backfill", "reconcile"))
+    }
+
+
+async def store_not_eligible(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    focus_version_id: uuid.UUID,
+    row: EntryRow,
+    reason: str,
+    *,
+    prompt_version: str,
+    job_id: uuid.UUID,
+) -> None:
+    """An entry the model cannot be asked about (`reason`: why), and with it, on the caller's transaction, the
+    obligation for the expert to read its page."""
+    source = await page_versions.ensure_source(conn, case_id, row.page_id, f"reconcile:{job_id}")
+    text = await page_versions.current_text(conn, case_id, row.page_id)
+    await conn.execute(
+        "insert into app.focus_ai_reads (entry_id, case_id, focus_version_id, status, not_eligible_reason,"
+        " prompt_version, batch_id, job_id, page_id, text_version_id)"
+        " values (%s, %s, %s, 'not_eligible', %s, %s, %s, %s, %s, %s) on conflict (entry_id, focus_version_id)"
+        " do nothing",
+        (
+            row.entry_id,
+            case_id,
+            focus_version_id,
+            reason,
+            prompt_version,
+            uuid.uuid4(),
+            job_id,
+            row.page_id,
+            text.id if text else None,
+        ),
+    )
+    if source is None or await review_obligations.known(conn, source, review_obligations.PROCESSING, row.entry_id):
+        return
+    await review_obligations.add(
+        conn,
+        case_id=case_id,
+        page_id=row.page_id,
+        source_version_id=source,
+        origin=review_obligations.PROCESSING,
+        label_key=reason,
+        entry_id=row.entry_id,
+        entry_kind=row.kind,
+        entry_first_n=row.first_n,
+        entry_last_n=row.last_n,
+        text_version_id=text.id if text else None,
+    )
 
 
 async def passed_over(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID) -> bool:
@@ -236,7 +330,7 @@ async def run_of(
     here = not_set_aside_sql("p")
     cur = await conn.execute(
         f"select count(*) filter (where a.status = 'read' and {here}),"
-        f" count(*) filter (where a.grade in ('clear', 'may') and {here}),"
+        f" count(*) filter (where a.status = 'read' and a.grade in ('clear', 'may') and {here}),"
         " count(*) filter (where a.status = 'read'),"
         f" count(*) filter (where a.status is distinct from 'read' and {here})" + _ASKED_ABOUT,
         {"case": case_id, "version": focus_version_id},

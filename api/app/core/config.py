@@ -406,6 +406,12 @@ def reader_search_cache_settings(env: Mapping[str, str] | None = None) -> Reader
     )
 
 
+def focus_obligations_on(env: Mapping[str, str] | None = None) -> bool:
+    """`FOCUS_OBLIGATIONS` (default off): whether the report check is built on the review obligations. The obligation
+    tables are filled whether it is on or not."""
+    return env_bool(os.environ if env is None else env, "FOCUS_OBLIGATIONS")
+
+
 @dataclass(frozen=True)
 class CellSettings:
     """The cell this process serves (rule 5): `REGION=uk` first. Stamped on new people and organisations."""
