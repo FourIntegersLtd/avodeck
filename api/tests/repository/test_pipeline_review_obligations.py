@@ -397,7 +397,7 @@ async def test_a_quarantined_page_confirmed_a_copy_still_carries_what_is_owed(w:
     await owe(w, copy, version)
     confirm_copy(w, copy, kept)
     set_quarantine(w.admin, copy)
-    assert await open_pages(w) == []
+    assert await opened(w) == [kept]  # a removed copy asks its original
     async with w.job() as conn:
         assert await review_obligations.transfer_duplicate(conn, w.case_id, copy, kept) is True
     set_quarantine(w.admin, copy, False)
@@ -481,7 +481,7 @@ async def test_down_a_chain_of_copies_the_nearest_page_not_removed_owes(w: World
     await give(w, first, middle)
     await give(w, middle, last)
     set_quarantine(w.admin, last)
-    assert await open_pages(w) == [(middle, middle_version)]
+    assert await open_pages(w) == [(middle, middle_version), (first, first_version)]
     set_quarantine(w.admin, middle)
     assert await open_pages(w) == [(first, first_version)]
 
