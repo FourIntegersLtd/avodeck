@@ -1193,7 +1193,7 @@ async def execute(
         check_carried(resume)
         check_not_resumed(resume)
         carried = spent_usd(resume)
-    source = source or _bundle_source()  # large: loaded only once the saved file is known to fit
+    source = source or _bundle_source()  # large: when pages are named, loaded after the saved-file checks
     cell = run_env(env, limit_usd=limit, pages=len(numbers), pipeline=pipeline)
     settings = ai_settings(cell)
     originals = [source.pages[n] for n in numbers]
