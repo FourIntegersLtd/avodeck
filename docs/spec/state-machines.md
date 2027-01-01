@@ -297,6 +297,10 @@ The AI read (`ai_read`), when the version froze it, is first written by the sort
 
 (new) -> `not_eligible` (`not_eligible_reason` `no_words` or `too_long`): an entry that cannot be asked about, stored with its obligation to be read, final for that entry. `asking` -> `stale`: the page's words changed while the model was asked (the claim's `text_version_id` is no longer current); the answer is kept for the history, raises nothing, the try is given back and another job asks again (`stale` -> `asking`).
 
+## Run of the AI read (computed from `focus_run_events`, never stored)
+
+`running` (no `run_finished` event and a job of the run is queued, running or paused) -> `finished` (every entry's last state is `read`) or `finished_with_unread`; `running` -> `abandoned` (no job of the run can go on and none finished it). An `abandoned` run with the same configuration is continued by the next job, so it can be `running` again; a finished one never is. The last job of a run that is still working writes `run_finished`.
+
 ## Focus spot check (`focus_spot_checks.answered_at`)
 
 open (`answered_at` empty) -> answered (every drawn entry has an answer; `answered_at` set). One draw for each case and focus version, made by the named expert (`focus.spot_check`); asking again shows the same draw. An answer (relevant or not relevant) is never changed or removed, and a draw is never changed; the database refuses both (migration 0231). A draw with no entries to look at is answered at once. A new focus version has a new draw. The draw is refused (409 `not_ready`) while the sort is running, has failed or has a search with no run record (decision 0048).
