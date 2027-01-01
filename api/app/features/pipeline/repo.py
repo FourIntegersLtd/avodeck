@@ -71,13 +71,29 @@ async def unscanned_documents(conn: AsyncConnection, case_id: uuid.UUID) -> list
 
 
 async def record_scan(
-    conn: AsyncConnection, case_id: uuid.UUID, document_id: uuid.UUID, clean: bool, signature: str | None
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    document_id: uuid.UUID,
+    clean: bool,
+    signature: str | None,
+    *,
+    sha256: str | None = None,
+    size: int | None = None,
+    worse_wins: bool = False,
 ) -> bool:
+    """True when this verdict is now the file's: the first one, or (`worse_wins`) a bad one over a clean one."""
+    conflict = (
+        " on conflict (document_id) do update set clean = false, signature = excluded.signature"
+        " where document_scans.clean and not excluded.clean"
+        if worse_wins
+        else " on conflict (document_id) do nothing"
+    )
     cur = await conn.execute(
-        "insert into app.document_scans (document_id, bundle_id, clean, signature)"
-        " values (%s, (select bundle_id from app.cases where id = %s), %s, %s)"
-        " on conflict (document_id) do nothing returning document_id",
-        (document_id, case_id, clean, signature),
+        "insert into app.document_scans (document_id, bundle_id, clean, signature, sha256, size_bytes)"
+        " values (%s, (select bundle_id from app.cases where id = %s), %s, %s, %s, %s)"
+        + conflict
+        + " returning document_id",
+        (document_id, case_id, clean, signature, sha256, size),
     )
     return await cur.fetchone() is not None
 
@@ -122,11 +138,15 @@ async def lock_bundle_numbering(conn: AsyncConnection, case_id: uuid.UUID) -> No
 
 
 async def last_page_no(conn: AsyncConnection, case_id: uuid.UUID) -> int:
-    """The bundle's highest page number so far (its page total: numbers are never reused). Read under
-    `lock_bundle_numbering` when the answer decides something."""
+    """The bundle's highest page number so far, counting numbers the one pass has reserved for pages not yet drawn
+    (its page total: numbers are never reused). Read under `lock_bundle_numbering` when the answer decides
+    something."""
     cur = await conn.execute(
-        "select coalesce(max(bundle_page_no), 0) from app.pages"
-        " where bundle_id = (select bundle_id from app.cases where id = %s)",
+        "select greatest("
+        " coalesce((select max(p.bundle_page_no) from app.pages p where p.bundle_id = c.bundle_id), 0),"
+        " coalesce((select max(s.first_page_no + d.pages - 1) from app.document_scans s"
+        "  join app.documents d on d.id = s.document_id where d.bundle_id = c.bundle_id), 0))"
+        " from app.cases c where c.id = %s",
         (case_id,),
     )
     row = await cur.fetchone()
@@ -154,12 +174,13 @@ async def add_pages(conn: AsyncConnection, case_id: uuid.UUID, document_id: uuid
     row = await cur.fetchone()
     assert row is not None
     bundle_id, start = row[0], int(row[1])
-    await conn.execute(
+    made = await conn.execute(  # a page of the file that already has its row keeps it: one row a page
         "insert into app.pages (bundle_id, document_id, bundle_page_no, source_page_index)"
-        " select %s, %s, %s + g, g - 1 from generate_series(1, %s) g",
+        " select %s, %s, %s + g, g - 1 from generate_series(1, %s) g"
+        " on conflict (document_id, source_page_index) where source_page_index is not null do nothing",
         (bundle_id, document_id, start, count),
     )
-    if count:
+    if made.rowcount:
         await conn.execute("update app.bundles set page_high_water = %s where id = %s", (start + count, bundle_id))
     await conn.execute("update app.documents set pages = %s where id = %s", (count, document_id))
     await conn.execute("update app.document_scans set split_at = now() where document_id = %s", (document_id,))
@@ -170,7 +191,13 @@ async def mark_unopened(conn: AsyncConnection, case_id: uuid.UUID, document_id: 
     """F2: the file could not be opened (`locked` or `damaged`, or `too_many_pages` over a page cap, DP-04). It gets
     no pages and is not tried again."""
     await conn.execute("update app.documents set unreadable_reason = %s where id = %s", (reason, document_id))
-    await add_pages(conn, case_id, document_id, 0)
+    cur = await conn.execute(
+        "select 1 from app.document_scans where document_id = %s and first_page_no is not null", (document_id,)
+    )
+    if await cur.fetchone() is None:
+        await add_pages(conn, case_id, document_id, 0)
+    else:  # the one pass numbered it: its page count is set once, and the numbers reserved for it are not used again
+        await mark_split(conn, document_id)
 
 
 async def mark_damaged(conn: AsyncConnection, document_id: uuid.UUID) -> None:
@@ -205,6 +232,7 @@ async def pages_without_image(conn: AsyncConnection, case_id: uuid.UUID) -> list
         " from app.pages p where p.bundle_id = (select bundle_id from app.cases where id = %s)"
         " and p.image_path is null"
         " and not exists (select 1 from app.documents d where d.id = p.document_id and d.unreadable_reason is not null)"
+        " and not exists (select 1 from app.document_scans s where s.document_id = p.document_id and not s.clean)"
         " order by p.bundle_page_no",
         (case_id,),
     )
@@ -425,6 +453,9 @@ async def add_part(
     sha256: str,
     storage_path: str,
     size: int | None = None,
+    clean: bool = True,
+    signature: str | None = None,
+    scanned: bool = False,
 ) -> bool:
     """A file inside an email or a zip becomes a document of its own, once. False if already made."""
     cur = await conn.execute(
@@ -440,9 +471,9 @@ async def add_part(
         (document_id, stored_name(filename), storage_path, sha256, parent_id),
     )
     await conn.execute(
-        "insert into app.document_scans (document_id, bundle_id, clean)"
-        " values (%s, (select bundle_id from app.cases where id = %s), true)",
-        (document_id, case_id),
+        "insert into app.document_scans (document_id, bundle_id, clean, signature, sha256, size_bytes)"
+        " values (%s, (select bundle_id from app.cases where id = %s), %s, %s, %s, %s)",
+        (document_id, case_id, clean, signature, sha256 if scanned else None, size if scanned else None),
     )
     await conn.execute(
         "insert into app.document_parts (bundle_id, parent_document_id, document_id, part_no, media_type, size)"
@@ -2162,10 +2193,31 @@ async def quarantines(conn: AsyncConnection, case_id: uuid.UUID) -> list[Quarant
     return [Quarantine(*r) for r in await cur.fetchall()]
 
 
+# Lock order wherever it is decided whether a file's pages may be shown: the revision lock (`lock_bundle_revisions`;
+# a job only, a person's request records no revision), then the document's row (`lock_document`, or `lock_page`),
+# then page rows.
+async def lock_document(conn: AsyncConnection, document_id: uuid.UUID) -> None:
+    """Holds the document's row until this transaction ends: a verdict on the file, a window of its pages being
+    stored and one of them being put back take turns."""
+    await conn.execute("select 1 from app.documents where id = %s for no key update", (document_id,))
+
+
+async def scan_clean(conn: AsyncConnection, document_id: uuid.UUID) -> bool:
+    cur = await conn.execute("select clean from app.document_scans where document_id = %s", (document_id,))
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
 async def lock_page(conn: AsyncConnection, page_id: uuid.UUID) -> None:
     """Holds the page's row until this transaction ends. Setting a page aside and putting it back take it before
     anything else, as the reader's fact actions do (page, then facts, then the audit trail), so neither can hold what
-    the other waits for. A person whose role may not change pages locks nothing: they only suggest."""
+    the other waits for. A person whose role may not change pages locks nothing: they only suggest.
+
+    The page's document is locked before it, so that a page cannot be put back while its file's verdict changes."""
+    await conn.execute(
+        "select 1 from app.documents d join app.pages p on p.document_id = d.id where p.id = %s for no key update of d",
+        (page_id,),
+    )
     await conn.execute("select 1 from app.pages where id = %s for update", (page_id,))
 
 
@@ -2244,6 +2296,19 @@ async def close_quarantine(conn: AsyncConnection, q: Quarantine, person_id: uuid
         (person_id, q.id),
     )
     row = await cur.fetchone()
+    # a page of a file whose scan did not find it clean stays hidden, whatever quarantine is ended
+    cur = await conn.execute(
+        "select 1 from app.pages p join app.document_scans s on s.document_id = p.document_id"
+        " where p.id = %s and not s.clean",
+        (q.page_id,),
+    )
+    if await cur.fetchone() is not None:
+        await conn.execute(
+            "update app.pages set quarantined = true, quarantined_at = coalesce(quarantined_at, now()),"
+            " quarantine_reason = null, quarantined_by = null where id = %s",
+            (q.page_id,),
+        )
+        return "undone"
     kept = [uuid.UUID(f["id"]) for f in (row[0] if row else []) if f["status"] in ("verified", "edited")]
     if kept:
         cur = await conn.execute(
@@ -2746,3 +2811,233 @@ async def heal_runs(conn: AsyncConnection, resumable: Sequence[str]) -> int:
     cur = await conn.execute("select app.pipeline_heal_runs(%s)", (list(resumable),))
     row = await cur.fetchone()
     return int(row[0]) if row else 0
+
+
+# --- the one pass from scan to page files (ingest.py, ADR 0050) --------------------------------------------------
+
+
+@dataclass(frozen=True)
+class IngestDocument:
+    id: uuid.UUID
+    storage_path: str
+    filename: str
+    sha256: str | None  # what was uploaded, or what was unpacked
+    parts: int | None
+    scanned_sha256: str | None  # what the scanner was sent
+    scanned_size: int | None
+    first_page_no: int | None  # set once its pages have their numbers
+    pages: int
+    stored_size: int | None  # the upload's or the unpacked member's size
+
+
+_INGEST = (
+    "select d.id, d.storage_path, d.filename, d.sha256,"
+    " (select max(u.chunk_count) from app.uploads u where u.document_id = d.id),"
+    " s.sha256, s.size_bytes, s.first_page_no, coalesce(d.pages, 0),"
+    " coalesce((select max(u.size) from app.uploads u where u.document_id = d.id),"
+    "  (select dp.size from app.document_parts dp where dp.document_id = d.id))"
+    " from app.documents d left join app.document_scans s on s.document_id = d.id"
+)
+
+
+async def unscanned_records(conn: AsyncConnection, case_id: uuid.UUID) -> list[IngestDocument]:
+    cur = await conn.execute(
+        _INGEST + " where d.bundle_id = (select bundle_id from app.cases where id = %s)"
+        " and d.storage_path is not null and d.kind = %s and s.document_id is null order by d.created_at, d.id",
+        (case_id, RECORDS_KIND),
+    )
+    return [IngestDocument(*r) for r in await cur.fetchall()]
+
+
+async def ingest_documents(conn: AsyncConnection, case_id: uuid.UUID) -> list[IngestDocument]:
+    """Clean records files not yet cut to the last page, in the order that numbers them."""
+    cur = await conn.execute(
+        _INGEST + " where d.bundle_id = (select bundle_id from app.cases where id = %s)"
+        " and s.clean and s.split_at is null and d.kind = %s"
+        # files found in one archive share a time: they keep their place in it
+        " order by d.created_at, (select dp.part_no from app.document_parts dp where dp.document_id = d.id), d.id",
+        (case_id, RECORDS_KIND),
+    )
+    return [IngestDocument(*r) for r in await cur.fetchall()]
+
+
+async def ingest_document(conn: AsyncConnection, document_id: uuid.UUID) -> IngestDocument:
+    cur = await conn.execute(_INGEST + " where d.id = %s", (document_id,))
+    row = await cur.fetchone()
+    assert row is not None
+    return IngestDocument(*row)
+
+
+async def is_numbered(conn: AsyncConnection, document_id: uuid.UUID) -> bool:
+    """Whether the file has its page numbers already, or is done with."""
+    cur = await conn.execute(
+        "select 1 from app.document_scans where document_id = %s"
+        " and (first_page_no is not null or split_at is not null)",
+        (document_id,),
+    )
+    return await cur.fetchone() is not None
+
+
+async def has_cut_page(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    """Whether the case has any page that is not `failed`."""
+    cur = await conn.execute(
+        "select exists (select 1 from app.pages p join app.cases c on c.bundle_id = p.bundle_id"
+        " where c.id = %s and p.state is distinct from 'failed')",
+        (case_id,),
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
+async def refuse_scan(conn: AsyncConnection, document_id: uuid.UUID, signature: str) -> None:
+    await conn.execute(
+        "update app.document_scans set clean = false, signature = %s where document_id = %s", (signature, document_id)
+    )
+
+
+async def reserve_pages(conn: AsyncConnection, case_id: uuid.UUID, document_id: uuid.UUID, count: int) -> None:
+    """Give the document its page numbers before any page is drawn; the rows follow as their files are stored.
+    Numbers are never reused (PV-08). Call under `lock_bundle_numbering`; does nothing if already numbered."""
+    cur = await conn.execute(
+        "select 1 from app.document_scans where document_id = %s and split_at is null and first_page_no is null"
+        " for update",
+        (document_id,),
+    )
+    if await cur.fetchone() is None:
+        return
+    cur = await conn.execute(
+        "update app.bundles b set page_high_water = %s + greatest(b.page_high_water,"
+        " coalesce((select max(p.bundle_page_no) from app.pages p where p.bundle_id = b.id), 0))"
+        " where b.id = (select bundle_id from app.cases where id = %s) returning b.page_high_water",
+        (count, case_id),
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    await conn.execute(
+        "update app.document_scans set first_page_no = %s where document_id = %s",
+        (int(row[0]) - count + 1, document_id),
+    )
+    await conn.execute("update app.documents set pages = %s where id = %s", (count, document_id))
+
+
+async def made_pages(conn: AsyncConnection, document_id: uuid.UUID) -> set[int]:
+    cur = await conn.execute("select source_page_index from app.pages where document_id = %s", (document_id,))
+    return {int(r[0]) for r in await cur.fetchall()}
+
+
+async def insert_page(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    page: PageRow,
+    *,
+    image_path: str | None,
+    content_sha256: str | None,
+) -> bool:
+    """One page's row, written only once its files are stored (or it could not be drawn: no image). False if there."""
+    cur = await conn.execute(
+        "insert into app.pages (id, bundle_id, document_id, bundle_page_no, source_page_index, image_path,"
+        " content_sha256, unreadable)"
+        " values (%s, (select bundle_id from app.cases where id = %s), %s, %s, %s, %s, %s, %s)"
+        " on conflict do nothing returning id",
+        (
+            page.id,
+            case_id,
+            page.document_id,
+            page.bundle_page_no,
+            page.source_index,
+            image_path,
+            content_sha256,
+            image_path is None,
+        ),
+    )
+    return await cur.fetchone() is not None
+
+
+async def record_new_pages(conn: AsyncConnection, page_ids: list[uuid.UUID]) -> None:
+    """New `cut` pages as one cheap, chained revision (`app.record_page_moves`, 0170)."""
+    await conn.execute("select app.record_page_moves(%s::uuid[])", (page_ids,))
+
+
+async def mark_split(conn: AsyncConnection, document_id: uuid.UUID) -> None:
+    await conn.execute("update app.document_scans set split_at = now() where document_id = %s", (document_id,))
+
+
+async def pages_to_redraw(conn: AsyncConnection, case_id: uuid.UUID) -> list[PageRow]:
+    """`pages_without_image` of files already cut to the last page (the rest are still the one pass's own)."""
+    unfinished = await conn.execute(
+        "select p.id from app.pages p join app.document_scans s on s.document_id = p.document_id"
+        " where p.bundle_id = (select bundle_id from app.cases where id = %s) and s.split_at is null",
+        (case_id,),
+    )
+    skip = {r[0] for r in await unfinished.fetchall()}
+    return [p for p in await pages_without_image(conn, case_id) if p.id not in skip]
+
+
+async def leave_for_one_pass(conn: AsyncConnection, document_ids: list[uuid.UUID]) -> None:
+    await conn.execute("update app.documents set one_pass = true where id = any(%s)", (document_ids,))
+
+
+async def left_for_one_pass(conn: AsyncConnection, case_id: uuid.UUID) -> set[uuid.UUID]:
+    cur = await conn.execute(
+        "select id from app.documents where bundle_id = (select bundle_id from app.cases where id = %s) and one_pass",
+        (case_id,),
+    )
+    return {r[0] for r in await cur.fetchall()}
+
+
+async def one_pass_pending(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    """A records file the one pass numbered and has not finished, or was left and has not scanned."""
+    cur = await conn.execute(
+        "select exists (select 1 from app.documents d left join app.document_scans s on s.document_id = d.id"
+        " where d.bundle_id = (select bundle_id from app.cases where id = %s) and d.kind = %s"
+        " and d.storage_path is not null and ((d.one_pass and s.document_id is null)"
+        " or (s.clean and s.first_page_no is not null and s.split_at is null)))",
+        (case_id, RECORDS_KIND),
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
+async def case_progress(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[str | None, bool]:
+    """(processing state, whether the case has any page)."""
+    cur = await conn.execute(
+        "select c.processing_state, exists (select 1 from app.pages p where p.bundle_id = c.bundle_id)"
+        " from app.cases c where c.id = %s",
+        (case_id,),
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    return row[0], bool(row[1])
+
+
+async def hide_pages(conn: AsyncConnection, document_id: uuid.UUID) -> None:
+    """Every page already made from a file found to be unsafe stops being shown."""
+    await conn.execute(
+        "update app.pages set quarantined = true, quarantined_at = now() where document_id = %s and not quarantined",
+        (document_id,),
+    )
+
+
+async def earlier_split_times(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID) -> tuple[int, int | None]:
+    """(time this job's earlier runs of the split took, the first page's time as the first of them recorded it)."""
+    cur = await conn.execute(
+        "select coalesce(sum(ms), 0), (array_agg(first_page_ms order by started_at)"
+        " filter (where first_page_ms is not null))[1]"
+        " from app.stage_timings where case_id = %s and job_id = %s and stage = 'split'",
+        (case_id, job_id),
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    return int(row[0]), row[1]
+
+
+async def has_unfinished_pages(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    """Whether an earlier run of the one pass stored pages of a file it did not finish."""
+    cur = await conn.execute(
+        "select exists (select 1 from app.pages p join app.document_scans s on s.document_id = p.document_id"
+        " where p.bundle_id = (select bundle_id from app.cases where id = %s)"
+        " and s.clean and s.first_page_no is not null and s.split_at is null)",
+        (case_id,),
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])

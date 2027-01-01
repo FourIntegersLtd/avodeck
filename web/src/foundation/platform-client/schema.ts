@@ -8698,6 +8698,7 @@ export interface components {
              * @default []
              */
             passed_checks: components["schemas"]["CheckResult"][];
+            processing?: components["schemas"]["SigningState"] | null;
             /**
              * Ready
              * @default false
@@ -13997,6 +13998,28 @@ export interface components {
             status: string;
             /** Version No */
             version_no: number;
+        };
+        /** SigningItem */
+        SigningItem: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "processing_incomplete" | "failed_page_unchecked" | "failed_page_cited" | "open_conflict" | "open_duplicate" | "open_incomplete" | "late_facts_unacknowledged" | "region_undecided";
+            /** Count */
+            count: number;
+            /** Pages */
+            pages: number[];
+        };
+        /**
+         * SigningState
+         * @description The page manifest's view of the case (ADR 0050): `open` is what still stops a signature.
+         */
+        SigningState: {
+            /** Open */
+            open: components["schemas"]["SigningItem"][];
+            /** Revision */
+            revision: number;
         };
         /** SnapshotOut */
         SnapshotOut: {
