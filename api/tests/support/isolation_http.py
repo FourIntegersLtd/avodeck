@@ -24,8 +24,11 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from pydantic import TypeAdapter
 
+from app.core.contracts.page_reviews import _hash as result_hash
+from app.core.crypto import _seal
+from app.features.pipeline.paths import page_image_path
 from tests.support.auth import APP_ORIGIN, CSRF_HEADER, cookie_header
-from tests.support.contracts import add_report_version
+from tests.support.contracts import add_fact, add_report_version
 from tests.support.isolation_seal import CRYPTO
 from tests.support.isolation_world import IsolationWorld, Tenant, build_isolation_world
 from tests.support.seed import Seed
@@ -82,6 +85,7 @@ _KIND_BY_SEGMENT: dict[tuple[str, str], str] = {
     ("fact-links", "link_id"): "fact_link",
     ("links", "link_id"): "case_link",
     ("entries", "entry_id"): "entry",
+    ("regions", "region_id"): "region",
     ("answers", "entry_id"): "entry",
 }
 _LITERALS = {"n": "1", "question_no": "1", "version_no": "1", "key": "zz_section"}
@@ -652,6 +656,66 @@ def _b_told_of_quarantine(admin: psycopg.Connection, seed: Seed, t: Tenant) -> O
     return OwnContext(body={"quarantined_page_ids": [str(page)]})
 
 
+# --- the page-review routes (`features/reader/review_routes.py`, ADR 0050) --------------------------------------------
+
+# They answer 404 while the flag is off, so it is on for their requests, and only for those (see `iso_send`).
+_REVIEW_ROUTE = re.compile(
+    r"/v1/cases/(?P<case>[^/]+)/(facts/[^/]+/resolve|pages/[^/]+/(review|own-eyes|late-facts/acknowledge|regions/[^/]+/disposition))"
+)
+_PICTURES_TO_STORE: dict[str, bytes] = {}  # storage path -> sealed bytes, put by `iso_send` before the next request
+
+
+def _read_page_one(admin: psycopg.Connection, case: uuid.UUID | str, person: uuid.UUID) -> None:
+    """The case's named expert has read page 1 (these routes answer 423 until then). Not part of the world: the
+    other routes' tests meet page 1 unread. Does nothing for anyone else."""
+    admin.execute(
+        "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds)"
+        " select c.id, p.id, c.named_expert_id, 20 from app.cases c join app.pages p using (bundle_id)"
+        " where c.id = %s and c.named_expert_id = %s and p.bundle_page_no = 1 and not exists"
+        " (select 1 from app.page_reads r where r.page_id = p.id and r.person_id = c.named_expert_id)",
+        (case, person),
+    )
+
+
+def _seen(admin: psycopg.Connection, t: Tenant) -> str:
+    """The `result_hash` of the tenant's page 1 as it is now."""
+    facts = admin.execute(
+        "select id, result_version from app.facts where case_id = %s and page_id = %s and withdrawn_reason is null",
+        (t.case, t.ids["page"]),
+    ).fetchall()
+    return result_hash([(i, int(v)) for i, v in facts])
+
+
+@_own("POST", _CASE + "/facts/{fact_id}/resolve")
+def _b_resolve(admin: psycopg.Connection, seed: Seed, t: Tenant) -> OwnContext:
+    """A fact on page 1 noted as incomplete, answered "complete as it is"."""
+    fact = add_fact(admin, t.case, uuid.UUID(t.ids["page"]), word_ids=["w1"])
+    admin.execute("update app.facts set needs_resolution = '{incomplete}' where id = %s", (fact,))
+    _read_page_one(admin, t.case, t.expert)
+    return OwnContext(
+        body={"result_hash": _seen(admin, t), "item": "incomplete", "choice": "complete_as_is"},
+        path={"fact_id": str(fact)},
+    )
+
+
+@_own("POST", _CASE + "/pages/{page_no}/regions/{region_id}/disposition")
+def _b_disposition(admin: psycopg.Connection, seed: Seed, t: Tenant) -> OwnContext:
+    _read_page_one(admin, t.case, t.expert)
+    return OwnContext(body={"result_hash": _seen(admin, t)})
+
+
+@_own("POST", _CASE + "/pages/{page_no}/own-eyes")
+def _b_own_eyes(admin: psycopg.Connection, seed: Seed, t: Tenant) -> OwnContext:
+    """Page 1 has a stored picture to look at, sealed under the case's key."""
+    path = page_image_path(t.case, uuid.UUID(t.ids["page"]))
+    wrapped = _one(admin, "select wrapped_key from app.case_keys where case_id = %s", t.case)
+    key = CRYPTO.provider.decrypt_data_key(bytes(wrapped), CRYPTO._context(t.case))
+    _PICTURES_TO_STORE[path] = _seal(key, b"zz picture", CRYPTO._case_aad(t.case, path))
+    admin.execute("update app.pages set image_path = %s where id = %s", (path, t.ids["page"]))
+    _read_page_one(admin, t.case, t.expert)
+    return OwnContext(body={"result_hash": _seen(admin, t)})
+
+
 def own_context(admin: psycopg.Connection, seed: Seed, tenant: Tenant, method: str, path: str) -> OwnContext:
     builder = OWN_CONTEXT.get((method, path))
     return builder(admin, seed, tenant) if builder else OwnContext()
@@ -812,7 +876,14 @@ def iso_send(iso_app: FastAPI, iso_seed: Seed) -> Sender:
         transport = httpx.ASGITransport(app=target, raise_app_exceptions=False)
         async with httpx.AsyncClient(transport=transport, base_url="https://test", headers=sent) as client:
             with anyio.fail_after(timeout), waiting:
-                return await client.request(method, url, json=json, content=content, params=params)
+                if method == "GET" and (review := _REVIEW_ROUTE.fullmatch(url)):  # no builder: nothing to send
+                    _read_page_one(iso_seed.admin, review["case"], person)
+                while _PICTURES_TO_STORE:
+                    await iso_app.state.storage.put(*_PICTURES_TO_STORE.popitem())
+                with pytest.MonkeyPatch.context() as env:
+                    if _REVIEW_ROUTE.fullmatch(url):
+                        env.setenv("PIPELINE_PROGRESSIVE_READY", "1")
+                    return await client.request(method, url, json=json, content=content, params=params)
         raise TimeoutError("an event stream opened")
 
     return send
