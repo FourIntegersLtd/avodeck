@@ -47,7 +47,7 @@ from psycopg import AsyncConnection
 from app.core.ai import pii
 from app.core.ai.cell import EndpointNotAllowed, ModelNotAllowed
 from app.core.ai.kit import AiKit, AiTask, OutputTruncated, UsageEvent
-from app.core.ai.limiter import TokenLimiter
+from app.core.ai.limiter import Reservation, TokenLimiter
 from app.core.config import focus_batch_settings
 from app.core.contracts.focus import (
     FocusIssue,
@@ -104,51 +104,110 @@ def _as_is(text: str) -> str:
     return text
 
 
+class _Quota:
+    """One ask's place in the token quota. The kit may send an ask several times (a busy service, a broken answer), and
+    each send may be billed, so each has a reservation of its own, closed before the next is made."""
+
+    def __init__(self, kit: AiKit, task: AiTask, estimate: int) -> None:
+        loop = asyncio.get_running_loop()
+        if loop not in _limiters:
+            _limiters[loop] = (TokenLimiter.from_settings(kit.settings), asyncio.Lock())
+        self._limiter, self._queue = _limiters[loop]
+        self._kit, self._task, self._estimate = kit, task, estimate
+        self._open: Reservation | None = None
+
+    async def reserve(self) -> None:
+        """Waits at the head of the one queue until admitted. A call the quota can never take is treated as one whose
+        answer would be cut off: it is split."""
+        if self._open is not None:
+            return
+        started = time.monotonic()
+        try:
+            async with self._queue:
+                while True:
+                    got = self._limiter.admit(self._estimate, self._task.max_tokens, time.monotonic())
+                    if got.reservation is not None:
+                        self._open = got.reservation
+                        return
+                    if got.wait_seconds is None:
+                        raise OutputTruncated(self._task.task_id)
+                    await self._kit.sleep(got.wait_seconds)
+        finally:
+            steplog.waited(time.monotonic() - started)
+
+    def _close(self) -> Reservation | None:
+        reservation, self._open = self._open, None
+        return reservation
+
+    def settle(self, input_tokens: int, output_tokens: int) -> None:
+        if (reservation := self._close()) is not None:
+            self._limiter.settle(
+                reservation, input_tokens=input_tokens, output_tokens=output_tokens, now=time.monotonic()
+            )
+
+    def charge(self) -> None:
+        if (reservation := self._close()) is not None:
+            self._limiter.charge(reservation, time.monotonic())
+
+    def release(self) -> None:
+        if (reservation := self._close()) is not None:
+            self._limiter.release(reservation)
+
+
+_quota: ContextVar[_Quota | None] = ContextVar("focus_read_quota", default=None)
+
+
 @contextlib.asynccontextmanager
 async def _limited(kit: AiKit, task: AiTask, estimate: int) -> AsyncIterator[None]:
-    """Holds a call back until the quota has room for it, and settles what it used. The limits are Bedrock's, so the
-    temporary direct provider (ADR 0036) is not counted. A call the token quota can never take is treated as one whose
-    answer would be cut off: it is split."""
+    """Holds an ask, and each time the kit sends it again (`_tap_quota`), until the quota has room for it. The limits
+    are Bedrock's, so the temporary direct provider (ADR 0036) is not counted."""
     if kit.direct is not None:
         yield
         return
-    loop = asyncio.get_running_loop()
-    if loop not in _limiters:
-        _limiters[loop] = (TokenLimiter.from_settings(kit.settings), asyncio.Lock())
-    limiter, queue = _limiters[loop]
-    async with queue:
-        while True:
-            got = limiter.admit(estimate, task.max_tokens, time.monotonic())
-            if got.reservation is not None:
-                break
-            if got.wait_seconds is None:
-                raise OutputTruncated(task.task_id)
-            await kit.sleep(got.wait_seconds)
-    reservation = got.reservation
-    usage = steplog.current_batch()
-    before = (usage.calls, usage.input_tokens, usage.output_tokens) if usage is not None else (0, 0, 0)
-    unsent = False
+    quota = _Quota(kit, task, estimate)
+    await quota.reserve()
+    token = _quota.set(quota)
     try:
         yield
     except ProcessingPaused as why:
-        unsent = why.reason in focus_read.NOT_SENT
+        if why.reason in focus_read.NOT_SENT:  # a reservation still open was for a send that was not made
+            quota.release()
         raise
     except (ModelNotAllowed, EndpointNotAllowed):
-        unsent = True
+        quota.release()
         raise
     finally:
-        now = time.monotonic()
-        if usage is not None and usage.calls > before[0]:
-            limiter.settle(
-                reservation,
-                input_tokens=usage.input_tokens - before[1],
-                output_tokens=usage.output_tokens - before[2],
-                now=now,
-            )
-        elif unsent:
-            limiter.release(reservation)
-        else:
-            limiter.charge(reservation, now)
+        _quota.reset(token)
+        quota.charge()  # whatever is still open: it may have run
+
+
+def _tap_quota(kit: AiKit) -> None:
+    """Has every send of the kit close its reservation, and every later one of the same ask make a new one before it
+    waits for its request slot. The kit tells of neither, so this wraps the two on this one instance, as
+    `steplog.tap_limiter` does; the calls themselves are unchanged. Safe to call again."""
+    inner: Any = kit
+    if getattr(inner, "_quota_tapped", False) or not hasattr(inner, "_send"):
+        return
+    send, slot = inner._send, inner._wait_for_slot_detached
+
+    async def closed(*args: Any, **kwargs: Any) -> Any:
+        quota = _quota.get()
+        try:
+            response = await send(*args, **kwargs)
+        except BaseException:  # a cancelled send too: it may have been billed
+            if quota is not None:
+                quota.charge()
+            raise
+        if quota is not None:
+            quota.settle(response.input_tokens, response.output_tokens)
+        return response
+
+    async def reserved(*args: Any, **kwargs: Any) -> Any:
+        if (quota := _quota.get()) is not None:
+            await quota.reserve()
+        return await slot(*args, **kwargs)
+
+    inner._send, inner._wait_for_slot_detached, inner._quota_tapped = closed, reserved, True
 
 
 def _note_model(event: UsageEvent) -> None:
@@ -459,6 +518,7 @@ async def read_focus_entries(ctx: JobContext) -> None:
     ctx.limit_checkouts(cap)
     if too_long and run_id is not None:  # never cut: owed a read instead
         async with ctx.transaction() as conn:
+            await page_versions.lock_pages(conn, [row.page_id for row in too_long])
             for row in too_long:
                 await focus_read_repo.store_not_eligible(
                     conn,
@@ -474,8 +534,11 @@ async def read_focus_entries(ctx: JobContext) -> None:
         kit.usage_hooks.append(_note_model)
         steplog.tap_usage(kit)
         steplog.tap_limiter(kit)
+        _tap_quota(kit)
     try:
         await bounded(todo, one, at_once)
+        async with ctx.transaction() as conn:  # of its own: it locks pages, which a claim does before it locks a run
+            await focus_read_repo.owe_unread(conn, ctx.case_id, version.id, ctx.job_id)
         async with ctx.transaction() as conn:
             await focus_runs.end(conn, ctx.case_id, ctx.job_id)
             latest = await current_focus_version(conn, ctx.case_id)

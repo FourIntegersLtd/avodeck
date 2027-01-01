@@ -13,7 +13,7 @@ Migration `0183`, written by the `read_focus_entries` job. A write that fails ne
 | `sorted_at` | The sort this job follows finished (the latest finish among that sort's search records) |
 | `first_ai_answer_at` | This job stored its first batch with an answer (an answer whose entry changed meanwhile is not stored, and does not count) |
 | `screened_at` | This job ended with every entry it is for answered, out of tries, or with no words. Empty if any is still to ask, or another job is still asking about it |
-| `core_graded_at` | Core grading finished. Never written: core grading does not exist |
+| `core_graded_at` | Every must-read entry already owed its page a read when `screened_at` was written. Empty otherwise, and when there are none. The AI does not grade these |
 
 `focus_batch_usage`, one row per batch asked:
 
@@ -24,7 +24,7 @@ Migration `0183`, written by the `read_focus_entries` job. A write that fails ne
 | `input_tokens`, `output_tokens` | Summed over those answers; null with no answer |
 | `thinking_tokens` | Always null: no model client reports them, and thinking is switched off |
 | `estimated_input_tokens` | Characters of the instructions and request, divided by four, counted once for each answer in `calls`, so that it compares with the billed figure. Null with no answer. Not the pack context or the schema |
-| `limiter_wait_ms` | Time waiting for a request slot, not the pauses between busy retries |
+| `limiter_wait_ms` | Time waiting for a request slot or for room in the token quota, not the pauses between busy retries |
 | `rate_limited` | Sends that failed as busy: a 429, a temporary outage, a timeout or a dropped connection, which all reach the kit as one error. An upper bound on the 429 count, not the count itself |
 | `wall_ms` | The whole batch, retries and pauses included |
 
