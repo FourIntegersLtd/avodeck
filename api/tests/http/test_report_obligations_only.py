@@ -44,7 +44,7 @@ from tests.support.seed import Seed
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture(autouse=True, params=[None, "false"], ids=["unset", "set to false"])
+@pytest.fixture(autouse=True, params=[None, "false", "true"], ids=["unset", "set to false", "set to true"])
 def no_flag(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     if request.param is None:
         monkeypatch.delenv("FOCUS_OBLIGATIONS", raising=False)
@@ -101,6 +101,34 @@ async def test_a_case_with_every_obligation_satisfied_signs(
     run = await checked(steps)
     assert found(run)["outcome"] == "passed", failures(run)  # type: ignore[index]
     assert (await sign(client_for, ready)).status_code == 200
+
+
+async def test_without_focused_review_every_page_is_still_asked_for_though_none_is_owed(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,  # noqa: F811
+    reads: Reads,  # noqa: F811
+    steps: Steps,  # noqa: F811
+) -> None:
+    """Such a case owes only the pages that failed to process, so the obligations alone would let it be signed
+    unread: `all_pages_read` is what holds it."""
+    ledger(admin, ready)
+    page_3 = (ready.case, ready.pages[2], 3, ready.expert)
+    reads.rows.discard(page_3)
+    run = await checked(steps)
+    assert found(run)["outcome"] == "passed"  # type: ignore[index]
+    assert failures(run) == {"all_pages_read"}
+    assert found(run, "all_pages_read")["fixes"] == [{"screen": "S09", "item": "3"}]  # type: ignore[index]
+    refused = await sign(client_for, ready)
+    assert refused.status_code == 409 and code(refused) == "final_check_failed", refused.text
+    assert unsigned(admin, ready)
+
+    reads.rows.add(page_3)
+    assert (await checked(steps))["passed"] is True
+    reads.rows.discard(page_3)  # asked again at signing, not only at the check
+    refused = await sign(client_for, ready)
+    assert refused.status_code == 409 and code(refused) == "final_check_needed", refused.text
+    assert unsigned(admin, ready)
 
 
 @pytest.mark.usefixtures("flag")

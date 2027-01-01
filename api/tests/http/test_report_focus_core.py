@@ -240,6 +240,8 @@ async def test_an_entry_the_sort_never_reached_has_to_be_read(
     pile = score_none_pile(admin, ready.case, version, ready.pages[0], 1)
     draw_sample(admin, ready.case, version, ready.expert, ["not_relevant"], entries=pile)
     add_entry(admin, ready.case, ready.pages[2], 1)
+    for person in (ready.co_expert, ready.assistant):  # someone else's reading does not count
+        reads.rows.add((ready.case, ready.pages[2], 3, person))
     await steps["build"]()
     run = await steps["check"]()
     assert failures(run) == {KEY}
