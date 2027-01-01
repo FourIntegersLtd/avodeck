@@ -20,11 +20,13 @@ import argparse
 import asyncio
 import collections
 import json
+import math
 import os
 import statistics
 import sys
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -35,6 +37,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from app.core.ai import bedrock_live, pii
 from app.core.ai.bedrock import ModelCallFailure, ModelRequest, ModelUnavailable
+from app.core.ai.kit import looks_cut_off
 from app.core.ai.limiter import Reservation, TokenLimiter
 from app.core.ai.request_shape import model_family, request_shape
 from app.core.config import AiSettings, ConfigError, FocusBatchSettings, ai_settings, focus_batch_settings
@@ -52,6 +55,10 @@ BURST = 8  # requests sent at once to see how a busy service answers; never rais
 REPEATS = 5  # requests an arm: enough for a median and a worst case
 REMOVED_VARIABLES = ("DATABASE_URL", "SUPABASE_", "RESEND_", "SENTRY_")
 CANNOT_RUN = 2
+PROVIDER = "bedrock"  # the only service measured
+NO_ID = "no model id in the cell config"
+NO_SHAPE = "no known request shape for its family"
+NOT_OFFERED = "the service does not offer it to this account"
 _STOP_REASONS = frozenset(
     {
         "end_turn",
@@ -252,12 +259,13 @@ class Row:
 
 
 def _checked(row: Row, asked: Asked, output: Mapping[str, Any], reasons: Sequence[str]) -> None:
-    valid = jsonschema_rs.validator_for(dict(asked.accepts)).is_valid(output)
+    validator = jsonschema_rs.validator_for(dict(asked.accepts))
+    valid = validator.is_valid(output)
     reads = focus_read.checked(asked.items, output, reasons, asked.issues) if valid else {}
     row.entries_accepted = len(reads)
     if len(reads) == len(asked.items):
         row.outcome = "accepted"
-    elif row.stop_reason == "max_tokens" or (row.output_tokens or 0) >= row.max_tokens:
+    elif row.stop_reason == "max_tokens" or looks_cut_off(row.output_tokens or 0, row.max_tokens, output, validator):
         row.outcome = "cut_short"
     else:
         row.outcome = "refused_by_check"
@@ -328,11 +336,15 @@ def _markdown(report: Mapping[str, Any]) -> str:
     ended = "partial" if report["partial"] else "complete"
     lines = [
         f"Screening benchmark: {ended}; stopped by {report['stopped'] or '-'}; failed {report['failed'] or '-'}.",
-        f"Region {report['region']}. Calls sent {report['calls_sent']} of at most {report['bounds']['max_calls']};"
+        f"Provider {report['provider']}, region {report['region']}.",
+        f"Calls sent {report['calls_sent']} of at most {report['bounds']['max_calls']};"
         f" spent ${report['spent_usd']:.4f} of at most ${report['bounds']['max_usd']:g}. Prices from:"
         f" {report['prices']['source']}.",
         "",
-        "Models: " + "; ".join(f"{role}: {'run' if m['run'] else m['why']}" for role, m in report["models"].items()),
+        "Models: "
+        + "; ".join(
+            f"{role}: {'run, family ' + m['family'] if m['run'] else m['why']}" for role, m in report["models"].items()
+        ),
         "",
         "Arms (times and tokens are median / worst):",
         "",
@@ -380,6 +392,12 @@ class Benchmark:
         self.models, self.prices, self.price_source = models, prices, price_source
         self.budget, self.repeats, self.out = budget, repeats, out
         self.sizes = sizes
+        self.answered = {
+            role: {"run": True, "family": model_family(model, settings.model_families)}
+            if model
+            else {"run": False, "why": NO_ID}
+            for role, model in models.items()
+        }
         self.client.client = _Watched(client.client)
         self.reasons = [reason.key for reason in about.pack.focus_raise_reasons()]
         self.rows: list[Row] = []
@@ -392,16 +410,14 @@ class Benchmark:
             "partial": not self.done,
             "stopped": self.stopped,
             "failed": self.failed,
+            "provider": PROVIDER,
             "region": self.settings.bedrock_region,
             "prompt_version": focus_read.PROMPT_VERSION,
             "bounds": {"max_calls": self.budget.max_calls, "max_usd": self.budget.max_usd},
             "prices": {"source": self.price_source, **{role: asdict(p) for role, p in self.prices.items()}},
             "calls_sent": self.budget.calls,
             "spent_usd": self.budget.spent,
-            "models": {
-                role: {"run": True} if model else {"run": False, "why": "no model id in the cell config"}
-                for role, model in self.models.items()
-            },
+            "models": self.answered,
             "summary": _summary(self.rows),
             "requests": [asdict(row) for row in self.rows],
         }
@@ -527,17 +543,23 @@ class Benchmark:
         if bound is not None:
             raise bound
 
+    def not_run(self, role: str, why: str) -> None:
+        print(f"{role}: {why}", file=sys.stderr)
+        self.answered[role] = {"run": False, "why": why}
+        self.write()
+
     async def model(self, role: str, model_id: str) -> None:
         cap = self.sizes.output_cap
         limiter = TokenLimiter.from_settings(self.settings)  # each model has its own quota
         one = build(self.about, model_id, ARMS[0], 0, cap)
         try:
             request_shape(model_id, one.request, tool=bedrock_live.TOOL_NAME, families=self.settings.model_families)
-        except ModelUnavailable as unknown:
-            print(f"{role}: not run ({type(unknown).__name__})", file=sys.stderr)
-            return
+        except ModelUnavailable:
+            return self.not_run(role, NO_SHAPE)
         await self.count_probe(role, one)
         probe = await self.limited("probe_output_cap", role, build(self.about, model_id, 1, 0, PROBE_CAP), limiter)
+        if probe.error_class == ModelUnavailable.__name__:
+            return self.not_run(role, NOT_OFFERED)
         if probe.outcome not in ("429", "busy", "error", "never_admitted"):
             probe.outcome = "accepted"  # the question was whether the cap is taken, not what the answer said
             self.write()
@@ -545,11 +567,12 @@ class Benchmark:
             for repeat in range(self.repeats):
                 row = await self.limited("arm", role, build(self.about, model_id, entries, repeat, cap), limiter)
                 if row.error_class == ModelUnavailable.__name__:
-                    print(f"{role}: the model is not available; the rest of it is not run", file=sys.stderr)
-                    return
+                    return self.not_run(role, NOT_OFFERED)
         await self.burst(role, one)
 
     async def run(self) -> None:
+        # The calls are blocking ones, on threads: a small machine's default pool would hold part of a burst back.
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=BURST))
         self.write()
         try:
             for role, model_id in self.models.items():
@@ -612,7 +635,8 @@ def _plan(args: argparse.Namespace, prices: Mapping[str, Price], sizes: FocusBat
         lines += [(f"burst of {BURST}, 1 entry", sizes.output_cap, 1, BURST)]
         print(f"{role}:")
         for name, cap, entries, times in lines:
-            sent = [build(about, role, entries, n % args.repeats, cap or 1) for n in range(times)]
+            arm = name.startswith("arm")  # each arm request takes the next entries; a probe and a burst the first
+            sent = [build(about, role, entries, n if arm else 0, cap or 1) for n in range(times)]
             usd = sum(price.cost(a.most_input, cap) for a in sent) if price and cap else 0.0
             total_calls += times
             total_usd += usd
@@ -643,13 +667,15 @@ def command(args: argparse.Namespace, env: Mapping[str, str] | None) -> int:
             raise ConfigError("it makes paid model calls: it runs only with --confirm-paid")
         needed = {
             "--max-calls": args.max_calls,
-            "--max-usd": args.max_usd,
+            "--max-usd": args.max_usd is not None,
             "--out": args.out,
             "--price": prices,
             "--price-source": args.price_source,
         }
         if missing := [flag for flag, value in needed.items() if not value]:
             raise ConfigError(f"it needs {' '.join(missing)}")
+        if not (math.isfinite(args.max_usd) and args.max_usd > 0):
+            raise ConfigError("--max-usd must be an amount above 0")
         out: Path = args.out
         taken = (out, out.with_suffix(".md"))
         if out.suffix != ".json" or any(p.exists() for p in taken) or not os.access(out.parent, os.W_OK):
