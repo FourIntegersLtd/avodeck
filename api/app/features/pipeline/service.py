@@ -2056,10 +2056,13 @@ async def read_page_batch(ctx: JobContext) -> None:
         return  # done on an earlier attempt, or its run was closed or purged
     phase, scope = found
     if phase == "ocr":
-        await _read_words(ctx, services, scope)
+        async with steplog.timed_step(ctx, "ocr"):
+            await _read_words(ctx, services, scope)
     else:
-        await _extract(ctx, services, scope)
-        await _embed(ctx, services, scope)
+        async with steplog.timed_step(ctx, "sort"):
+            await _extract(ctx, services, scope)
+        async with steplog.timed_step(ctx, "embed"):
+            await _embed(ctx, services, scope)
     async with ctx.transaction() as conn:
         await repo.complete_batch(conn, scope.batch_id)
     await _tick(ctx, scope)

@@ -19,11 +19,14 @@ SECRET = "Jane Testpatient zz943 zz476 zz5919"
 
 class BrokenCtx:
     job_id, case_id, attempt = JOB, CASE, 1
+    opened = 0
 
     @contextlib.asynccontextmanager
     async def transaction(self) -> AsyncIterator[Any]:
-        raise RuntimeError(SECRET)
-        yield  # pragma: no cover
+        self.opened += 1
+        if self.opened > 1:  # the first is the step counting its work; the timing's own write is the second
+            raise RuntimeError(SECRET)
+        yield None
 
 
 async def test_a_timing_that_cannot_be_written_does_not_fail_the_job(caplog: pytest.LogCaptureFixture) -> None:
