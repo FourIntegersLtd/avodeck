@@ -146,7 +146,10 @@ async def checked(steps: Steps) -> dict[str, Any]:  # noqa: F811
 
 
 async def test_with_the_flag_off_open_obligations_change_nothing(
-    client_for: ClientFor, admin: psycopg.Connection, ready: World, steps: Steps  # noqa: F811
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
 ) -> None:
     ledger(admin, ready)
     owe(admin, ready, ready.pages[2])
@@ -161,7 +164,10 @@ async def test_with_the_flag_off_open_obligations_change_nothing(
 
 @pytest.mark.usefixtures("on")
 async def test_one_open_obligation_blocks_with_its_page_and_count(
-    client_for: ClientFor, admin: psycopg.Connection, ready: World, steps: Steps  # noqa: F811
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
 ) -> None:
     ledger(admin, ready)
     owe(admin, ready, ready.pages[2])
@@ -177,7 +183,10 @@ async def test_one_open_obligation_blocks_with_its_page_and_count(
 
 @pytest.mark.usefixtures("on")
 async def test_a_read_of_the_current_version_unblocks(
-    client_for: ClientFor, admin: psycopg.Connection, ready: World, steps: Steps  # noqa: F811
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
 ) -> None:
     ledger(admin, ready)
     owe(admin, ready, ready.pages[2])
@@ -189,7 +198,10 @@ async def test_a_read_of_the_current_version_unblocks(
 
 @pytest.mark.usefixtures("on")
 async def test_with_none_open_the_check_passes_and_signing_is_allowed(
-    client_for: ClientFor, admin: psycopg.Connection, ready: World, steps: Steps  # noqa: F811
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
 ) -> None:
     ledger(admin, ready)
     run = await checked(steps)
@@ -200,7 +212,9 @@ async def test_with_none_open_the_check_passes_and_signing_is_allowed(
 
 @pytest.mark.usefixtures("on")
 async def test_two_obligations_on_one_page_count_once(
-    admin: psycopg.Connection, ready: World, steps: Steps  # noqa: F811
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
 ) -> None:
     ledger(admin, ready)
     owe(admin, ready, ready.pages[0], origin="core")
@@ -213,7 +227,11 @@ async def test_two_obligations_on_one_page_count_once(
 
 @pytest.mark.usefixtures("on", "flag")
 async def test_the_new_check_passes_but_todays_focused_check_blocks(
-    client_for: ClientFor, admin: psycopg.Connection, ready: World, reads: Reads, steps: Steps  # noqa: F811
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    reads: Reads,  # noqa: F811
+    steps: Steps,  # noqa: F811
 ) -> None:
     ledger(admin, ready)
     focus_version = confirm_focus(admin, ready.case, ready.expert)
@@ -278,7 +296,11 @@ async def test_not_reconciled_todays_check_decides_and_the_new_one_has_not_run(
 
 @pytest.mark.usefixtures("on")
 async def test_not_reconciled_todays_check_still_blocks(
-    client_for: ClientFor, admin: psycopg.Connection, ready: World, reads: Reads, steps: Steps  # noqa: F811
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    reads: Reads,  # noqa: F811
+    steps: Steps,  # noqa: F811
 ) -> None:
     reads.rows.discard((ready.case, ready.pages[2], 3, ready.expert))
     run = await checked(steps)
@@ -292,7 +314,10 @@ async def test_not_reconciled_todays_check_still_blocks(
 
 @pytest.mark.usefixtures("on")
 async def test_an_obligation_made_after_the_check_is_refused_by_the_server_at_signing(
-    client_for: ClientFor, admin: psycopg.Connection, ready: World, steps: Steps  # noqa: F811
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
 ) -> None:
     ledger(admin, ready)
     assert (await checked(steps))["passed"] is True
@@ -305,7 +330,10 @@ async def test_an_obligation_made_after_the_check_is_refused_by_the_server_at_si
 
 @pytest.mark.usefixtures("on")
 async def test_a_read_made_after_the_check_makes_it_stale(
-    client_for: ClientFor, admin: psycopg.Connection, ready: World, steps: Steps  # noqa: F811
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
 ) -> None:
     ledger(admin, ready)
     owe(admin, ready, ready.pages[2])
@@ -317,7 +345,10 @@ async def test_a_read_made_after_the_check_makes_it_stale(
 
 @pytest.mark.usefixtures("on")
 async def test_a_reconciliation_after_the_check_makes_it_stale(
-    client_for: ClientFor, admin: psycopg.Connection, ready: World, steps: Steps  # noqa: F811
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
 ) -> None:
     assert (await checked(steps))["current"] is True
     ledger(admin, ready)
@@ -329,7 +360,10 @@ async def test_a_reconciliation_after_the_check_makes_it_stale(
 
 @pytest.mark.usefixtures("on")
 async def test_the_result_says_no_origin_issue_or_grade_of_an_unread_page(
-    client_for: ClientFor, admin: psycopg.Connection, ready: World, steps: Steps  # noqa: F811
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
 ) -> None:
     issue = uuid.uuid4()
     ledger(admin, ready)
@@ -340,6 +374,7 @@ async def test_the_result_says_no_origin_issue_or_grade_of_an_unread_page(
         name for name, value in result.items() if value is None
     }
     assert all(set(place) == {"screen", "item"} for place in result["fixes"])
-    stored = admin.execute("select results::text from app.final_check_runs where case_id = %s", (ready.case,)).fetchall()
+    rows = "select results::text from app.final_check_runs where case_id = %s"
+    stored = admin.execute(rows, (ready.case,)).fetchall()
     for text in (json.dumps(run), *(row[0] for row in stored)):
         assert not any(word in text for word in (MARKER, "processing_exception", "ai_positive", str(issue)))
