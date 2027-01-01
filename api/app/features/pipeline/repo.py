@@ -2844,18 +2844,48 @@ async def has_stage_result(conn: AsyncConnection, page_id: uuid.UUID, stage: str
     return await cur.fetchone() is not None
 
 
-async def add_stage_result(
+async def add_page_result(
     conn: AsyncConnection,
     page_id: uuid.UUID,
     stage: str,
     version: int,
     answer_ids: Sequence[uuid.UUID],
-    report: Mapping[str, Any],
+    *,
+    failed: bool,
+    lane_reached: int,
 ) -> None:
     await conn.execute(
-        "insert into app.page_stage_results (page_id, stage, stage_version, answer_ids, report)"
-        " values (%s, %s, %s, %s, %s) on conflict (page_id, stage, stage_version) do nothing",
-        (page_id, stage, version, list(answer_ids), Jsonb(dict(report))),
+        "insert into app.page_stage_results (page_id, stage, stage_version, answer_ids, failed, lane_reached)"
+        " values (%s, %s, %s, %s, %s, %s) on conflict (page_id, stage, stage_version) do nothing",
+        (page_id, stage, version, list(answer_ids), failed, lane_reached),
+    )
+
+
+async def add_lane_result(
+    conn: AsyncConnection, page_id: uuid.UUID, stage: str, version: int, lane: Mapping[str, Any]
+) -> None:
+    """One lane's line of the report (`lane_report`): counts, closed codes and ids only."""
+    await conn.execute(
+        "insert into app.page_stage_results (page_id, stage, stage_version, lane, action, reasons, reason_groups,"
+        " facts, added, regions_raised, regions_open, sweep_recovered, sweep_answer_ids, flagged_word_ids)"
+        " values (%s, %s, %s, %s, %s, %s::app.lane_reason[], %s::app.lane_reason_group[], %s, %s, %s, %s, %s,"
+        " %s::uuid[], %s::text[]) on conflict (page_id, stage, stage_version) do nothing",
+        (
+            page_id,
+            stage,
+            version,
+            lane["lane"],
+            lane["action"],
+            lane["reasons"],
+            lane["groups"],
+            lane["facts"],
+            lane["added"],
+            lane["regions_raised"],
+            lane["regions_open"],
+            lane["sweep_recovered"],
+            lane["sweep_answer_ids"],
+            lane["flagged"],
+        ),
     )
 
 
@@ -2866,15 +2896,24 @@ async def mark_extracted(conn: AsyncConnection, page_id: uuid.UUID) -> None:
     )
 
 
-async def replace_regions(conn: AsyncConnection, page_id: uuid.UUID, regions: Sequence[tuple[list[str], str]]) -> None:
-    await conn.execute(
-        "update app.page_regions set superseded_at = now() where page_id = %s and superseded_at is null", (page_id,)
+async def replace_regions(
+    conn: AsyncConnection, page_id: uuid.UUID, regions: Sequence[tuple[list[str], str]]
+) -> list[uuid.UUID]:
+    """The page's live regions become these. Returns the ids superseded and added, to be recorded."""
+    cur = await conn.execute(
+        "update app.page_regions set superseded_at = now() where page_id = %s and superseded_at is null returning id",
+        (page_id,),
     )
-    async with conn.cursor() as cur:
-        await cur.executemany(
-            "insert into app.page_regions (page_id, word_ids, reason) values (%s, %s, %s)",
-            [(page_id, ids, reason) for ids, reason in regions],
+    changed = [r[0] for r in await cur.fetchall()]
+    for ids, reason in regions:
+        added = await conn.execute(
+            "insert into app.page_regions (page_id, word_ids, reason) values (%s, %s, %s) returning id",
+            (page_id, ids, reason),
         )
+        row = await added.fetchone()
+        assert row is not None
+        changed.append(row[0])
+    return changed
 
 
 async def add_possible_duplicates(

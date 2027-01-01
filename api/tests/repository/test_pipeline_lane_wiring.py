@@ -219,12 +219,13 @@ def rows(h: Harness, sql: str, *params: Any) -> list[dict[str, Any]]:
 def reports(h: Harness, page: int | None = None) -> list[dict[str, Any]]:
     found = rows(
         h,
-        "select p.bundle_page_no, r.report from app.page_stage_results r join app.pages p on p.id = r.page_id"
+        "select p.bundle_page_no, r.*, r.reasons::text[] as reasons, r.reason_groups::text[] as reason_groups,"
+        " r.action::text as action from app.page_stage_results r join app.pages p on p.id = r.page_id"
         " where p.bundle_id = (select bundle_id from app.cases where id = %s)"
-        " order by 1",
+        " order by p.bundle_page_no, r.stage_version",
         h.case_id,
     )
-    return [r["report"] for r in found if page is None or r["bundle_page_no"] == page]
+    return lane_report.from_rows([r for r in found if page is None or r["bundle_page_no"] == page])
 
 
 def reasons(report: Mapping[str, Any]) -> set[str]:
@@ -465,8 +466,7 @@ async def test_a_page_both_lanes_fail_on_leaves_the_others_finished(world: Opene
         assert [(r["state"], r["needs_human"]) for r in found] == [("extracted", False), ("failed", True)]
         assert found[1]["reason"] == "invalid_output"
         assert [f["bundle_page_no"] for f in facts_of(h)] == [found[0]["bundle_page_no"]]
-        stored = [r["report"] for r in rows(h, "select report from app.page_stage_results where report ? 'failed'")]
-        assert any(r["failed"] for r in stored)
+        assert any(r["failed"] for r in reports(h))
 
 
 async def test_the_flow_runs_under_the_fixture_packs(world: Opener) -> None:

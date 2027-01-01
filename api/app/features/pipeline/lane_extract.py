@@ -230,9 +230,9 @@ class _Run:
             )
             for w in loaded.stored
         ]
-        identity = {"pack": self.pack, "names": self.who.names, "dates_of_birth": self.who.dates_of_birth}
         plain = extract.plain_text(loaded.ordered)
-        stripped = pii.strip(plain, **identity).text
+        names, born = self.who.names, self.who.dates_of_birth
+        stripped = pii.strip(plain, pack=self.pack, names=names, dates_of_birth=born).text
         segments = occurrences.segment(found, self.rules.clause_splitters)
         bare = extract.page_text(loaded.ordered, stripped) if found else ""
         handwritten = sum(w.handwritten for w in found)
@@ -245,7 +245,7 @@ class _Run:
             sent=point.page_text(loaded.ordered, stripped, segments) if found else "",
             plain=bare,
             header=loaded.text[: len(loaded.text) - len(bare)],
-            identifiers=list(pii.spans(plain, **identity)),
+            identifiers=list(pii.spans(plain, pack=self.pack, names=names, dates_of_birth=born)),
             handwriting=bool(found) and handwritten / len(found) >= words.HANDWRITTEN_SHARE,
         )
 
@@ -508,7 +508,7 @@ class _Run:
                 "regions_open": len(open_regions),
                 "sweep_recovered": recovered,
                 "sweep_answer_ids": swept_ids,
-                "flagged": [list(c.word_ids) for c in raised],
+                "flagged": list(dict.fromkeys(w for c in raised for w in c.word_ids)),
             }
         )
         page.stop = decision.action == "stop"
@@ -751,21 +751,24 @@ class _Run:
             refusal_codes=None,
             crypto=self.services.crypto,
         )
-        if answered:
-            await repo.replace_regions(conn, page.page_id, self.regions(page))
         await repo.add_possible_duplicates(conn, self.ctx.case_id, [(ids[a], ids[b]) for a, b in pairs])
-        await repo.add_stage_result(
+        await repo.add_page_result(
             conn,
             page.page_id,
             stage,
             STAGE_VERSION,
             [uuid.UUID(a) for a in page.models],
-            {"failed": failed, "lane_reached": page.lane_reached, "lanes": page.report},
+            failed=failed,
+            lane_reached=page.lane_reached,
         )
+        for lane in page.report:
+            suffix = "_failed" if failed else ""
+            await repo.add_lane_result(conn, page.page_id, f"lane{lane['lane']}{suffix}", STAGE_VERSION, lane)
 
     async def store(self, pages: Sequence[_Page]) -> list[int]:
-        """The group's finished pages in one transaction, their states moved first (P2s: a move takes the case's
-        revision lock). A page that cannot be written is rolled back alone. Returns the numbers written."""
+        """The group's finished pages in one transaction. P2s's lock order: page moves first (a move takes the
+        revision lock of every case on the bundle), then region changes, then facts. A page that cannot be written
+        is rolled back alone. Returns the numbers written."""
         written: list[int] = []
         error: Exception | None = None
         async with self.ctx.transaction() as conn:
@@ -773,8 +776,15 @@ class _Run:
                 pages = [p for p in pages if await service._may_write(conn, self.scope, p.page_id)]
             if not pages:
                 return written
+            pages = sorted(pages, key=lambda p: p.page_no)
             await self.move(conn, pages)
-            for page in sorted(pages, key=lambda p: p.page_no):
+            changed: list[uuid.UUID] = []
+            for page in pages:
+                if page.answers and not await repo.has_stage_result(conn, page.page_id, STAGE, STAGE_VERSION):
+                    changed += await repo.replace_regions(conn, page.page_id, self.regions(page))
+            await page_states.record_region_changes(conn, changed)
+            await page_states.current_revision(conn, self.ctx.case_id, for_write=True)
+            for page in pages:
                 try:
                     async with conn.transaction():
                         await self.write(conn, page)

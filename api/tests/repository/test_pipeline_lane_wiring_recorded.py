@@ -37,7 +37,7 @@ from tests.repository.test_pipeline_support import (
     subset_entries,
     subset_page_bytes,
 )
-from tests.support.ai import response
+from tests.support.ai import CELL_ENV, response
 from tests.support.packs import LAUNCH
 from tests.support.seed import Seed
 
@@ -106,7 +106,7 @@ def _pointed(page: wiring.Page, fact: dict[str, Any], taken: set[str]) -> dict[s
 
 
 class Replayed:
-    endpoint = wiring.CELL_ENV["BEDROCK_ENDPOINT"]
+    endpoint = CELL_ENV["BEDROCK_ENDPOINT"]
 
     def __init__(self, facts: dict[int, list[dict[str, Any]]], source: str) -> None:
         self.facts, self.source = facts, source
@@ -196,10 +196,5 @@ async def test_the_lanes_lose_nothing_the_one_call_reading_had(
     sent = [r.text for r in model.requests]
     assert sent and not identifier_leaked(sent, case, recognise), "an identifier reached the model"
 
-    rows = admin.execute(
-        "select r.report from app.page_stage_results r join app.pages p on p.id = r.page_id"
-        " where p.bundle_id = (select bundle_id from app.cases where id = %s)",
-        (after.case_id,),
-    ).fetchall()
-    figures = lane_report.summarise([r[0] for r in rows])
+    figures = lane_report.summarise(wiring.reports(after))
     assert figures["pages"] and set(figures["rates"]) == {"first_pass", "check_failure", "qa_risk", "sweep"}
