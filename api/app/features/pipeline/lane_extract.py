@@ -458,7 +458,9 @@ class _Run:
             codes |= set(result.codes) - _KEPT_ANYWAY
             self.add(page, result.facts)
             raised = sweep.candidates(page.words, page.found, page.facts, self.pack, self.rules)
-            if raised:
+            if lane == lanes.PICTURE_LANE:  # it takes only a picture: no text question is put to it
+                left = tuple(UnresolvedRegion(c.word_ids, "not_asked") for c in raised)
+            elif raised:
                 answer = await _timed(self.ctx, "sweep", 1, self.ask_regions(lane, page, raised))
                 held = len(page.facts)
                 if answer.pointed:
@@ -766,12 +768,13 @@ class _Run:
             await repo.add_lane_result(conn, page.page_id, f"lane{lane['lane']}{suffix}", STAGE_VERSION, lane)
 
     async def store(self, pages: Sequence[_Page]) -> list[int]:
-        """The group's finished pages in one transaction. P2s's lock order: page moves first (a move takes the
-        revision lock of every case on the bundle), then region changes, then facts. A page that cannot be written
+        """The group's finished pages in one transaction. P2s's lock order: the revision lock of every case on the
+        bundle first, then page moves, region changes and facts. A page that cannot be written
         is rolled back alone. Returns the numbers written."""
         written: list[int] = []
         error: Exception | None = None
         async with self.ctx.transaction() as conn:
+            await page_states.lock_bundle_revisions(conn)  # before any page row is locked
             if self.scope is not None:
                 pages = [p for p in pages if await service._may_write(conn, self.scope, p.page_id)]
             if not pages:
@@ -783,7 +786,6 @@ class _Run:
                 if page.answers and not await repo.has_stage_result(conn, page.page_id, STAGE, STAGE_VERSION):
                     changed += await repo.replace_regions(conn, page.page_id, self.regions(page))
             await page_states.record_region_changes(conn, changed)
-            await page_states.current_revision(conn, self.ctx.case_id, for_write=True)
             for page in pages:
                 try:
                     async with conn.transaction():

@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import uuid
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from PIL import Image, ImageDraw
@@ -109,10 +110,10 @@ async def test_the_picture_lane_is_never_asked_a_text_question(monkeypatch: pyte
     run.ctx, run.who, run.received = SimpleNamespace(case_id=uuid.uuid4()), SimpleNamespace(dates_of_birth=()), None
     monkeypatch.setattr(lanes.HashSampler, "__call__", lambda self, purpose, rate: False)
 
-    async def asked(*args: object) -> None:
+    async def asked(*args: object) -> Any:
         raise AssertionError("the picture lane was sent a text question")
 
-    run.ask_regions = asked  # type: ignore[method-assign]
+    monkeypatch.setattr(run, "ask_regions", asked)
     words = [PageWord("p1w1", "12/03/2021", (0.1, 0.1, 0.9, 0.1, 0.9, 0.3, 0.1, 0.3), 0.99)]
     loaded = SimpleNamespace(
         ordered=[("p1w1", "12/03/2021")], struck=set(), masked=SimpleNamespace(restore=lambda a: a)
@@ -121,7 +122,7 @@ async def test_the_picture_lane_is_never_asked_a_text_question(monkeypatch: pyte
         uuid.uuid4(), 1, loaded, words, (Occurrence("p1w1", "line", ("p1w1",)),), "> p1w1 12/03/2021",
         "p1w1 12/03/2021", "", [], True,
     )  # fmt: skip
-    answer = {"page_no": 1, "source_type": None, "facts": [], "entries": []}
+    answer: dict[str, Any] = {"page_no": 1, "source_type": None, "facts": [], "entries": []}
     await run.lane_on(3, page, answer)
     (line,) = page.report
     assert line["regions_raised"] == line["regions_open"] == 1
