@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Any
 
 FILE = "extraction.yaml"
@@ -37,6 +36,18 @@ SLOTS = (
 
 Words = tuple[str, ...]
 Lists = Mapping[str, Words]
+
+
+class _Fixed(dict[str, Any]):
+    """A dict that refuses changes and can still be copied with its pack (a `MappingProxyType` cannot)."""
+
+    def _refuse(self, *args: Any, **kwargs: Any) -> Any:
+        raise TypeError("extraction rules cannot be changed")
+
+    __setitem__ = __delitem__ = __ior__ = update = pop = popitem = clear = setdefault = _refuse
+
+    def __reduce__(self) -> tuple[type[_Fixed], tuple[dict[str, Any]]]:
+        return type(self), (dict(self),)
 
 
 @dataclass(frozen=True)
@@ -118,17 +129,17 @@ def build(label: str, data: Mapping[str, Any], fact_kinds: list[dict[str, Any]])
         filled(f"context/{feature}", data.get("context", {}).get(feature, {}), values)
 
     def lists(mapping: Mapping[str, Any]) -> Lists:
-        return MappingProxyType({k: tuple(v) for k, v in mapping.items()})
+        return _Fixed({k: tuple(v) for k, v in mapping.items()})
 
     def nested(mapping: Mapping[str, Any]) -> Mapping[str, Lists]:
-        return MappingProxyType({k: lists(v) for k, v in mapping.items()})
+        return _Fixed({k: lists(v) for k, v in mapping.items()})
 
     rules = ExtractionRules(
         identity_fields=lists(data.get("identity_fields", {})),
         mandatory_fields=lists(data.get("mandatory_fields", {})),
         value_is_not_a_span=tuple(data.get("value_is_not_a_span", [])),
-        span_shapes=MappingProxyType(dict(data.get("span_shapes", {}))),
-        high_stakes=MappingProxyType({r["kind"]: float(r["sample_rate"]) for r in data.get("high_stakes", [])}),
+        span_shapes=_Fixed(dict(data.get("span_shapes", {}))),
+        high_stakes=_Fixed({r["kind"]: float(r["sample_rate"]) for r in data.get("high_stakes", [])}),
         action_kinds=tuple(data.get("action_kinds", [])),
         clause_splitters=tuple(data.get("clause_splitters", [])),
         sweep=nested(sweep),
