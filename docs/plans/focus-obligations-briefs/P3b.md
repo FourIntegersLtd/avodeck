@@ -18,12 +18,14 @@ Before the expert has read a page, the list says only where it is and whether it
 - `entry_bands`, `core_entries` and `entry_raises` are also used by setup, report and the evals. Find every caller first. The contract only grows: add what you need beside them, and leave removal to P6a.
 - The plan says the numeric score goes from the API and the screen. It may stay inside the server for ordering. The order must not become a way to tell why an entry is listed.
 - Removing fields from a reader response is allowed here because C.1 requires it. List each removed field and every user of it in the PR.
+- From P3a (PR #505): `focus_terms` holds one row per issue, topic and word, and a word two topics share is a row for each. A word the expert or the model had already added gets no pack row beside it, so it stays `weak`.
 - P2c may not have merged. Build against the stored obligations; seed an `ai_positive` row in tests.
 
 ## Files you may change
 - `api/app/core/contracts/focus.py`, `api/app/core/routes/focus.py`
 - `api/app/features/reader/{focus_routes,focus_schemas,reading_order}.py`
 - `web/src/capabilities/reader/Piles*.tsx`, their tests and the reader's i18n strings; the generated client through `make api-client`
+- `web/src/capabilities/reader/ApplyWords.tsx` and its test: its summary line lists a ticked word that two topics share twice; show it once
 - `packs/**` and `api/app/core/packs.py` only for the priority levels, if the pack does not hold them yet
 - reader focus tests under `api/tests/`; `docs/spec/{glossary,behaviour-index}.md`, `docs/architecture.md`: only the rows this changes
 
