@@ -255,6 +255,9 @@ async def sign_report(
     # re-check below and the seal. The key must stay identical to the one in setup's `confirm_focus`. Spot-check and
     # page-read writes (reader) do not take it, so the reading checks run once more just before the seal.
     await conn.execute("select pg_advisory_xact_lock(hashtextextended('focus_confirm:' || %s::text, 0))", (case_id,))
+    # And with setup's `put_focus_choice`, for the same reason: switching focused review on or off changes which of the
+    # reading checks decide. Its key too must stay identical.
+    await conn.execute("select pg_advisory_xact_lock(hashtextextended('focus_choice:' || %s::text, 0))", (case_id,))
     await _scope_unchanged(conn, case_id, pack, crypto, reads, version_id)
     await _findings_decided(conn, case_id)
     if await citation_problems(conn, case_id, reads, crypto) or await standing_problems(conn, case_id, crypto, reads):

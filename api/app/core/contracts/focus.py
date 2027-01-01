@@ -152,11 +152,7 @@ async def core_basis(conn: AsyncConnection, case_id: uuid.UUID, pack: packs.Merg
     current = await current_focus_version(conn, case_id)
     version = None if current is None else current.version
     settings = None if version is None else await version_settings(conn, case_id, version)
-    cur = await conn.execute(
-        "select id from app.focus_versions where case_id = %s and version = %s", (case_id, version)
-    )
-    row = await cur.fetchone()
-    version_id = "" if row is None else str(row[0])
+    version_id = "" if current is None else str(current.id)
     pack = pack or await _pack_for_case(conn, case_id)
     if pack is None or settings is None or settings.period is None or settings.period.source != "expert":
         return f"unset:{version_id}:"
