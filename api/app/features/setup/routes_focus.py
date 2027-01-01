@@ -80,6 +80,9 @@ class IssueTermOut(BaseModel):
     status: str
     topic_key: str | None = Field(default=None, description="The pack topic a pack word came from.")
     ticked: bool = Field(description="Whether the word will be used: the expert typed it or ticked it.")
+    strength: str = Field(description="How much the word counts on its own, as its pack topic says; the pack's meaning.")
+    auto: bool = Field(description="The pack marks the word as searched without a tick. Nothing acts on it yet.")
+    enabled_by_expert: bool = Field(description="The expert typed or ticked the word.")
     version: int
 
 
@@ -269,7 +272,12 @@ class SuggestRequest(BaseModel):
 _ISSUE = (
     "select id, number, text_verbatim, confirmed_text, origin, status, version, source_word_ids from app.focus_issues"
 )
-_TERM = "select id, issue_id, term, origin, status, pack_topic_key, retired, version from app.focus_terms"
+_TERM = (
+    "select id, issue_id, term, origin, status, pack_topic_key, retired, version, strength, auto, enabled_by_expert"
+    " from app.focus_terms"
+)
+# What a snapshot word copies from its row: the pack's, never the expert's.
+_PACK_SAYS = ("strength", "auto", "guards", "strength_conditions")
 
 
 def _term(row: dict[str, Any]) -> IssueTermOut:
@@ -280,30 +288,38 @@ def _term(row: dict[str, Any]) -> IssueTermOut:
         status=row["status"],
         topic_key=row["pack_topic_key"],
         ticked=row["status"] == "accepted",  # typed or ticked by the expert, never assumed
+        strength=row["strength"],
+        auto=row["auto"],
+        enabled_by_expert=row["enabled_by_expert"],
         version=row["version"],
     )
 
 
 def _with_offered(issue: dict[str, Any], stored: list[IssueTermOut], pack: MergedPack) -> list[IssueTermOut]:
-    """The issue's words as shown: first those the pack has for its wording, in pack order, then the others as they
-    were added. A pack word not stored yet (an issue of the letter nobody has touched) is offered unticked, so the
-    expert sees every word before confirming."""
+    """The issue's words as shown: first those the pack has for its wording, in pack order (a word two topics share
+    once for each), then the others as they were added. A pack word not stored yet (an issue of the letter nobody has
+    touched) is offered unticked, so the expert sees every word before confirming. A word held as the expert's or the
+    model's own is not offered beside itself."""
     if issue["status"] == "removed":
         return stored
-    kept = {t.term.lower(): t for t in stored}
+    kept = {(t.topic_key, t.term.lower()): t for t in stored}
     offered = {
-        word.lower(): IssueTermOut(
-            id=focus.pack_term_id(issue["id"], word),
-            term=word,
+        (topic, term["text"].lower()): IssueTermOut(
+            id=focus.pack_term_id(issue["id"], topic, term["text"]),
+            term=term["text"],
             origin="pack",
             status="suggested",
             topic_key=topic,
             ticked=False,
+            strength=term["strength"],
+            auto=term["auto"],
+            enabled_by_expert=False,
             version=1,
         )
-        for topic, word in focus.pack_terms(pack, issue["confirmed_text"] or issue["text_verbatim"])
+        for topic, term in focus.pack_term_rows(pack, issue["confirmed_text"] or issue["text_verbatim"])
     }
-    return [kept.get(key, term) for key, term in offered.items()] + [t for k, t in kept.items() if k not in offered]
+    shown = [kept.get(key, term) for key, term in offered.items() if key in kept or (None, key[1]) not in kept]
+    return shown + [t for k, t in kept.items() if k not in offered]
 
 
 async def _store_offered(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, term_id: uuid.UUID) -> None:
@@ -312,6 +328,14 @@ async def _store_offered(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, ter
     for issue in await _issues(conn, case_id, pack):
         if issue.status != "removed" and any(t.id == term_id for t in issue.terms):
             await focus.add_pack_terms(conn, case_id, issue.id, pack, issue.confirmed_text or issue.text_verbatim)
+
+
+async def _store_if_offered(
+    conn: DbConn, case_id: uuid.UUID, issue_id: uuid.UUID, pack: MergedPack, wording: str, word: str
+) -> None:
+    """A typed word the issue's topics offer is their word: store their rows, so that those are what is ticked."""
+    if any(term["text"].lower() == word.lower() for _, term in focus.pack_term_rows(pack, wording)):
+        await focus.add_pack_terms(conn, case_id, issue_id, pack, wording)
 
 
 async def _issues(conn: DbConn, case_id: uuid.UUID, pack: Any, only: uuid.UUID | None = None) -> list[FocusIssueOut]:
@@ -357,6 +381,15 @@ async def _shown(
     )
 
 
+def _words_shown(issue: FocusIssueOut, adding: Iterable[str]) -> list[tuple[str, str, bool]]:
+    """(topic, word, ticked) for each row shown, with each of `adding` ticked on every row that has it."""
+    rows = {(t.term.lower(), t.topic_key or ""): t.ticked for t in issue.terms}
+    for word in adding:
+        for key in [k for k in rows if k[0] == word] or [(word, "")]:
+            rows[key] = True
+    return sorted((word, topic, ticked) for (word, topic), ticked in rows.items())
+
+
 def _fingerprint(
     issues: list[FocusIssueOut],
     period: FocusPeriodOut | None,
@@ -369,14 +402,14 @@ def _fingerprint(
     force. What only the store knows (a version number, whether an offered word is stored yet, the capitals a word was
     typed in) is left out. With `adding` (words in lower case) it is what the same screen gives once those are ticked
     on every issue not taken out."""
-    more = dict.fromkeys(adding, True)
+    more = tuple(adding)
     shown = {
         "issues": [
             [
                 str(i.id),
                 i.status == "removed",
                 i.confirmed_text or i.text_verbatim,
-                sorted(({t.term.lower(): t.ticked for t in i.terms} | ({} if i.status == "removed" else more)).items()),
+                _words_shown(i, () if i.status == "removed" else more),
             ]
             for i in issues
         ],
@@ -420,13 +453,13 @@ async def _last_version(conn: DbConn, case_id: uuid.UUID) -> dict[str, Any] | No
 
 def _same(old: dict[str, Any], new: dict[str, Any]) -> bool:
     """Whether `new` says what the stored version `old` says. A version confirmed before words carried their origin,
-    or how they were chosen, has none on its words; that alone is no difference (the expert changed nothing).
+    how they were chosen, or what the pack says of them, has none on its words; that alone is no difference (the expert changed nothing).
     A pack that has moved on since is not the expert's change either, so it is told apart (`_packs_moved_on`): it waits
     for a confirm all the same."""
     if len(old["terms"]) != len(new["terms"]):
         return False
     terms = [
-        {k: v for k, v in n.items() if k in o or k not in ("origin", "chosen")}
+        {k: v for k, v in n.items() if k in o or k not in ("origin", "chosen", *_PACK_SAYS)}
         for o, n in zip(old["terms"], new["terms"], strict=True)
     ]
     ours, theirs = {**old, "pack_versions": None}, {**new, "terms": terms, "pack_versions": None}
@@ -442,7 +475,9 @@ def _same_from_expert(old: dict[str, Any], new: dict[str, Any]) -> bool:
     file a word under is not theirs (R10-16)."""
 
     def theirs(snapshot: dict[str, Any]) -> dict[str, Any]:
-        terms = [{**t, "pack_topic_key": None} for t in snapshot["terms"]]
+        terms = [
+            {**{k: v for k, v in t.items() if k not in _PACK_SAYS}, "pack_topic_key": None} for t in snapshot["terms"]
+        ]
         return {**{k: v for k, v in snapshot.items() if k not in _OURS}, "terms": terms}
 
     return _same(theirs(old), theirs(new))
@@ -493,30 +528,44 @@ async def _snapshot(conn: DbConn, case_id: uuid.UUID, pack: MergedPack) -> dict[
         )
         issues = await cur.fetchall()
         await cur.execute(
-            "select t.id, t.issue_id, t.term, t.origin, t.pack_topic_key, t.chosen from app.focus_terms t"
+            "select t.id, t.issue_id, t.term, t.origin, t.pack_topic_key, t.chosen, t.strength, t.auto, t.guards,"
+            " t.strength_conditions from app.focus_terms t"
             " join app.focus_issues i on i.id = t.issue_id"
             " where t.case_id = %s and i.status <> 'removed' and t.status = 'accepted'"
             " order by i.number, t.created_at, t.id",
             (case_id,),
         )
         rows = await cur.fetchall()
-    # a word two topics share is stored under the first that brought it: the version names the topic the issue's
-    # wording brings it in under now
-    topic_now = {i["id"]: {w.lower(): topic for topic, w in focus.pack_terms(pack, i["text"])} for i in issues}
-    kept = [
-        {
-            "id": str(t["id"]),
-            "issue_id": str(t["issue_id"]),
-            "term": t["term"],
-            "pack_topic_key": topic_now[t["issue_id"]].get(t["term"].lower(), t["pack_topic_key"])
-            if t["pack_topic_key"]
-            else None,
-            "origin": t["origin"],
-            # none stored for a word chosen before that was kept: then where it came from says it
-            "chosen": t["chosen"] or ("typed" if t["origin"] == "expert" else "ticked"),
-        }
-        for t in rows
-    ]
+    # Each word once for each issue: of its ticked rows, the one first in pack order. The version names the topic the
+    # issue's wording brings the word in under now.
+    order: dict[uuid.UUID, dict[tuple[str | None, str], int]] = {}
+    topic_now: dict[uuid.UUID, dict[str, str]] = {}
+    for i in issues:
+        offered = focus.pack_term_rows(pack, i["text"])
+        order[i["id"]] = {(topic, term["text"].lower()): n for n, (topic, term) in enumerate(offered)}
+        topic_now[i["id"]] = {word.lower(): topic for topic, word in focus.pack_terms(pack, i["text"])}
+    words: dict[tuple[uuid.UUID, str], list[dict[str, Any]]] = {}
+    for row in rows:
+        words.setdefault((row["issue_id"], row["term"].lower()), []).append(row)
+    kept = []
+    for (issue_id, word), found in words.items():
+        at = order[issue_id]
+        t = min(found, key=lambda r: at.get((r["pack_topic_key"], word), len(at)))
+        topic = t["pack_topic_key"]
+        if topic and (topic, word) not in at:
+            topic = topic_now[issue_id].get(word, topic)
+        kept.append(
+            {
+                "id": str(t["id"]),
+                "issue_id": str(issue_id),
+                "term": t["term"],
+                "pack_topic_key": topic,
+                "origin": t["origin"],
+                # none stored for a word chosen before that was kept: then where it came from says it
+                "chosen": t["chosen"] or ("typed" if t["origin"] == "expert" else "ticked"),
+                **{k: t[k] for k in _PACK_SAYS},
+            }
+        )
     snapshot: dict[str, Any] = {
         "issues": [{"id": str(i["id"]), "number": i["number"], "text": i["text"]} for i in issues],
         "terms": kept,
@@ -817,7 +866,14 @@ async def update_issue(
 
 @router.post("/cases/{case_id}/focus/issues/{issue_id}/terms", response_model=IssueTermOut, status_code=201)
 async def add_term(
-    case_id: uuid.UUID, issue_id: uuid.UUID, body: NewTerm, access: Confirm, _on: On, response: Response, conn: DbConn
+    case_id: uuid.UUID,
+    issue_id: uuid.UUID,
+    body: NewTerm,
+    access: Confirm,
+    _on: On,
+    request: Request,
+    response: Response,
+    conn: DbConn,
 ) -> IssueTermOut:
     issue = await _issue_row(conn, case_id, issue_id)
     if len(body.term) > focus.MAX_WORD_LENGTH:
@@ -825,13 +881,15 @@ async def add_term(
         raise ApiError("word_too_long", f"Please keep it to {longest} characters or fewer.", 422, longest=longest)
     if issue["status"] == "removed":
         raise conflict("This issue has been removed.")
+    pack = await _pack(request, conn, case_id)
+    await _store_if_offered(conn, case_id, issue_id, pack, issue["confirmed_text"] or issue["text_verbatim"], body.term)
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
-            f"{_TERM} where issue_id = %s and lower(term) = lower(%s)",  # noqa: S608
+            f"{_TERM} where issue_id = %s and lower(term) = lower(%s) order by created_at, id",  # noqa: S608
             (issue_id, body.term),
         )
-        existing = await cur.fetchone()
-    if existing is None:
+        existing = await cur.fetchall()
+    if not existing:
         cur2 = await conn.execute(
             "insert into app.focus_terms (case_id, issue_id, term, origin, status, chosen, created_at)"
             " values (%s, %s, %s, 'expert', 'accepted', 'typed', clock_timestamp()) returning id",
@@ -839,16 +897,18 @@ async def add_term(
         )
         new = await cur2.fetchone()
         assert new is not None
-        term_id = new[0]
-    elif not _term(existing).ticked:  # unticked by the expert, or suggested by the model and never ticked
+        ticked = [new[0]]
+    else:  # every topic's row of the word: unticked by the expert, or suggested and never ticked
+        ticked = [row["id"] for row in existing if not _term(row).ticked]
+        if not ticked:
+            raise conflict("This word is already there.")
         await conn.execute(
-            "update app.focus_terms set status = 'accepted', chosen = 'typed', retired = false where id = %s",
-            (existing["id"],),
+            "update app.focus_terms set status = 'accepted', chosen = 'typed', retired = false where id = any(%s)",
+            (ticked,),
         )
-        term_id = existing["id"]
-    else:
-        raise conflict("This word is already there.")
-    await audit.record(conn, action="focus.term_changed", target=f"focus_term:{term_id}", case_id=case_id)
+    for term_id in ticked:
+        await audit.record(conn, action="focus.term_changed", target=f"focus_term:{term_id}", case_id=case_id)
+    term_id = ticked[0]
     out = _term(await _term_row(conn, case_id, term_id))
     response.headers["etag"] = etag(out.version)
     return out
@@ -1083,17 +1143,29 @@ async def add_focus_words(
     for word in (" ".join(term.split()) for term in terms):
         if word:
             words.setdefault(word.lower(), word)  # the first spelling is the one kept
+    cur = await conn.execute(
+        "select id, coalesce(confirmed_text, text_verbatim) from app.focus_issues"
+        " where case_id = %s and status <> 'removed' order by number",
+        (case_id,),
+    )
+    issues = await cur.fetchall()
     for word in words.values():
+        for issue_id, wording in issues:
+            await _store_if_offered(conn, case_id, issue_id, pack, wording, word)
+        cur = await conn.execute(
+            "update app.focus_terms set status = 'accepted', chosen = 'typed', retired = false"
+            " where issue_id = any(%s) and lower(term) = lower(%s) and status <> 'accepted' returning id",
+            ([i for i, _ in issues], word),
+        )
+        ticked = [r[0] for r in await cur.fetchall()]
         cur = await conn.execute(
             "insert into app.focus_terms (case_id, issue_id, term, origin, status, chosen, created_at)"
-            " select case_id, id, %s, 'expert', 'accepted', 'typed', clock_timestamp() from app.focus_issues"
-            " where case_id = %s and status <> 'removed' order by number"
-            " on conflict (issue_id, lower(term)) do update set status = 'accepted', chosen = 'typed',"
-            " retired = false"
-            " where app.focus_terms.status <> 'accepted' returning id",
-            (word, case_id),
+            " select i.case_id, i.id, %s, 'expert', 'accepted', 'typed', clock_timestamp() from app.focus_issues i"
+            " where i.case_id = %s and i.status <> 'removed' and not exists (select 1 from app.focus_terms t"
+            " where t.issue_id = i.id and lower(t.term) = lower(%s)) order by i.number returning id",
+            (word, case_id, word),
         )
-        for (term_id,) in await cur.fetchall():
+        for term_id in ticked + [r[0] for r in await cur.fetchall()]:
             await audit.record(conn, action="focus.term_changed", target=f"focus_term:{term_id}", case_id=case_id)
     done = await _confirm(conn, case_id, pack, seen=_fingerprint(*shown, adding=words))
     await _unticked_words_seen(conn, case_id)

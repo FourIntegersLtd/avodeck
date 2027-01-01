@@ -258,6 +258,9 @@ function Unsaved({ dirty, stops }: { dirty: boolean; stops: number }) {
   );
 }
 
+/** A word the expert typed that counts for less on its own (the server says which): the screen says so beside it. */
+const countsLess = (term: Term) => term.origin === "expert" && term.strength === "weak";
+
 function IssueCard({ caseId, issue, suggestions, onTick, reload, onStale, stops }: { caseId: string; issue: Issue; suggestions: boolean; onTick: (term: Term, ticked: boolean) => Promise<void>; reload: () => void; onStale: () => void; stops: number }) {
   const [editing, setEditing] = useState(false);
   const [addingWord, setAddingWord] = useState(false);
@@ -326,7 +329,8 @@ function IssueCard({ caseId, issue, suggestions, onTick, reload, onStale, stops 
               <div className="av-setup-chips">
                 {issue.terms.map((term) => (
                   <span key={term.id} className={`av-setup-word${term.ticked ? " av-setup-word--on" : ""}`}>
-                    <Checkbox label={term.term} checked={term.ticked} onChange={(e) => void trying(() => onTick(term, e.target.checked))} />
+                    <Checkbox label={term.term} checked={term.ticked} aria-describedby={countsLess(term) ? `setup-word-${term.id}` : undefined} onChange={(e) => void trying(() => onTick(term, e.target.checked))} />
+                    {countsLess(term) && <span id={`setup-word-${term.id}`} className="av-muted">{sw("issues.word_counts_less")}</span>}
                   </span>
                 ))}
               </div>

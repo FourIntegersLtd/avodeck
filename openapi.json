@@ -9345,6 +9345,16 @@
       },
       "IssueTermOut": {
         "properties": {
+          "auto": {
+            "description": "The pack marks the word as searched without a tick. Nothing acts on it yet.",
+            "title": "Auto",
+            "type": "boolean"
+          },
+          "enabled_by_expert": {
+            "description": "The expert typed or ticked the word.",
+            "title": "Enabled By Expert",
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -9357,6 +9367,11 @@
           },
           "status": {
             "title": "Status",
+            "type": "string"
+          },
+          "strength": {
+            "description": "How much the word counts on its own, as its pack topic says; the pack's meaning.",
+            "title": "Strength",
             "type": "string"
           },
           "term": {
@@ -9391,6 +9406,9 @@
           "origin",
           "status",
           "ticked",
+          "strength",
+          "auto",
+          "enabled_by_expert",
           "version"
         ],
         "title": "IssueTermOut",

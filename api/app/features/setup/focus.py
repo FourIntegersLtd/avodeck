@@ -12,12 +12,14 @@ import re
 import uuid
 from collections.abc import Iterable
 from datetime import datetime
+from typing import Any
 
 from psycopg import AsyncConnection
+from psycopg.types.json import Jsonb
 
 from app.core import audit
 from app.core.contracts.focus import on_for_case
-from app.core.packs import MergedPack
+from app.core.packs import MergedPack, focus_terms_of
 
 MAX_WORD_LENGTH = 60  # the longest search word kept
 MAX_WORD_PARTS = 6  # a longer phrase is a sentence, not a search word
@@ -30,18 +32,28 @@ def _squash(text: str) -> str:
     return " ".join(text.split())
 
 
-def pack_terms(pack: MergedPack, wording: str) -> list[tuple[str, str]]:
-    """(topic key, word) for every topic the wording triggers, in pack order. A word two topics share is listed
-    once, under the first topic."""
-    seen: set[str] = set()
-    found: list[tuple[str, str]] = []
+def pack_term_rows(pack: MergedPack, wording: str) -> list[tuple[str, dict[str, Any]]]:
+    """(topic key, term) for every topic the wording triggers and every term of it, in pack order: a word two topics
+    share comes once for each, with that topic's own attributes. Nothing is combined across topics."""
+    found: list[tuple[str, dict[str, Any]]] = []
+    seen: set[tuple[str, str]] = set()
     for topic in pack.focus_topics_for(wording):
-        for term in topic.get("terms", []):
-            word = _squash(str(term))
-            if word and word.lower() not in seen:
-                seen.add(word.lower())
-                found.append((str(topic["key"]), word))
+        key = str(topic["key"])
+        for term in focus_terms_of(topic):
+            word = (key, term["text"].lower())
+            if term["text"] and word not in seen:
+                seen.add(word)
+                found.append((key, term))
     return found
+
+
+def pack_terms(pack: MergedPack, wording: str) -> list[tuple[str, str]]:
+    """(topic key, word) for each distinct word of `pack_term_rows`, under the first topic that has it: the words
+    that are searched."""
+    found: dict[str, tuple[str, str]] = {}
+    for key, term in pack_term_rows(pack, wording):
+        found.setdefault(term["text"].lower(), (key, term["text"]))
+    return list(found.values())
 
 
 def clean_model_words(raw: Iterable[str], have: Iterable[str], names: Iterable[str]) -> list[str]:
@@ -79,42 +91,63 @@ async def lock_numbering(conn: AsyncConnection, case_id: uuid.UUID) -> None:
     )
 
 
-def pack_term_id(issue_id: uuid.UUID, word: str) -> uuid.UUID:
+def pack_term_id(issue_id: uuid.UUID, topic_key: str, word: str) -> uuid.UUID:
     """The id of a pack word on an issue. It is the same before the word is stored, so the expert can tick a word
-    the screen offers for an issue nobody has touched yet."""
-    return uuid.uuid5(issue_id, word.lower())
+    the screen offers for an issue nobody has touched yet. Rows stored before the term model have other ids, so a
+    stored row is paired with an offered word by topic and word, never by id."""
+    return uuid.uuid5(issue_id, f"{topic_key}:{word.lower()}")
 
 
 async def add_pack_terms(
     conn: AsyncConnection, case_id: uuid.UUID, issue_id: uuid.UUID, pack: MergedPack, wording: str
 ) -> int:
-    """Insert the pack's words for the issue's wording as suggested words: unticked, for the expert to tick. A word
-    is never added twice to an issue (any case), so this can be repeated after the wording changes. A word already
-    there keeps the state it is in; one an earlier reword took away is offered again, unticked."""
-    rows = [(pack_term_id(issue_id, word), case_id, issue_id, word, topic) for topic, word in pack_terms(pack, wording)]
+    """Insert the pack's words for the issue's wording as suggested words: unticked, for the expert to tick. One row
+    for each topic and word, so this can be repeated after the wording changes. A row already there keeps the state
+    it is in; one an earlier reword took away is offered again, unticked. A word the issue already has as the
+    expert's or the model's own is not added beside it."""
+    rows = [
+        (
+            pack_term_id(issue_id, topic, term["text"]),
+            case_id,
+            issue_id,
+            term["text"],
+            topic,
+            term["auto"],
+            term["strength"],
+            Jsonb(term["strength_conditions"]),
+            Jsonb(term["guards"]),
+            issue_id,
+            term["text"],
+        )
+        for topic, term in pack_term_rows(pack, wording)
+    ]
     if not rows:
         return 0  # sending no rows would still cost a turn
     # One network turn, and still one statement a word: the screen lists words by the time each was stored
     async with conn.cursor() as cur:
         await cur.executemany(
-            "insert into app.focus_terms (id, case_id, issue_id, term, origin, pack_topic_key, created_at)"
-            " values (%s, %s, %s, %s, 'pack', %s, clock_timestamp())"
-            " on conflict (issue_id, lower(term)) do nothing",
+            "insert into app.focus_terms (id, case_id, issue_id, term, origin, pack_topic_key, auto, strength,"
+            " strength_conditions, guards, created_at)"
+            " select %s, %s, %s, %s, 'pack', %s, %s, %s, %s, %s, clock_timestamp()"
+            " where not exists (select 1 from app.focus_terms where issue_id = %s and pack_topic_key is null"
+            " and lower(term) = lower(%s))"
+            " on conflict (issue_id, coalesce(pack_topic_key, ''), lower(term)) do nothing",
             rows,
         )
         return cur.rowcount
 
 
 async def retire_pack_terms(conn: AsyncConnection, issue_id: uuid.UUID, pack: MergedPack, wording: str) -> int:
-    """After an issue is reworded: the pack's words that the new wording does not bring in go back to unticked
-    (removed, and marked `retired` so rewording back can tell them from words the expert unticked), so
-    confirming does not search for them. Words the expert or the model added, and a word the new
+    """After an issue is reworded: the pack's rows for a topic and word the new wording does not bring in go back to
+    unticked (removed, and marked `retired` so rewording back can tell them from words the expert unticked), so
+    confirming does not search for them. Words the expert or the model added, and a row the new
     wording still brings in, stay as they were. Words belong to one issue, so no other issue is touched."""
-    keep = [word.lower() for _, word in pack_terms(pack, wording)]
+    rows = pack_term_rows(pack, wording)
     cur = await conn.execute(
         "update app.focus_terms set status = 'removed', retired = true where issue_id = %s and origin = 'pack'"
-        " and status in ('suggested', 'accepted') and lower(term) <> all(%s::text[]) returning id",
-        (issue_id, keep),
+        " and status in ('suggested', 'accepted') and (pack_topic_key, lower(term)) not in"
+        " (select * from unnest(%s::text[], %s::text[])) returning id",
+        (issue_id, [topic for topic, _ in rows], [term["text"].lower() for _, term in rows]),
     )
     return len(await cur.fetchall())
 
