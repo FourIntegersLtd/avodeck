@@ -42,7 +42,19 @@ class ScanResult:
 
 
 class VirusScanner(Protocol):
+    """What scanning a file needs."""
+
     async def scan(self, chunks: AsyncIterable[bytes]) -> ScanResult: ...
+
+
+class Pingable(Protocol):
+    """What a wake needs."""
+
+    async def ping(self) -> None: ...
+
+
+class WakeableScanner(VirusScanner, Pingable, Protocol):
+    """The scanner a process runs (`scanner_from_env`): it scans, and it can be woken."""
 
 
 class ScanUnavailable(RuntimeError):
@@ -133,6 +145,9 @@ class ClamdScanner:
 
 
 class RecordedScanner:
+    async def ping(self) -> None:
+        """Nothing to wake."""
+
     async def scan(self, chunks: AsyncIterable[bytes]) -> ScanResult:
         tail = b""
         async for chunk in chunks:
@@ -151,21 +166,19 @@ class ScannerWake:
     scanned in full. The log line carries an outcome label and milliseconds only (rule 6).
     """
 
-    def __init__(self, scanner: object) -> None:
+    def __init__(self, scanner: Pingable) -> None:
         self._scanner = scanner
         self._task: asyncio.Task[None] | None = None
 
     def start(self) -> None:
-        ping = getattr(self._scanner, "ping", None)
-        if ping is None or (self._task is not None and not self._task.done()):
-            return
-        self._task = asyncio.get_running_loop().create_task(self._wake(ping))
+        if self._task is None or self._task.done():
+            self._task = asyncio.get_running_loop().create_task(self._wake())
 
-    async def _wake(self, ping: Callable[[], Awaitable[None]]) -> None:
+    async def _wake(self) -> None:
         began = time.monotonic()
         outcome = "ready"
         try:
-            await ping()
+            await self._scanner.ping()
         except asyncio.CancelledError:
             outcome = "cancelled"
             raise
@@ -176,9 +189,8 @@ class ScannerWake:
 
     async def aclose(self) -> None:
         task, self._task = self._task, None
-        if task is not None and not task.done():
-            task.cancel()
         if task is not None:
+            task.cancel()  # does nothing to a wake that has finished
             with suppress(asyncio.CancelledError):
                 await task
 
@@ -196,7 +208,7 @@ def in_deployed_cell(env: Mapping[str, str] | None = None) -> bool:
     return bool(source.get(CELL_MARKER, "").strip())
 
 
-def scanner_from_env(env: Mapping[str, str] | None = None) -> VirusScanner:
+def scanner_from_env(env: Mapping[str, str] | None = None) -> WakeableScanner:
     """The scanner this process runs.
 
     In a deployed cell (Railway's own `RAILWAY_PROJECT_ID` is present) it is always ClamAV at the fixed private host;
