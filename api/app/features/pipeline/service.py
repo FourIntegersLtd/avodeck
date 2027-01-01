@@ -53,7 +53,7 @@ from app.core.ai.bedrock import ServiceBusy
 from app.core.ai.cell import model_for
 from app.core.ai.kit import InvalidOutput, OutputTruncated, TooLargeForFallback
 from app.core.ai.ocr import OcrFailed, OcrPage, OcrResult, record_call
-from app.core.config import ConfigError, document_limits, sandbox_settings
+from app.core.config import ConfigError, document_limits, pipeline_progressive_ready, sandbox_settings
 from app.core.contracts.fact_dates import latest_printed_date
 from app.core.contracts.fact_flags import flag_for_recheck
 from app.core.contracts.fact_verifications import log_remaps
@@ -76,6 +76,7 @@ from app.features.pipeline import (
     fact_seal,  # noqa: F401  (registers seal_fact_values)
     focus_job,
     gaps,
+    ingest,
     language,
     masked,
     missing,
@@ -90,6 +91,23 @@ from app.features.pipeline import (
 from app.features.pipeline.asking import answer_group
 from app.features.pipeline.batches import BatchRunClosed, BatchScope
 from app.features.pipeline.render import Pictures
+from app.features.pipeline.shared import (
+    CONCURRENCY as CONCURRENCY,  # re-exported: other modules read it here
+)
+from app.features.pipeline.shared import (
+    MAX_TIMED_OUT_CUTS,
+    PART_OBJECT,
+    Altered,
+    Stop,
+    cut_window,
+    recut,
+    seal_all,
+    within_upload_budget,
+)
+from app.features.pipeline.shared import (
+    bounded as bounded,
+)
+from app.features.pipeline.shared import stored_chunks as _chunks_free
 from app.features.pipeline.straighten import quarter_turn
 from app.features.pipeline.wiring import PipelineServices, current
 from app.features.pipeline.wiring import registry as job_registry
@@ -105,7 +123,6 @@ READ_PAGE_BATCH = "read_page_batch"  # a page-batch child of a bundle job (ADR 0
 PURGE_QUARANTINED = "purge_quarantined_pages"  # the daily deletion of quarantined pages' images and text
 # How many pages run at once, by what the work waits on. No setting: a limit is a fact about the vendor
 # or the machine, not a choice for whoever runs the cell.
-CONCURRENCY = 3  # model calls (extraction, references, entries); the AI kit's own limits replace it
 OCR_CONCURRENCY = 30  # Azure S0 allows 15 submits/s; 30 pages in flight at ~5 s each is ~6 submits/s
 STORAGE_CONCURRENCY = 20  # S3-only work (reading pictures back, writing page files): latency, not bandwidth
 DB_CONCURRENCY = 6  # database-only work: each task holds a pooled connection, and the pool has to keep spare ones
@@ -113,9 +130,9 @@ CPU_CONCURRENCY = min(  # the cores this process may use (not the host's), at mo
     8, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 2)
 )
 _CPU = ThreadPoolExecutor(max_workers=CPU_CONCURRENCY, thread_name_prefix="pipeline-cpu")  # JPEG and hash work
-_SPLITS = asyncio.Semaphore(1)  # one split at a time in this process
+# One split at a time in this process (in each event loop: a semaphore belongs to the loop that first waits on it).
+_SPLITS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = weakref.WeakKeyDictionary()
 LIMITS = convert.limits_from(document_limits())  # page caps, image caps and the convert cap come from settings
-PART_OBJECT = "file"  # the one sealed object under a part's prefix
 log = logging.getLogger(__name__)
 
 STEPS = ("split", "ocr", "sort", "duplicates", "missing")  # the steps the Preparing screen shows
@@ -136,6 +153,8 @@ async def scan_document(ctx: JobContext) -> None:
     services = current()
     async with ctx.transaction() as conn:
         waiting = await repo.unscanned_documents(conn, ctx.case_id)
+    # records files the one pass takes are scanned in the same pass that cuts them
+    waiting = await ingest.leave_records(ctx, services, waiting, pipeline_progressive_ready())
     for doc in waiting:
         try:
             # One chunk at a time, each read from S3 with no connection and opened in its own short transaction;
@@ -177,11 +196,6 @@ async def _scratch(data: bytes | None = None) -> AsyncIterator[Path]:
         yield path
     finally:  # synchronous on purpose: it must run even while the task is being cancelled
         scratch.__exit__(None, None, None)
-
-
-class Altered(Exception):
-    """The stored bytes are not the bytes that were uploaded (PV-07): the whole-file SHA-256 or the part count
-    differs from what the upload recorded. Carries no content."""
 
 
 @contextlib.asynccontextmanager
@@ -230,17 +244,6 @@ def _checked_pages(source: Path | bytes) -> int:
     """The in-process form of `parsing.count_pages` with the cell's per-document cap (the split itself runs the
     count in a sandbox child, `_unpack`)."""
     return parsing.checked_pages(source, LIMITS.max_document_pages)
-
-
-async def _within_upload_budget(
-    conn: AsyncConnection, document_id: uuid.UUID, members: list[parsing.FileMember]
-) -> bool:
-    """Whether opening this file keeps everything unpacked from its ORIGINAL upload (zips in zips, emails with
-    attachments, at any depth) inside the one set of limits. The original is locked first, so sibling splits
-    cannot each spend the same budget."""
-    root = await repo.lock_upload_root(conn, document_id)
-    files, size = await repo.unpacked_so_far(conn, root, document_id)
-    return files + len(members) <= LIMITS.max_members and size + sum(m.size for m in members) <= LIMITS.max_bytes
 
 
 @contextlib.asynccontextmanager
@@ -292,7 +295,9 @@ async def _record_unpacked(
 ) -> int:
     if found.members and await repo.part_depth(conn, doc.id) >= LIMITS.max_depth:
         found = parsing.UnpackedFiles(found.media_type, exhibit=True)
-    if found.members and not await _within_upload_budget(conn, doc.id, found.members):
+    if found.members and not await within_upload_budget(
+        conn, LIMITS, doc.id, len(found.members), sum(m.size for m in found.members)
+    ):
         found = parsing.UnpackedFiles(found.media_type, exhibit=True)  # kept whole, like a file over the limits
     for n, member in enumerate(found.members, start=1):
         child = uuid.uuid4()
@@ -334,7 +339,6 @@ async def _record_unpacked(
     )
 
 
-MAX_TIMED_OUT_CUTS = 3  # cuts of one document that may time out before it is marked damaged and left alone
 WINDOW = 16  # pages cut in one sandbox call: one child opens the document once for all of them
 
 
@@ -389,28 +393,9 @@ class _Source:
             for i in self.wanted
             if i >= index and i not in self.lost and i not in self.failed and i not in self.cut_pages
         ][:WINDOW] or [index]
-        if self.abandoned:
-            self.failed.update(dict.fromkeys(window, "timed_out"))
-            return
-        try:
-            blobs = await sandbox.run(parsing.cut_pages, str(path), window)
-            self.cut_pages.update(zip(window, blobs, strict=True))
-            return
-        except sandbox.SandboxError as error:
-            if not parser_calls.is_input_fault(error):
-                raise  # no child could run it: the job is retried, no page is lost
-            await self._spent(error)
-        for i in window:  # one of them is the trouble: cut each alone (this is the second try for a page)
-            if self.abandoned:
-                self.failed[i] = "timed_out"
-                continue
-            try:
-                self.cut_pages[i] = (await sandbox.run(parsing.cut_pages, str(path), [i]))[0]
-            except sandbox.SandboxError as error:
-                if not parser_calls.is_input_fault(error):
-                    raise
-                self.failed[i] = error.code
-                await self._spent(error)
+        found, failed = await cut_window(str(path), window, gave_up=lambda: self.abandoned, spent=self._spent)
+        self.cut_pages.update(found)
+        self.failed.update(failed)
 
     async def _spent(self, error: sandbox.SandboxError) -> None:
         """DP-09 review P5: a cut that timed out is counted against the document. A few of them and the document
@@ -447,8 +432,15 @@ class _Source:
                 await files.aclose()
 
 
+def _splits() -> asyncio.Semaphore:
+    return _shared(_SPLITS, asyncio.get_running_loop(), 1)
+
+
 async def _split(ctx: JobContext, services: PipelineServices) -> None:
-    async with _SPLITS:  # one split at a time in this process: its memory is the worker's biggest spike
+    if pipeline_progressive_ready() or ingest.ONE_PASS.get():  # it takes the split's turn itself, after the scan
+        await ingest.split(ctx, services, LIMITS, _stop(ctx), _splits())
+        return
+    async with _splits():  # one split at a time in this process: its memory is the worker's biggest spike
         await _split_documents(ctx, services)
 
 
@@ -523,7 +515,7 @@ async def _split_documents(ctx: JobContext, services: PipelineServices) -> None:
         image_path = paths.page_image_path(ctx.case_id, page.id)
         thumbnail_path = paths.thumbnail_path(ctx.case_id, page.id)
         page_path = paths.page_pdf_path(ctx.case_id, page.id)
-        sealed = await _seal_all(
+        sealed = await seal_all(
             ctx,
             services,
             [(page_path, page_pdf), (thumbnail_path, pictures.thumbnail), (image_path, pictures.image)],
@@ -534,6 +526,7 @@ async def _split_documents(ctx: JobContext, services: PipelineServices) -> None:
             await services.storage.put(path, blob)
         del sealed
         async with ctx.transaction() as conn:
+            await recut(conn, page.id)
             await repo.set_image(conn, page.id, image_path, page_hash)
         await source.finished_one(index)
         finished += 1
@@ -551,28 +544,6 @@ async def _pictures(page_pdf: bytes, rotation: int) -> Pictures:
     """The page picture and thumbnail, drawn and JPEG-encoded in a sandbox child (`SandboxError` if it hangs or
     dies)."""
     return await parser_calls.run(parsing.pictures, page_pdf, rotation)
-
-
-async def _seal_all(
-    ctx: JobContext, services: PipelineServices, files: Sequence[tuple[str, bytes]]
-) -> list[tuple[str, bytes]]:
-    """Encrypts each file in one short transaction (the key is cached; no storage call is made inside)."""
-    async with ctx.transaction() as conn:
-        return [(path, await services.crypto.encrypt(conn, ctx.case_id, data, purpose=path)) for path, data in files]
-
-
-async def _chunks_free(ctx: JobContext, services: PipelineServices, prefix: str) -> AsyncIterator[bytes]:
-    """A stored document's chunks, one at a time: read from S3 with no connection held, then opened in a
-    short transaction of its own. At most one sealed and one opened chunk are in memory at once."""
-    for path in sorted(await services.storage.list(prefix)):
-        blob = await services.storage.get(path)
-        async with ctx.transaction() as conn:
-            opened = await services.crypto.decrypt(conn, ctx.case_id, blob, purpose=path)
-        del blob
-        yield opened
-
-
-Stop = Callable[[], Awaitable[bool]]
 
 
 _batch_cap: contextvars.ContextVar[int | None] = contextvars.ContextVar("pipeline_batch_cap", default=None)
@@ -625,77 +596,6 @@ def _database_gate(ctx: JobContext) -> Iterator[None]:
         yield
     finally:
         job_checkouts.reset(token)
-
-
-async def bounded[T](
-    items: Sequence[T],
-    work: Callable[[T], Awaitable[None]],
-    limit: int = CONCURRENCY,
-    stop: Stop | None = None,
-    *,
-    label: Callable[[T], int | None] | None = None,
-) -> None:
-    """Run `work` on every item, at most `limit` at once.
-
-    After an error (a pause, `ProcessingPaused`, included) no new item starts, items already running finish
-    (their model calls are already paid for), then the first error is raised. A cancellation, or a closed batch
-    run (`BatchRunClosed`), cancels the running items at once.
-
-    With `stop`, it is asked before each item starts: once it says yes, no new item starts, items
-    already running finish, and the job pauses with reason `cancelled`.
-
-    With `label` (the item's page number), the step being logged (`steplog`) is told how long each page
-    took and which page failed with what.
-    """
-    gate = asyncio.Semaphore(limit)
-    stopped = False
-    failed: Exception | None = None
-    run = steplog.current() if label is not None else None
-
-    async def run_one(item: T) -> None:
-        if run is None or label is None:
-            await work(item)
-            return
-        started = time.perf_counter()
-        try:
-            await work(item)
-        except Exception as exc:
-            page = label(item)
-            if not run.has_failed(page):
-                outcome = "paused" if isinstance(exc, ProcessingPaused) else "failed"
-                run.page_failed(page, exc, outcome, (time.perf_counter() - started) * 1000)
-            raise
-        run.page_ok(label(item), (time.perf_counter() - started) * 1000)
-
-    async def one(item: T) -> None:
-        nonlocal stopped, failed
-        async with gate:
-            if failed is not None:
-                return
-            try:
-                if stopped or (stop is not None and await stop()):
-                    stopped = True
-                    return
-                if failed is not None:  # another item failed while `stop` was being asked
-                    return
-                await run_one(item)
-            except BatchRunClosed:
-                raise
-            except Exception as exc:
-                failed = failed or exc
-
-    tasks = [asyncio.create_task(one(item)) for item in items]
-    try:
-        await asyncio.gather(*tasks)
-    except BaseException:
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        raise
-    if failed is not None:
-        raise failed
-    if stopped:
-        raise ProcessingPaused("cancelled")
 
 
 class _SortReport:
@@ -965,7 +865,7 @@ async def _read_words(ctx: JobContext, services: PipelineServices, scope: BatchS
             pictures = await _pictures(page_pdf, turn)
             thumbnail_path = paths.thumbnail_path(ctx.case_id, page_id)
             image_path = paths.page_image_path(ctx.case_id, page_id)
-            for path, blob in await _seal_all(
+            for path, blob in await seal_all(
                 ctx, services, [(thumbnail_path, pictures.thumbnail), (image_path, pictures.image)]
             ):
                 await services.storage.put(path, blob)  # S3 with no connection held
@@ -1940,6 +1840,8 @@ async def process_bundle(ctx: JobContext) -> None:
     `read_page_batch` children read the pages without the case lock; the parent is woken twice more, to plan the
     sort and to run the tail (ADR 0038)."""
     services = current()
+    # with the flag off, work the one pass began or was left is still finished by it
+    ingest.ONE_PASS.set(not pipeline_progressive_ready() and await ingest.pending(ctx))
     async with ctx.transaction() as conn:
         state = await repo.run_state(conn, ctx.job_id)
     if state is not None:
