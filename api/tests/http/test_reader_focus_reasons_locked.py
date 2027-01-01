@@ -28,8 +28,10 @@ from tests.support.page_versions import read_body
 
 pytestmark = pytest.mark.anyio
 
-SECRETS = ("negated", "family", "zz_reason_ai", "zz_reason_code", "w1", "w2", "w7", "w8", "w9", "zz-model", "zz-prompt")
-SECRETS += ("anaemia", "words", "codes", "ai_read")
+SECRETS = (
+    *("negated", "family", "zz_reason_ai", "zz_reason_code", "w1", "w2", "w7", "w8", "w9", "zz-model", "zz-prompt"),
+    *("anaemia", "words", "codes", "ai_read"),
+)
 
 
 @pytest.fixture

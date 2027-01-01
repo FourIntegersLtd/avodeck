@@ -26,7 +26,7 @@ const readEntry = (page: number, raises: Raise[]) => orderEntry(page, { read: tr
 const why = async (page: number) => within(await screen.findByLabelText(`Entry on page ${page}`)).getByRole("list", { name: "Why this is here" });
 
 function searches(statuses: Array<[string, string]>) {
-  server.use(http.get(`${C}/focus/searches`, () => json({ focus_version: 1, searches: statuses.map(([route, status]) => ({ route, status, considered: 0, raised: 0, not_covered: 0 })) })));
+  server.use(http.get(`${C}/focus/searches`, () => json({ focus_version: 1, searches: statuses.map(([route, status]) => ({ route, status })) })));
 }
 
 describe("How each search went", () => {

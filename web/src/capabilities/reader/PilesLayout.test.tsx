@@ -17,7 +17,7 @@ const row = (page: number) => screen.findByLabelText(`Entry on page ${page}`);
 
 function searches(...statuses: string[]) {
   const routes = ["words", "codes", "meaning", "rules", "ai_read"];
-  server.use(http.get(`${C}/focus/searches`, () => json({ focus_version: 1, searches: statuses.map((status, i) => ({ route: routes[i], status, considered: 1, raised: 0, not_covered: 0 })) })));
+  server.use(http.get(`${C}/focus/searches`, () => json({ focus_version: 1, searches: statuses.map((status, i) => ({ route: routes[i], status })) })));
 }
 const ALL_RAN = ["ran", "ran", "ran", "ran", "ran"];
 const disclosure = async () => (await screen.findByRole("heading", { name: "How the searches went" })).closest("details")!;

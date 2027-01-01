@@ -131,15 +131,15 @@ async def test_a_pile_hides_the_words_it_matched_on_a_page_with_a_new_picture(
     )
     client = await client_for(expert)
 
-    async def shown() -> tuple[bool, list[str]]:
+    async def shown() -> tuple[bool, list[str] | None]:
         entry = (await client.get(f"/v1/cases/{case}/entries")).json()["entries"][0]
-        return entry["locked"], entry["matched"][0]["word_ids"]
+        return entry["read"], entry["matched"][0]["word_ids"] if "matched" in entry else None
 
-    assert await shown() == (True, [])
+    assert await shown() == (False, None)
     add_read(admin, case, page, expert, new_page_version(admin, case, page))
-    assert await shown() == (False, ["w1"])
+    assert await shown() == (True, ["w1"])
     new_page_version(admin, case, page)
-    assert await shown() == (True, [])
+    assert await shown() == (False, None)
 
 
 async def test_a_question_offers_no_suggestion_of_a_page_with_a_new_picture(

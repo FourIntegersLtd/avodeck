@@ -33,6 +33,7 @@ from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
 
+
 def confirm(admin: psycopg.Connection, w: dict[str, Any], version: int) -> uuid.UUID:
     return add_focus_version(admin, w["case"], version, w["expert"], {"issues": [], "terms": []})
 

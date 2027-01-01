@@ -76,7 +76,7 @@ describe("A page whose earlier read did not count", () => {
     await waitFor(() => expect(button).toBeEnabled());
     await user.click(button);
     await nextButton();
-    expect(now.entries[0]?.read_again).toBeUndefined();
+    expect(now.entries[0]?.read_again).toBe(false);
     expect(screen.queryByText(/Please read this page again/)).toBeNull();
     expect(screen.queryByRole("button", { name: /^I've read this/ })).toBeNull();
   });

@@ -32,10 +32,10 @@ from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.db import Database
 from app.features.reader import focus_spot_check, focus_words
 from app.features.reader.focus_spot_check import draw_entries
-from tests.support.page_versions import version_page
 from tests.repository.test_pipeline_record_entries import add_entry
 from tests.support.files import build_app
 from tests.support.focus import add_focus_version
+from tests.support.page_versions import version_page
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio

@@ -232,7 +232,8 @@ async def test_a_page_owed_with_no_entry_is_opened_and_read_like_any_other(
     assert (await client.post(url, json={"dwell_seconds": 3})).json()["pages_read"] == [6]
     (opened,) = (await _listed(client, found, entry_id=str(page)))["entries"]
     assert [o["label_key"] for o in opened["obligations"]] == ["ocr_failed"]
-    assert (await _listed(client, found))["counts"] == {"to_read": 0, "other": 5}
+    assert opened["list"] == "other"  # once read it is with the other pages, as an entry would be
+    assert (await _listed(client, found))["counts"] == {"to_read": 0, "other": 6}
 
 
 async def test_a_read_that_closed_nothing_is_asked_for_again(

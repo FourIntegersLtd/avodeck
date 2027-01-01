@@ -47,7 +47,7 @@ export function mockOrder(entries: Entry[], { choice, status = "ready", updating
       return json({ status: now.status, entry: ahead.find((e) => !e.read || e.read_again) ?? null });
     }),
     http.post(`${C}/entries/:id/read`, ({ params }) => {
-      now.entries = now.entries.map((e) => (e.id === params.id ? { ...e, read: true, list: "other" as const, read_again: undefined } : e));
+      now.entries = now.entries.map((e) => (e.id === params.id ? { ...e, read: true, list: "other" as const, read_again: false } : e));
       reader.read = true; // the server opens the suggestions once the entry's page is read
       return json({ entry_id: params.id, pages_read: [], read: true });
     }),

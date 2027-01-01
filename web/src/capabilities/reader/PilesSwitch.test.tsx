@@ -144,7 +144,7 @@ describe("Crossing the width where the groups have a column of their own", () =>
     server.use(
       http.get(`/v1/cases/${CASE_ID}/focus/searches`, () => {
         asked.count += 1;
-        return json({ focus_version: 1, searches: ["words", "codes", "meaning", "rules", "ai_read"].map((route) => ({ route, status, considered: 1, raised: 0, not_covered: 0 })) });
+        return json({ focus_version: 1, searches: ["words", "codes", "meaning", "rules", "ai_read"].map((route) => ({ route, status })) });
       }),
     );
     return asked;
