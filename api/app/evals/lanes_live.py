@@ -292,11 +292,17 @@ def mark_resumed(saved: Path, newer: Path) -> None:
         marker.write(f"{newer}\n")
 
 
+def _unused(record: Mapping[str, Any]) -> dict[str, Any]:
+    """How many saved answers a replay never asked for, on a charge that is for those."""
+    return {"unused": record["unused"]} if record.get("unused") else {}
+
+
 def _charge_of(record: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "lane": LANE_OF.get(record.get("model", "")),
         "pounds": record["charged_usd"] / USD_PER_GBP,
         "pages": [no for no, _ in record.get("pages") or []],
+        **_unused(record),
     }
 
 
@@ -563,7 +569,8 @@ class MeteredClient:
         model = next((m for m, lane in LANE_OF.items() if lane == charge["lane"]), "")
         pages = [(no, "") for no in charge["pages"]]
         usd = charge["pounds"] * USD_PER_GBP
-        self.saver.write({"type": "failed", "model": model, "charged_usd": usd, "pages": pages, "carried": True})
+        line = {"type": "failed", "model": model, "charged_usd": usd, "pages": pages, "carried": True}
+        self.saver.write({**line, **_unused(charge)})
         self.failed.append(dict(charge))
 
     def _watch(self, client: LiveAnthropic) -> None:
