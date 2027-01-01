@@ -14,7 +14,7 @@ C. Query string: the same for query parameters that name a case, an organisation
 D. Creating a case in the victim's organisation, or naming the victim's expert.
 
 Body fields with no seeded victim value (so no request is sent): `direction_id`, `paragraph_id`, `paragraph_ids`,
-`round_id`, `entry_id`, `transcript_id` (listed in `UNSEEDED_FIELDS`).
+`round_id`, `entry_id`, `after` (an entry), `transcript_id` (listed in `UNSEEDED_FIELDS`).
 """
 
 # ruff: noqa: F811  (fixtures are imported from tests.support.isolation_http and used by name)
@@ -52,7 +52,8 @@ from tests.support.isolation_http import (  # noqa: F401  (fixtures)
 
 pytestmark = pytest.mark.anyio
 
-UNSEEDED_FIELDS = ("direction_id", "paragraph_id", "paragraph_ids", "round_id", "entry_id", "transcript_id")
+# `after` is an entry's id too: the place the reading order goes on from.
+UNSEEDED_FIELDS = ("direction_id", "paragraph_id", "paragraph_ids", "round_id", "entry_id", "transcript_id", "after")
 _NO_BODY = ("GET", "DELETE")
 
 
@@ -240,6 +241,7 @@ async def test_c_victims_id_in_the_query_string_is_refused(  # type: ignore[no-u
     w = iso_world
     value = foreign_value(field, w.victim)
     if value is None:
+        assert field in UNSEEDED_FIELDS, f"?{field}: no victim value and not listed as unseeded"
         pytest.skip(f"no victim object of this kind is seeded for ?{field}")
     ctx = own_context(admin, iso_seed, w.attacker, case.method, case.path)
     url, _ = fill_path(case.path, w.attacker, overrides=ctx.path)
