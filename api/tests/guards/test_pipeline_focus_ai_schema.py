@@ -26,7 +26,7 @@ NEVER_ASKED = (
     "rewrite",
     "assess whether care was",
 )
-WORD_ID = r"^[A-Za-z]+[0-9]+([A-Za-z]+[0-9]+)*$"
+WORD_ID = r"^p[1-9][0-9]{0,4}w[1-9][0-9]{0,4}$"
 
 
 def fields(schema: dict[str, Any], name: str = "") -> Iterator[tuple[str, dict[str, Any]]]:
@@ -35,26 +35,37 @@ def fields(schema: dict[str, Any], name: str = "") -> Iterator[tuple[str, dict[s
         yield from fields(sub, key)
     if "items" in schema:
         yield from fields(schema["items"], name)
+    for branch in schema.get("oneOf", []):
+        yield from fields(branch, name)
 
 
 @pytest.mark.parametrize("combo", BOTH, ids=["launch", "fixture"])
 def test_the_answer_holds_closed_lists_and_word_ids_and_nothing_else(combo: Combo) -> None:
     pack = default_library().combine(*combo.codes)
-    task = focus_read.task_for(pack)
-    seen = {name: schema for name, schema in fields(dict(task.schema))}
-    assert set(seen) == {"", "entries", "entry", "grade", "reason", "word_ids"}
-    for name, schema in fields(dict(task.schema)):
+    task = focus_read.task_for(pack, entries=2, issues=2)
+    walked = list(fields(dict(task.schema)))
+    assert {name for name, _ in walked} == {
+        "", "results", "entry", "issue_results", "issue", "grade", "reason", "spans", "from", "to",
+    }  # fmt: skip
+    grades, reasons = [], []
+    for name, schema in walked:
         kind = schema.get("type")
         if kind == "object":
             assert schema["additionalProperties"] is False, name
             assert set(schema["required"]) == set(schema["properties"]), name
         elif kind == "array":
             assert schema["maxItems"] > 0, name
+        elif "oneOf" in schema:
+            continue
         elif "enum" not in schema:  # the one open string is the id of a word, which holds no sentence
-            assert (name, schema["type"], schema["pattern"]) == ("word_ids", "string", WORD_ID)
-            assert schema["maxLength"] <= 40
-    assert seen["grade"]["enum"] == ["clear", "may", "none"]
-    assert seen["reason"]["enum"] == [*(r.key for r in pack.focus_raise_reasons()), None]
+            assert (schema["type"], schema["pattern"]) == ("string", WORD_ID)
+            assert name in ("from", "to") and schema["maxLength"] <= 40
+        elif name == "grade":
+            grades += schema["enum"]
+        elif name == "reason":
+            reasons.append(schema["enum"])
+    assert grades == ["none", "cannot_assess", "clear", "may"]
+    assert reasons == [[r.key for r in pack.focus_raise_reasons()]]
     assert task.mends_labels is False, "an unknown reason is an invalid answer, never another label"
 
 

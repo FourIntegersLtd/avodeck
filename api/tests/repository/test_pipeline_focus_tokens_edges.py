@@ -128,7 +128,7 @@ async def test_the_estimate_covers_the_answers_that_were_billed_and_no_others(
     await seeded(admin, seed, h, 2)
     calls = 1
     if script == "asked_twice_by_the_kit":
-        reader.script, calls = [recorded("unknown_reason")], 2
+        reader.script, calls = [recorded("missing_entry")], 2  # broken as a whole: the kit asks again
     else:
         reader.script = [recorded("wrong_word_ids"), *[ServiceBusy()] * 50]
     await run(h)

@@ -1,7 +1,7 @@
 """The AI read of the entries no other search raised (T-07d, decision 0048), without a database or a model.
 
-Identifiers are taken out of the text, an answer is used only when every entry was asked about and every word belongs
-to its entry, a bad answer is asked for once more, and nothing in it can lower an entry. Recorded answers are made by
+Identifiers are taken out of the text, a wrong entry costs only itself, and nothing in an answer can lower an entry.
+The per-issue contract itself is in `test_pipeline_focus_contract.py`. Recorded answers are made by
 hand (`tests/fixtures/t07d/`).
 """
 
@@ -19,7 +19,7 @@ import pytest
 from app.core.ai import pii
 from app.core.ai.bedrock import ModelRequestRefused
 from app.core.ai.cell import EndpointNotAllowed, ModelNotAllowed
-from app.core.ai.kit import InvalidOutput, OutputTruncated, TooLargeForFallback
+from app.core.ai.kit import InvalidOutput, TooLargeForFallback
 from app.core.errors import ProcessingPaused
 from app.core.packs import default_library
 from app.features.pipeline import focus_read
@@ -43,12 +43,7 @@ def item(text: str, page: uuid.UUID | None = None) -> Item:
 
 
 ITEMS = (item("zzone zztwo zzthree"), item("zzfour zzfive"))
-CLEAR = Read(ITEMS[0].entry_id, "clear", "zz_low_measure", ("w1", "w2"))
-NONE = Read(ITEMS[1].entry_id, "none", None, ())
-
-
-def checked(items: Sequence[Item], answer: Mapping[str, Any]) -> dict[uuid.UUID, Read]:
-    return focus_read.checked(items, answer, REASONS)
+IDS = {i.entry_id for i in ITEMS}
 
 
 class Asked:
@@ -65,84 +60,47 @@ class Asked:
         return step
 
 
-def test_a_valid_answer_gives_each_entry_its_grade() -> None:
-    assert checked(ITEMS, recorded("valid")) == {CLEAR.entry_id: CLEAR, NONE.entry_id: NONE}
+async def read_batch(ask: Asked) -> focus_read.BatchRead:
+    return await focus_read.read_batch(ask, ITEMS, REASONS, 1)
 
 
-@pytest.mark.parametrize("name", ["wrong_word_ids", "missing_entry", "unknown_reason", "free_text"])
-def test_an_entry_answered_wrongly_or_not_at_all_has_no_grade(name: str) -> None:
-    """The schema stops an unknown reason or an extra field before this; the check would refuse them too."""
-    assert checked(ITEMS, recorded(name)) == {NONE.entry_id: NONE}
+def test_a_valid_recorded_answer_gives_each_entry_its_grade() -> None:
+    got = focus_read.checked(ITEMS, recorded("valid"), REASONS, 1)
+    clear, none_ = got[ITEMS[0].entry_id], got[ITEMS[1].entry_id]
+    assert (clear.grade, clear.reason_key, clear.word_ids) == ("clear", "zz_low_measure", ("w1", "w2"))
+    assert (none_.grade, none_.reason_key, none_.word_ids) == ("none", None, ())
 
 
-@pytest.mark.parametrize(
-    "change",
-    [
-        {"word_ids": []},
-        {"reason": None},
-        {"word_ids": ["w4"]},  # a word of the page, not of the entry
-        {"grade": "certain"},
-    ],
-    ids=["no words", "no reason", "a word of another entry", "an unknown grade"],
-)
-def test_a_raise_that_does_not_say_what_it_rests_on_is_refused(change: dict[str, Any]) -> None:
-    good = recorded("valid")["entries"][0]
-    assert checked(ITEMS[:1], {"entries": [{**good, **change}]}) == {}
-
-
-def test_an_entry_answered_twice_has_no_grade() -> None:
-    first, second = recorded("valid")["entries"]
-    assert checked(ITEMS, {"entries": [first, second, {**first, "grade": "none"}]}) == {NONE.entry_id: NONE}
-
-
-def test_an_answer_that_names_an_entry_it_was_not_given_is_not_used_at_all() -> None:
-    answer = recorded("valid")
-    answer["entries"].append({"entry": "e3", "grade": "none", "reason": None, "word_ids": []})
-    assert checked(ITEMS, answer) == {}
+@pytest.mark.parametrize("name", ["wrong_word_ids", "unknown_reason", "free_text"])
+def test_an_entry_answered_wrongly_has_no_grade(name: str) -> None:
+    assert list(focus_read.checked(ITEMS, recorded(name), REASONS, 1)) == [ITEMS[1].entry_id]
 
 
 def test_only_the_two_upper_grades_raise_and_a_raise_cannot_say_lowered() -> None:
-    may = Read(ITEMS[0].entry_id, "may", "zz_visit", ("w3",))
-    for read in (CLEAR, may):
-        found = focus_read.raised(read)
+    entry_id = ITEMS[0].entry_id
+    for grade in ("clear", "may"):
+        found = focus_read.raised(Read(entry_id, grade, "zz_visit", ("w3",)))  # type: ignore[arg-type]
         assert found is not None
-        assert (found.route, found.reason_key, found.word_ids) == ("ai_read", read.reason_key, read.word_ids)
-    assert focus_read.raised(NONE) is None
-
-
-async def test_what_was_answered_wrongly_is_asked_once_more_and_what_was_right_is_kept() -> None:
-    again = {"entries": [recorded("valid")["entries"][0]]}
-    ask = Asked(recorded("missing_entry"), again)
-    done = await focus_read.read_batch(ask, ITEMS, REASONS)
-    assert done.reads == {CLEAR.entry_id: CLEAR, NONE.entry_id: NONE}
-    assert ask.items == [(CLEAR.entry_id, NONE.entry_id), (CLEAR.entry_id,)]
-
-
-async def test_a_second_wrong_answer_leaves_the_entry_without_a_grade_and_is_not_asked_again() -> None:
-    wrong = {"entries": recorded("wrong_word_ids")["entries"][:1]}
-    ask = Asked(recorded("wrong_word_ids"), wrong)
-    done = await focus_read.read_batch(ask, ITEMS, REASONS)
-    assert done.reads == {NONE.entry_id: NONE}, "never read as no link"
-    assert len(ask.items) == 2 and done.paused is None
-    assert done.asked == {CLEAR.entry_id, NONE.entry_id}
+        assert (found.route, found.reason_key, found.word_ids) == ("ai_read", "zz_visit", ("w3",))
+    for grade in ("none", "cannot_assess"):
+        assert focus_read.raised(Read(entry_id, grade, None, ())) is None  # type: ignore[arg-type]
 
 
 async def test_an_entry_was_asked_about_only_when_the_model_was_there_to_answer() -> None:
-    wrong = {"entries": recorded("wrong_word_ids")["entries"][:1]}
+    wrong = recorded("wrong_word_ids")
     busy = ProcessingPaused("service_busy")
-    assert (await focus_read.read_batch(Asked(busy), ITEMS, REASONS)).asked == set()
-    assert (await focus_read.read_batch(Asked(InvalidOutput()), ITEMS, REASONS)).asked == {i.entry_id for i in ITEMS}
-    done = await focus_read.read_batch(Asked(wrong, busy), ITEMS, REASONS)
-    assert done.asked == {i.entry_id for i in ITEMS} and done.paused == "service_busy", "the first call was answered"
+    assert (await read_batch(Asked(busy))).asked == set()
+    assert (await read_batch(Asked(InvalidOutput()))).asked == IDS
+    done = await read_batch(Asked(wrong, busy))
+    assert done.asked == IDS and done.paused == "service_busy", "the first call was answered"
 
 
 @pytest.mark.parametrize("failure", [ConnectionError("zz"), TimeoutError(), TooLargeForFallback(2), RuntimeError("zz")])
 async def test_a_failure_before_the_model_answered_uses_up_no_try(failure: Exception) -> None:
-    done = await focus_read.read_batch(Asked(failure), ITEMS, REASONS)
-    assert done.reads == {} and done.asked == set()
-    wrong = {"entries": recorded("wrong_word_ids")["entries"][:1]}
-    second = await focus_read.read_batch(Asked(wrong, failure), ITEMS, REASONS)
-    assert second.asked == {i.entry_id for i in ITEMS}, "the first call was answered"
+    done = await read_batch(Asked(failure))
+    assert done.reads == {} and done.asked == set() and done.failed == set()
+    second = await read_batch(Asked(recorded("wrong_word_ids"), failure))
+    assert second.asked == IDS, "the first call was answered"
 
 
 @pytest.mark.parametrize(
@@ -164,34 +122,23 @@ async def test_a_failure_before_the_model_answered_uses_up_no_try(failure: Excep
 async def test_a_try_is_given_back_only_when_the_request_cannot_have_been_answered(
     failure: Exception, given_back: bool
 ) -> None:
-    ids = {i.entry_id for i in ITEMS}
-    assert (await focus_read.read_batch(Asked(failure), ITEMS, REASONS)).unanswered == (ids if given_back else set())
-    wrong = {"entries": recorded("wrong_word_ids")["entries"][:1]}
-    assert (await focus_read.read_batch(Asked(wrong, failure), ITEMS, REASONS)).unanswered == set(), "one was answered"
+    assert (await read_batch(Asked(failure))).unanswered == (IDS if given_back else set())
+    assert (await read_batch(Asked(recorded("wrong_word_ids"), failure))).unanswered == set(), "one was answered"
 
 
-NOT_WORDS = {"entries": [{"entry": "e1", "grade": "clear", "reason": REASONS[0], "word_ids": [["w1"]]}]}
-
-
-@pytest.mark.parametrize("answer", [OutputTruncated(), {"entries": [{"zz": 1}]}, NOT_WORDS])
-async def test_an_answer_that_is_cut_off_or_of_no_use_uses_up_a_try(answer: Any) -> None:
-    done = await focus_read.read_batch(Asked(answer, answer), ITEMS, REASONS)
-    assert done.reads == {} and done.asked == {i.entry_id for i in ITEMS}
-
-
-async def test_an_answer_the_schema_refused_was_already_asked_twice() -> None:
-    ask = Asked(InvalidOutput())
-    done = await focus_read.read_batch(ask, ITEMS, REASONS)
-    assert done.reads == {} and len(ask.items) == 1 and done.paused is None
+@pytest.mark.parametrize("answer", [InvalidOutput(), {"results": [{"zz": 1}]}])
+async def test_an_answer_that_is_of_no_use_uses_up_a_try(answer: Any) -> None:
+    done = await read_batch(Asked(answer, answer))
+    assert done.reads == {} and done.asked == IDS and done.failed == IDS
 
 
 async def test_a_model_that_is_not_there_leaves_every_entry_without_a_grade() -> None:
-    done = await focus_read.read_batch(Asked(ProcessingPaused("model_unavailable")), ITEMS, REASONS)
+    done = await read_batch(Asked(ProcessingPaused("model_unavailable")))
     assert done.reads == {} and done.paused == "model_unavailable"
 
 
 async def test_any_other_failure_leaves_the_entries_without_a_grade_and_stops_nothing() -> None:
-    done = await focus_read.read_batch(Asked(RuntimeError("zz")), ITEMS, REASONS)
+    done = await read_batch(Asked(RuntimeError("zz")))
     assert done.reads == {} and done.paused is None
 
 

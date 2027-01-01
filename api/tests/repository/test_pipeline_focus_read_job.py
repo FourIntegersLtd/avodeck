@@ -296,16 +296,18 @@ async def test_identifiers_never_reach_the_model_and_no_word_reaches_a_log(
     assert [r.word_ids for r in await raised(h, "ai_read")] == [("w4",)], "each word keeps its own id"
 
 
-@pytest.mark.parametrize("name", ["wrong_word_ids", "missing_entry"])
-async def test_a_bad_answer_is_asked_for_once_more_then_counted_as_not_covered(
+@pytest.mark.parametrize("name", ["wrong_word_ids", "unknown_reason", "free_text"])
+async def test_a_bad_entry_is_asked_about_once_more_then_counted_as_not_covered(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader, name: str
 ) -> None:
+    """The other entry of the batch is stored from the first answer. A missing entry is another matter: the answer is
+    broken as a whole (`test_pipeline_focus_issue_job.py`)."""
     rows = Dated(admin, seed, h)
     bad, _ = await rows.entry("zz zz zz")
     good, _ = await rows.entry("zz zz")
     freeze(admin, h)
-    again = [e for e in recorded(name)["entries"] if e["entry"] == "e1"]
-    reader.script = [recorded(name), {"entries": again}]
+    again = [e for e in recorded(name)["results"] if e["entry"] == "e1"]
+    reader.script = [recorded(name), {"results": again}]
     await run(h)
     assert reader.asked() == [2, 1]
     assert reads(admin, h) == {bad: ("not_read", None), good: ("read", "none")}
@@ -314,19 +316,29 @@ async def test_a_bad_answer_is_asked_for_once_more_then_counted_as_not_covered(
     assert await raised(h, "ai_read") == []
 
 
-@pytest.mark.parametrize("name", ["unknown_reason", "free_text"])
-async def test_an_answer_outside_the_schema_is_never_stored(
-    h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader, name: str
+async def test_an_entry_without_a_usable_answer_is_asked_about_in_two_sorts_and_stays_not_covered(
+    h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
 ) -> None:
+    """A call that may have been paid for and gave nothing: the entry keeps one try for the next sort."""
     rows = Dated(admin, seed, h)
-    await rows.entry("zz zz zz")
-    await rows.entry("zz zz")
+    bad, _ = await rows.entry("zz zz zz")
+    good, _ = await rows.entry("zz zz")
     freeze(admin, h)
-    reader.script = [recorded(name), recorded(name)]
+    reader.script = [RuntimeError("zz")] * 10
+    for calls in ([2], [2, 2]):
+        await run(h)
+        assert reader.asked() == calls
+    for _ in range(3):  # as each decision about a page does
+        await run(h)
+    assert reader.asked() == [2, 2], "the entries were paid for again"
+    assert jobs_of(admin, h) == ["done", "done"], "no job is queued to ask nothing"
+    assert reads(admin, h) == {bad: ("not_read", None), good: ("not_read", None)}
+    assert (await run_numbers(h))["ai_read"] == ("failed", 0, 0, 2), "it is never taken for no link"
+    assert await ready(h) == "ready"
+    reader.script = []
+    freeze(admin, h, number=2)
     await run(h)
-    assert reader.asked() == [2, 2], "asked once more and no further"
-    assert (await run_numbers(h))["ai_read"] == ("failed", 0, 0, 2)
-    assert {status for status, _ in reads(admin, h).values()} == {"not_read"}
+    assert (await run_numbers(h))["ai_read"] == ("ran", 2, 0, 0), "a new version asks again"
 
 
 async def test_a_model_that_is_not_there_is_a_failed_search_with_its_count_and_the_sort_still_opens(
@@ -344,30 +356,6 @@ async def test_a_model_that_is_not_there_is_a_failed_search_with_its_count_and_t
     reader.script = []
     await run(h)  # the next sort asks again about what was not answered
     assert (await run_numbers(h))["ai_read"] == ("ran", 3, 3, 0)
-
-
-async def test_an_entry_without_a_usable_answer_is_asked_about_in_two_sorts_and_stays_not_covered(
-    h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
-) -> None:
-    rows = Dated(admin, seed, h)
-    bad, _ = await rows.entry("zz zz zz")
-    good, _ = await rows.entry("zz zz")
-    freeze(admin, h)
-    reader.script = [recorded("unknown_reason")] * 10
-    for calls in ([2, 2], [2, 2, 2, 2]):
-        await run(h)
-        assert reader.asked() == calls
-    for _ in range(3):  # as each decision about a page does
-        await run(h)
-    assert reader.asked() == [2, 2, 2, 2], "the entries were paid for again"
-    assert jobs_of(admin, h) == ["done", "done"], "no job is queued to ask nothing"
-    assert reads(admin, h) == {bad: ("not_read", None), good: ("not_read", None)}
-    assert (await run_numbers(h))["ai_read"] == ("failed", 0, 0, 2), "it is never taken for no link"
-    assert await ready(h) == "ready"
-    reader.script = []
-    freeze(admin, h, number=2)
-    await run(h)
-    assert (await run_numbers(h))["ai_read"] == ("ran", 2, 0, 0), "a new version asks again"
 
 
 async def test_a_sort_that_found_no_model_there_uses_up_no_try(
