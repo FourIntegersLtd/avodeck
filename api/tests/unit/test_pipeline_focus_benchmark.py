@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 from botocore.exceptions import ClientError
 
+from app.core.ai import pii
 from app.core.ai.bedrock_live import AwsCredentials, LiveBedrock
 from app.core.config import AiSettings
 from app.evals import focus_benchmark, run
@@ -300,7 +301,7 @@ def test_the_report_and_the_output_hold_no_text_from_a_record(
         if n % 3 == 0:
             raise _error(MARKER, 400)
         if n % 3 == 1:
-            reply = _answer(params, stop=f"{MARKER} stopped")
+            reply = _answer(params, stop="an_unlisted_stop_reason")
             reply["output"]["message"]["content"][0]["toolUse"]["input"] = {"results": MARKER}
             return reply
         return None
@@ -314,6 +315,7 @@ def test_the_report_and_the_output_hold_no_text_from_a_record(
     heard = capsys.readouterr()
     for text in (out.read_text(), out.with_suffix(".md").read_text(), heard.out, heard.err, caplog.text):
         assert MARKER not in text
+    assert "an_unlisted_stop_reason" not in out.read_text()  # only the service's own listed reasons are kept
     assert not re.search(r"\bp\d+w\d+\b", out.read_text() + out.with_suffix(".md").read_text())
 
 
@@ -321,13 +323,13 @@ def test_identifiers_are_taken_out_by_pii_before_anything_is_sent(
     stand_in: Callable[..., Boto], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[str] = []
-    real = focus_benchmark.pii.strip
+    real = pii.strip
 
     def strip(text: str, **kwargs: Any) -> Any:
         seen.append(text)
         return real(text, **kwargs)
 
-    monkeypatch.setattr(focus_benchmark.pii, "strip", strip)
+    monkeypatch.setattr(pii, "strip", strip)
     boto = stand_in()
 
     assert bench(tmp_path / "b.json") == 0
