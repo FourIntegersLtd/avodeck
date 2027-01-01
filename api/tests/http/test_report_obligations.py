@@ -39,7 +39,7 @@ from tests.http.test_report_focus_second_pass import (  # noqa: F401
     world,
 )
 from tests.support.db import ClientFor
-from tests.support.review_rows import set_quarantine
+from tests.support.review_rows import set_copy, set_quarantine
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -284,6 +284,27 @@ async def test_undoing_a_quarantine_after_the_check_passed_refuses_signing(
     refused = await sign(client_for, ready)
     assert refused.status_code == 409 and code(refused) in {"final_check_needed", "final_check_failed"}, refused.text
     assert unsigned(admin, ready)
+
+
+@pytest.mark.usefixtures("on")
+async def test_a_confirmed_copy_of_a_page_removed_unread_blocks_signing_until_read(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    ledger(admin, ready)
+    owe(admin, ready, ready.pages[0])
+    version(admin, ready, ready.pages[2])
+    set_copy(admin, ready.pages[2], ready.pages[0])
+    set_quarantine(admin, ready.pages[0])
+    result = found(await checked(steps))
+    assert result is not None and result["fixes"] == [{"screen": "S09", "item": "3"}]
+    assert (await sign(client_for, ready)).status_code == 409
+    read_version(admin, ready, ready.pages[2], ready.expert)
+    run = await checked(steps)
+    assert run["passed"] is True, failures(run)
+    assert (await sign(client_for, ready)).status_code == 200
 
 
 # (t) not reconciled ---------------------------------------------------------------------------------------------

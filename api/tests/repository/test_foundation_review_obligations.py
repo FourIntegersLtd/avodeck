@@ -3,6 +3,7 @@ Ids and made-up rows only."""
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 
 import psycopg
@@ -22,7 +23,7 @@ from tests.repository.test_pipeline_review_ledger import h, read, storage  # noq
 from tests.repository.test_pipeline_support import Harness
 from tests.support.case_rows import CaseWorld, fill_every_case_table
 from tests.support.db import scope_for
-from tests.support.review_rows import add_read, give_to_copy, new_page_version, owe, set_quarantine
+from tests.support.review_rows import add_read, give_to_copy, new_page_version, owe, set_copy, set_quarantine
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -378,3 +379,146 @@ async def test_a_copy_that_owes_again_is_open_listed_and_not_counted_until_it_is
 async def _only_open(api_db: Database, case: uuid.UUID, person: uuid.UUID) -> uuid.UUID:
     (found,) = await open_for(api_db, case, person)
     return found.obligation_id
+
+
+# A confirmed copy with no duty of its own, whose original is removed unread -------------------------------------
+
+
+@dataclasses.dataclass
+class Copies:
+    api_db: Database
+    admin: psycopg.Connection
+    case: uuid.UUID
+    expert: uuid.UUID
+    pages: list[uuid.UUID]
+    versions: list[uuid.UUID | None]
+
+    async def open(self) -> list[tuple[uuid.UUID, uuid.UUID]]:
+        return [(o.page_id, o.source_version_id) for o in await open_for(self.api_db, self.case, self.expert)]
+
+    async def agreed(self) -> tuple[object, ...]:
+        """Open pages, pages that say why, sign-off's open numbers and count, and the history of the copies."""
+        async with self.api_db.request(scope_for(self.expert)) as conn:
+            counts = await sign_off_counts(conn, self.case)
+            return (
+                [self.pages.index(o.page_id) for o in await open_obligations(conn, self.case)],
+                [self.pages.index(o.page_id) for o in await page_obligations(conn, self.case)],
+                counts.open_pages,
+                counts.read_by_origin["core"],
+                [
+                    (self.pages.index(o.page_id), o.read_at is not None)
+                    for o in await obligation_history(conn, self.case)
+                    if o.page_id != self.pages[0]
+                ],
+            )
+
+
+@pytest.fixture
+def copies(api_db: Database, admin: psycopg.Connection, seed: Seed) -> Copies:
+    """Page 1 is owed; pages 2 and 3 have the same words and no duty of their own."""
+    expert = seed.person()
+    case = seed.case(seed.org(members={expert: "owner"}), expert)
+    document = seed.document(case)
+    pages = [seed.page(case, document, n) for n in (1, 2, 3)]
+    versions: list[uuid.UUID | None] = [new_page_version(admin, case, page) for page in pages]
+    owe(admin, case, pages[0], versions[0])  # type: ignore[arg-type]
+    return Copies(api_db, admin, case, expert, pages, versions)
+
+
+async def test_a_confirmed_copy_owes_while_its_original_is_removed_unread(copies: Copies) -> None:
+    admin, (original, copy, _), versions = copies.admin, copies.pages, copies.versions
+    set_copy(admin, copy, original)
+    assert await copies.open() == [(original, versions[0])]
+    set_quarantine(admin, original)
+    assert await copies.open() == [(copy, versions[1])]
+    assert await copies.agreed() == ([1], [0, 1], (2,), 0, [(1, False)])
+    add_read(admin, copies.case, copy, copies.expert, versions[1])
+    assert await copies.agreed() == ([], [0, 1], (), 1, [(1, True)])
+    set_quarantine(admin, original, False)
+    assert await copies.agreed() == ([0], [0], (1,), 0, [])
+
+
+async def test_a_copy_already_read_owes_nothing(copies: Copies) -> None:
+    original, copy, _ = copies.pages
+    add_read(copies.admin, copies.case, copy, copies.expert, copies.versions[1])
+    set_copy(copies.admin, copy, original)
+    set_quarantine(copies.admin, original)
+    assert await copies.open() == []
+
+
+async def test_nothing_is_owed_by_a_copy_of_a_page_read_before_it_was_removed(copies: Copies) -> None:
+    original, copy, _ = copies.pages
+    add_read(copies.admin, copies.case, original, copies.expert, copies.versions[0])
+    set_copy(copies.admin, copy, original)
+    set_quarantine(copies.admin, original)
+    assert await copies.open() == []
+
+
+async def test_a_suggested_copy_owes_nothing(copies: Copies) -> None:
+    original, copy, _ = copies.pages
+    set_copy(copies.admin, copy, original, "suggested")
+    set_quarantine(copies.admin, original)
+    assert await copies.open() == []
+
+
+async def test_a_removed_copy_owes_nothing_and_every_other_copy_does(copies: Copies) -> None:
+    original, copy, other = copies.pages
+    set_copy(copies.admin, copy, original)
+    set_copy(copies.admin, other, original)
+    set_quarantine(copies.admin, original)
+    assert await copies.open() == [(copy, copies.versions[1]), (other, copies.versions[2])]
+    set_quarantine(copies.admin, copy)
+    assert await copies.open() == [(other, copies.versions[2])]
+
+
+async def test_a_copy_replaced_by_a_later_page_owes_nothing(copies: Copies) -> None:
+    original, copy, later = copies.pages
+    set_copy(copies.admin, copy, original)
+    copies.admin.execute("update app.pages set superseded_by_page_id = %s where id = %s", (later, copy))
+    set_quarantine(copies.admin, original)
+    assert await copies.open() == []
+
+
+async def test_down_a_chain_of_confirmed_copies_the_nearest_one_not_removed_owes(copies: Copies) -> None:
+    original, middle, last = copies.pages
+    set_copy(copies.admin, middle, original)
+    set_copy(copies.admin, last, middle)
+    set_quarantine(copies.admin, original)
+    assert await copies.open() == [(middle, copies.versions[1])]
+    set_quarantine(copies.admin, middle)
+    assert await copies.open() == [(last, copies.versions[2])]
+
+
+async def test_a_copy_that_gave_its_own_duty_is_not_listed_twice(copies: Copies) -> None:
+    original, copy, other = copies.pages
+    given = owe(copies.admin, copies.case, copy, copies.versions[1])  # type: ignore[arg-type]
+    (mine,) = (o for o in await open_for(copies.api_db, copies.case, copies.expert) if o.page_id == original)
+    copies.admin.execute(
+        "insert into app.page_review_obligation_transfers (case_id, from_obligation_id, to_obligation_id, kind)"
+        " values (%s, %s, %s, 'transferred_to_duplicate')",
+        (copies.case, given, mine.obligation_id),
+    )
+    copies.admin.execute(
+        "insert into app.page_review_dispositions (obligation_id, case_id, kind) values (%s, %s, 'transferred')",
+        (given, copies.case),
+    )
+    set_copy(copies.admin, copy, original)
+    set_copy(copies.admin, other, original)
+    set_quarantine(copies.admin, original)
+    assert await copies.open() == [(copy, copies.versions[1])]  # the other copy has the same words: once is enough
+    set_quarantine(copies.admin, copy)
+    assert await copies.open() == [(other, copies.versions[2])]
+
+
+async def test_a_copy_with_no_picture_version_still_blocks(
+    api_db: Database, admin: psycopg.Connection, seed: Seed
+) -> None:
+    expert = seed.person()
+    case = seed.case(seed.org(members={expert: "owner"}), expert)
+    document = seed.document(case)
+    original, copy = (seed.page(case, document, n) for n in (1, 2))
+    version = new_page_version(admin, case, original)
+    owe(admin, case, original, version)
+    set_copy(admin, copy, original)
+    set_quarantine(admin, original)
+    assert [(o.page_id, o.source_version_id) for o in await open_for(api_db, case, expert)] == [(copy, version)]

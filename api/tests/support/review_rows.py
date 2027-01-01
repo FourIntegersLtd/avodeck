@@ -102,6 +102,17 @@ def give_to_copy(
     return made
 
 
+def set_copy(admin: psycopg.Connection, page: uuid.UUID, of: uuid.UUID, status: str = "confirmed") -> None:
+    """The page as a copy of `of`, as duplicate review leaves it (`suggested` until the expert confirms it)."""
+    admin.execute("update app.pages set duplicate_of_page_id = %s where id = %s", (of, page))
+    admin.execute(
+        "insert into app.page_analysis (page_id, bundle_id, duplicate_status)"
+        " select id, bundle_id, %s from app.pages where id = %s"
+        " on conflict (page_id) do update set duplicate_status = excluded.duplicate_status",
+        (status, page),
+    )
+
+
 def set_quarantine(admin: psycopg.Connection, page: uuid.UUID, on: bool = True) -> None:
     """The page held as "not this person's record", or let back, as the quarantine writers leave `app.pages`."""
     admin.execute(
