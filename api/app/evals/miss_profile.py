@@ -25,6 +25,7 @@ from the expected facts, so the causes that need a live model are reported as no
 from __future__ import annotations
 
 import collections
+import functools
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -89,6 +90,8 @@ SIGNAL_LABELS = {
     "high_stakes_visible": "a high-stakes kind visible in the page words",
     "handwriting_or_low_confidence": "handwriting or low OCR confidence",
 }
+STATUSES = ("kept", "refused", "struck")
+Fits = Callable[[int, Mapping[str, Any]], bool]
 COVERAGE_REASONS = frozenset({"no_facts", "low_coverage"})  # `coverage.reason_for`'s codes
 
 
@@ -219,20 +222,60 @@ def _refused_here(
     return _names(f, fact) and not cited & printings
 
 
-def _cause(run: Mapping[str, Any], fact: Mapping[str, Any], at: Collection[str]) -> str:
+def _claims(
+    run: Mapping[str, Any], expected: Sequence[Mapping[str, Any]], at: Sequence[Collection[str]], missed: set[int]
+) -> list[list[tuple[int, Mapping[str, Any]]]]:
+    """The listings each expected fact answers for, as (answer index, listing). Within one answer a listing stands
+    for one expected fact only, so a fact printed twice and listed once leaves the second printing with none.
+    Facts the score found take a kept listing first. Each missed fact then takes a listing citing its own
+    printing, and failing that a spare one of the same value: the recordings cite one printing for every repeat."""
+    pages: dict[int, list[int]] = collections.defaultdict(list)
+    for i, fact in enumerate(expected):
+        pages[int(fact["page"])].append(i)
+    out: list[list[tuple[int, Mapping[str, Any]]]] = [[] for _ in expected]
+    for page, wanted in pages.items():
+        detail = _detail(run, page)
+        words = detail.get("words") or []
+        for number, answer in enumerate(detail.get("answers") or []):
+            left = list(answer.get("facts") or [])
+
+            def names(i: int, f: Mapping[str, Any], words: Sequence[Mapping[str, Any]] = words) -> bool:
+                if f["status"] == "refused":
+                    return _refused_here(f, expected[i], words, at[i])
+                return _names(f, expected[i])
+
+            def own(i: int, f: Mapping[str, Any], names: Fits = names) -> bool:
+                return bool(set(f["word_ids"]) & set(at[i])) and names(i, f)
+
+            def kept(i: int, f: Mapping[str, Any], fits: Fits) -> bool:
+                return f["status"] == "kept" and fits(i, f)
+
+            found = [i for i in wanted if i not in missed]
+            lost = [i for i in wanted if i in missed]
+            passes: list[tuple[list[int], Fits]] = [
+                (found, functools.partial(kept, fits=own)),
+                (found, functools.partial(kept, fits=names)),
+                (lost, own),
+                (lost, names),
+            ]
+            for indexes, fits in passes:
+                for i in indexes:
+                    if any(n == number for n, _ in out[i]):
+                        continue
+                    can = [k for k, f in enumerate(left) if fits(i, f)]
+                    if can:
+                        best = min(can, key=lambda k: STATUSES.index(left[k]["status"]))
+                        out[i].append((number, left.pop(best)))
+    return out
+
+
+def _cause(run: Mapping[str, Any], fact: Mapping[str, Any], matches: Sequence[tuple[int, Mapping[str, Any]]]) -> str:
     page = int(fact["page"])
     detail = _detail(run, page)
     if detail.get("copy"):
         return COPY
-    words = detail.get("words") or []
     answers = detail.get("answers") or []
     stood = int(detail.get("stood") or 0)
-    matches = [
-        (i, f)
-        for i, a in enumerate(answers)
-        for f in a.get("facts") or []
-        if (_refused_here(f, fact, words, at) if f["status"] == "refused" else _names(f, fact))
-    ]
     if not matches:
         return ABSENT
     here = [f for i, f in matches if i == stood]
@@ -240,8 +283,9 @@ def _cause(run: Mapping[str, Any], fact: Mapping[str, Any], at: Collection[str])
     kept = [f for f in here if f["status"] == "kept"]
     if kept:
         same = sum(1 for f in stored if _names(f, fact))
-        listed = collections.Counter((_value(f), frozenset(f["word_ids"])) for f in kept)
-        if same and len(kept) > same and max(listed.values()) > 1:
+        listed = [f for f in _standing(detail) if f["status"] == "kept" and _names(f, fact)]
+        cited = collections.Counter((_value(f), frozenset(f["word_ids"])) for f in listed)
+        if same and len(listed) > same and cited[_value(kept[0]), frozenset(kept[0]["word_ids"])] > 1:
             return MERGED
         if stored and not same:
             return NOT_MATCHED
@@ -259,10 +303,11 @@ def classify(run: Mapping[str, Any], expected: Sequence[Mapping[str, Any]]) -> l
     _, missed, _ = live_score.match_facts(run["facts"], expected)
     order = {id(f): i for i, f in enumerate(expected)}
     at = occurrences(run, expected)
+    claims = _claims(run, expected, at, {order[id(f)] for f in missed})
     out = []
     for f in missed:
         i = order[id(f)]
-        cause = _cause(run, f, at[i])
+        cause = _cause(run, f, claims[i])
         out.append(Miss(index=i, page=int(f["page"]), kind=str(f["kind"]), cause=cause, fact=f, at=at[i]))
     return out
 
@@ -404,6 +449,37 @@ def unmeasurable_signals(run: Mapping[str, Any]) -> dict[str, str]:
     return SIGNALS_NOT_ON_RECORDINGS if run.get("recorded", True) else {}
 
 
+def signal_pages(run: Mapping[str, Any], rules: Rules) -> dict[str, int | None]:
+    """How many pages each signal would send up if a router looked for it anywhere on the page: the price of the
+    signal. None where a router cannot see it, or the pack data it needs is missing."""
+    counts: collections.Counter[str] = collections.Counter()
+    for detail in run.get("detail", {}).values():
+        words = detail.get("words") or []
+        live = {str(w["id"]): str(w["text"]) for w in words if not w.get("struck")}
+        answers = detail.get("answers") or []
+        facts = [f for a in answers for f in a.get("facts") or []]
+        cited = {w for f in _standing(detail) if f["status"] == "kept" for w in f["word_ids"]}
+        uncited = bool(coverage.countable_words(list(live.items()), cited))
+        lower = {t.casefold() for t in live.values()}
+        low = any(float(w["conf"]) < rules.low_confidence for w in words if str(w["id"]) in live)
+        shares = [
+            sum(f["status"] == "refused" for f in a["facts"]) / len(a["facts"]) for a in answers if a.get("facts")
+        ]
+        hits = {
+            "provenance_rejection": any(v > rules.max_rejected_share for v in shares),
+            "coverage_below_floor": detail.get("reason") in COVERAGE_REASONS,
+            "refusal_on_fact_region": any(f["status"] == "refused" for f in facts),
+            "words_cited_by_nothing": uncited,
+            "filled_row_without_fact": uncited,
+            "narrative_candidate": bool(lower & (rules.narrative_words or frozenset())),
+            "high_stakes_visible": bool(lower & (rules.high_stakes_words or frozenset())),
+            "handwriting_or_low_confidence": bool(detail.get("unreadable") or detail.get("handwriting") or low),
+        }
+        counts.update(s for s, hit in hits.items() if hit)
+    unseen = {"words_cited_by_wrong_fact", *not_computable(rules)}
+    return {s: None if s in unseen else counts[s] for s in SIGNALS}
+
+
 def observability(
     run: Mapping[str, Any],
     expected: Sequence[Mapping[str, Any]],
@@ -478,6 +554,9 @@ def build(run: Mapping[str, Any], expected: Sequence[Mapping[str, Any]], rules: 
         "signal_cause": {c: {s: dict(v) for s, v in d.items()} for c, d in signal_cause.items()},
         "signal_kind": {k: {s: dict(v) for s, v in d.items()} for k, d in signal_kind.items()},
         "observability": observability(run, expected, rules, misses),
+        "observability_without_merged": observability(run, expected, rules, [m for m in misses if m.cause != MERGED]),
+        "signal_pages": signal_pages(run, rules),
+        "struck_with_a_live_printing": sum(1 for m in misses if m.cause == STRUCK and m.at),
         "observability_with_unlocated": observability(run, expected, rules, misses, include_unlocated=True),
         "unlocated_on_handwriting_pages": sum(e.handwriting for e in errors),
         "page_rates": {
@@ -518,10 +597,11 @@ def render(
     p = profile
     obs = p["observability"]
     every = p["observability_with_unlocated"]
+    bare = p["observability_without_merged"]
     read_first = (
         "**Read this first.** The recorded answers are written by `evals/generator/recordings.py` from the "
-        "expected facts; no model wrote them. This set measures losses in our own pipeline and in how the score "
-        "matches facts. It cannot show what a live model misses: what the recordings cannot show is marked "
+        "expected facts; no model wrote them. Causes and signals here show how those recordings meet our pipeline "
+        "and the score, not what a live model misses: what the recordings cannot show is marked "
         "*not measurable on recordings*, not entered as zero. Run 1's misses must be profiled again before run 3."
         if p["recorded"]
         else "**Read this first.** This run is not marked as a replay of recordings: the answers are the ones it got."
@@ -550,6 +630,15 @@ def render(
         )
     lines += [f"| **All** | **{p['misses']}** | | {p['fact_like']['misses']} | {p['cluster']['misses']} |", ""]
     if p["recorded"]:
+        merged, absent = p["by_cause"][MERGED], p["by_cause"][ABSENT]
+        struck, live = p["by_cause"][STRUCK], p["struck_with_a_live_printing"]
+        lines += [
+            f"{merged + absent + live} of the {p['misses']} misses come from how the recordings are written, not "
+            f"from a measured loss: {merged} merged as duplicate (the recording cites the wrong printing for a "
+            f"repeat), {absent} absent from the recording, and {live} of {struck} dropped as struck where a "
+            "printing that is not crossed out exists.",
+            "",
+        ]
         lines += ["Not measurable on recordings (not zero):", ""]
         lines += [f"- {name}: *not measurable on recordings* ({why})" for name, why in NOT_MEASURABLE.items()]
         lines += [""]
@@ -602,23 +691,49 @@ def render(
         "",
         "## Router observability",
         "",
+        "**This is not a pass of the gate.** Several signals ask about the words that hold the expected fact, and "
+        "only the evaluator knows which words those are: a router sees a whole page. Read each count beside the "
+        "share of pages the signal would send up (the table after this)."
+        + (
+            " A signal about uncited words fires on a merged miss only because the recording cites one printing for "
+            "every repeat."
+            if p["recorded"]
+            else ""
+        ),
+        "",
         f"Router observability: {obs['fired']} of {obs['counted']} misses fire at least one signal "
-        f"({_pct(obs['fired'], obs['counted'])}), leaving out the {obs['left_out']} misses whose words were not "
-        f"found on the page. With them: {every['fired']} of {every['counted']} "
+        f"({_pct(obs['fired'], obs['counted'])}), and without the merged misses {bare['fired']} of "
+        f"{bare['counted']} ({_pct(bare['fired'], bare['counted'])}). Both leave out the misses whose words were "
+        f"not found on the page ({obs['left_out']}). With those: {every['fired']} of {every['counted']} "
         f"({_pct(every['fired'], every['counted'])}).",
+        "",
+        "| Signal | Pages it would send up | Share of pages |",
+        "|---|---:|---:|",
+        *[
+            f"| {SIGNAL_LABELS[s]} | "
+            + (
+                "not computable (no pack data) | n/a |"
+                if s in p["not_computable"]
+                else "not visible to a router | n/a |"
+                if p["signal_pages"][s] is None
+                else f"{p['signal_pages'][s]} | {_pct(p['signal_pages'][s], p['page_rates']['pages'])} |"
+            )
+            for s in SIGNALS
+            if s not in p["unmeasurable"]
+        ],
         "",
         f"Pages marked handwriting or unreadable by the run: {p['page_rates']['handwriting_or_unreadable']} of "
         f"{p['page_rates']['pages']}.",
         "",
-        "| Fact kind | Counted | Fired | Share | Counted with those not found | Fired | Share |",
-        "|---|---:|---:|---:|---:|---:|---:|",
+        "| Fact kind | Counted | Fired | Share | Without merged | Fired | Share | With not found | Fired | Share |",
+        "|---|" + "---:|" * 9,
     ]
     for k in p["kinds"]:
-        v, w = obs["by_kind"][k], every["by_kind"][k]
-        lines.append(
-            f"| {k} | {v['counted']} | {v['fired']} | {_pct(v['fired'], v['counted'])} | "
-            f"{w['counted']} | {w['fired']} | {_pct(w['fired'], w['counted'])} |"
-        )
+        cells = [
+            f"{v['counted']} | {v['fired']} | {_pct(v['fired'], v['counted'])}"
+            for v in (o["by_kind"][k] for o in (obs, bare, every))
+        ]
+        lines.append(f"| {k} | " + " | ".join(cells) + " |")
     reasons = collections.Counter(r for _, _, r in p["annotation_errors"])
     lines += [
         "",

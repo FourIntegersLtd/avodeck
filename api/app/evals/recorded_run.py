@@ -9,7 +9,7 @@ database the live check uses, `extraction_live.check_scratch_dsn`: never the app
     TEST_DATABASE_ADMIN_URL=... TEST_DATABASE_URL=... TEST_DATABASE_URL_DIRECT=... \\
         poetry run python -m app.evals.recorded_run --out /path/outside/the/repo/run.json
 
-The file: `{"recorded": true, "pages": 900, "facts": [{"page", "kind", "value"}], "detail": {...}}`.
+The file: `{"recorded": true, "pages": 900, "facts": [{"page", "kind", "value", "lane"}], "detail": {...}}`.
 `detail[page]` holds the page's words (id, text, struck, confidence), the answers in the order the job asked
 for them (each fact with `status` kept, refused or struck), the index of the answer that stood, and whether the
 page was set aside as a copy. It holds page text, so keep it out of the repository and out of logs (rule 6):
@@ -110,6 +110,15 @@ def stood_of(
     return most_like(raws, lambda answer: likeness(answer, words, struck, stored))
 
 
+def facts_out(stored: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The stored facts as the run file holds them. `lane` is null until the pipeline records which lane a fact
+    came from."""
+    return [
+        {"page": int(f["bundle_page_no"]), "kind": str(f["kind"]), "value": str(f["value"]), "lane": f.get("lane")}
+        for f in stored
+    ]
+
+
 async def record(out: Path) -> dict[str, Any]:
     import psycopg
 
@@ -195,10 +204,7 @@ async def record(out: Path) -> dict[str, Any]:
                 result = {
                     "recorded": True,
                     "pages": len(numbered),
-                    "facts": [
-                        {"page": int(f["bundle_page_no"]), "kind": str(f["kind"]), "value": str(f["value"])}
-                        for f in stored
-                    ],
+                    "facts": facts_out(stored),
                     "detail": detail,
                 }
     finally:
