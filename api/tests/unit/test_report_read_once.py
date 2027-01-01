@@ -95,3 +95,22 @@ async def test_rows_asked_for_in_another_shape_are_not_mixed_up() -> None:
             await cur.execute("select a", ())
             assert await cur.fetchall() == [{"n": 2, "s": "a"}, {"n": 2, "s": "b"}]
     assert len(database.ran) == 2 and database.factories == [dict_row]
+
+
+async def test_a_question_that_starts_with_a_named_part_is_still_a_question() -> None:
+    """The open obligations are asked for as `with … select`: it forgot everything read before it."""
+    database, conn = once()
+    asked = "with links as (select a from t) select deleted_at from links"
+    await conn.execute("select a", ())
+    for _ in range(2):
+        await conn.execute(asked, ())
+    assert await (await conn.execute("select a", ())).fetchone() == (1, "a")
+    assert len(database.ran) == 2
+
+
+@pytest.mark.parametrize("change", ["insert into t values (1)", "UPDATE t set a = 1", "delete from t", "merge into t"])
+async def test_a_named_part_that_changes_something_is_a_change(change: str) -> None:
+    database, conn = once()
+    await conn.execute("select a", ())
+    await conn.execute(f"with done as ({change} returning a) select a from done", ())
+    assert await (await conn.execute("select a", ())).fetchone() == (3, "a")
