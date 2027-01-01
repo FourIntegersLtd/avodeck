@@ -2522,6 +2522,43 @@ async def replacement_taken(conn: AsyncConnection, page_id: uuid.UUID, document_
     return await cur.fetchone() is not None
 
 
+async def lock_replacements(conn: AsyncConnection, case_id: uuid.UUID) -> None:
+    """One request at a time for a case, to the end of its transaction, so two cannot make a loop between them."""
+    await conn.execute("select pg_advisory_xact_lock(hashtextextended('replace:' || %s, 0))", (str(case_id),))
+
+
+async def replacement_loops(
+    conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID, document_id: uuid.UUID
+) -> bool:
+    """The copy's first page is the page itself, or the page has come from it: replaced or cut in two, at once or in
+    turn, whether or not a replacement asked for has been linked yet. Or the page is a half and the copy is a scan it
+    was cut from, or its own other half. A copy not yet cut into pages has none, so it cannot loop."""
+    cur = await conn.execute(
+        "with recursive"
+        " edges(from_id, to_id) as ("
+        "  select p.id, p.superseded_by_page_id from app.cases k join app.pages p on p.bundle_id = k.bundle_id"
+        "  where k.id = %(case)s and p.superseded_by_page_id is not null"
+        "  union select r.page_id, f.id from app.page_replacements r cross join lateral"
+        "  (select p.id from app.pages p where p.document_id = r.document_id order by p.bundle_page_no limit 1) f"
+        "  where r.case_id = %(case)s"
+        "  union select d.split_of_page_id, p.id from app.cases k join app.documents d on d.bundle_id = k.bundle_id"
+        "  join app.pages p on p.document_id = d.id where k.id = %(case)s and d.split_of_page_id is not null),"
+        " chain(id) as ("
+        "  (select p.id from app.pages p where p.document_id = %(document)s order by p.bundle_page_no limit 1)"
+        "  union select e.to_id from edges e join chain c on c.id = e.from_id),"
+        " up(id) as ("
+        "  select %(page)s::uuid"
+        "  union select d.split_of_page_id from up join app.pages p on p.id = up.id"
+        "  join app.documents d on d.id = p.document_id where d.split_of_page_id is not null)"
+        " select 1 from chain where id = %(page)s"
+        " union all select 1 from up join app.pages p on p.id = up.id join app.documents d on d.id = p.document_id"
+        " join app.pages parent on parent.id = d.split_of_page_id"
+        " where %(document)s in (d.id, parent.document_id)",
+        {"case": case_id, "page": page_id, "document": document_id},
+    )
+    return await cur.fetchone() is not None
+
+
 async def ask_replacement(
     conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID, document_id: uuid.UUID, person_id: uuid.UUID
 ) -> None:

@@ -565,12 +565,12 @@ async def test_a_removed_copy_owes_nothing_and_every_other_copy_does(copies: Cop
     assert await copies.open() == [(other, copies.versions[2])]
 
 
-async def test_a_copy_replaced_by_a_later_page_owes_nothing(copies: Copies) -> None:
+async def test_the_later_page_that_replaced_a_copy_owes_instead_of_it(copies: Copies) -> None:
     original, copy, later = copies.pages
     set_copy(copies.admin, copy, original)
     copies.admin.execute("update app.pages set superseded_by_page_id = %s where id = %s", (later, copy))
     set_quarantine(copies.admin, original)
-    assert await copies.open() == []
+    assert await copies.open() == [(later, copies.versions[2])]
 
 
 async def test_down_a_chain_of_confirmed_copies_the_nearest_one_not_removed_owes(copies: Copies) -> None:
@@ -578,7 +578,7 @@ async def test_down_a_chain_of_confirmed_copies_the_nearest_one_not_removed_owes
     set_copy(copies.admin, middle, original)
     set_copy(copies.admin, last, middle)
     set_quarantine(copies.admin, original)
-    assert await copies.open() == [(middle, copies.versions[1])]
+    assert await copies.open() == [(middle, copies.versions[1]), (last, copies.versions[2])]
     set_quarantine(copies.admin, middle)
     assert await copies.open() == [(last, copies.versions[2])]
 
@@ -599,7 +599,7 @@ async def test_a_copy_that_gave_its_own_duty_is_not_listed_twice(copies: Copies)
     set_copy(copies.admin, copy, original)
     set_copy(copies.admin, other, original)
     set_quarantine(copies.admin, original)
-    assert await copies.open() == [(copy, copies.versions[1])]  # the other copy has the same words: once is enough
+    assert await copies.open() == [(copy, copies.versions[1]), (other, copies.versions[2])]
     set_quarantine(copies.admin, copy)
     assert await copies.open() == [(other, copies.versions[2])]
 
@@ -618,11 +618,11 @@ async def test_a_copy_with_no_picture_version_still_blocks(
     assert [(o.page_id, o.source_version_id) for o in await open_for(api_db, case, expert)] == [(copy, version)]
 
 
-async def test_a_reading_passed_on_from_a_removed_original_is_not_asked_of_its_copies_too(
+async def test_a_reading_passed_on_from_a_removed_original_is_asked_of_its_copies_as_well(
     api_db: Database, admin: psycopg.Connection, seed: Seed
 ) -> None:
     """The first copy gave it to the original; it came back and went on to a third page. The original's other copy
-    is not asked for it as well."""
+    is asked for it as well."""
     expert = seed.person()
     case = seed.case(seed.org(members={expert: "owner"}), expert)
     document = seed.document(case)
@@ -645,8 +645,8 @@ async def test_a_reading_passed_on_from_a_removed_original_is_not_asked_of_its_c
     set_copy(admin, copy, third)
     set_quarantine(admin, original)
     set_quarantine(admin, copy)
-    assert [o.page_id for o in await open_for(api_db, case, expert)] == [third]
-    set_quarantine(admin, third)  # nowhere left that it went: the original's copy answers for it
+    assert [o.page_id for o in await open_for(api_db, case, expert)] == [third, other]
+    set_quarantine(admin, third)  # nowhere left that it went
     assert [o.page_id for o in await open_for(api_db, case, expert)] == [other]
 
 

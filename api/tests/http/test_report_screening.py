@@ -222,6 +222,24 @@ def mark_read(screen: Screen, reads: Reads, no: int) -> None:
     reads.rows.add((screen.w.case, screen.page(no), no, screen.w.expert))
 
 
+def replace_page_with(admin: psycopg.Connection, page: uuid.UUID, new: uuid.UUID) -> None:
+    admin.execute("update app.pages set superseded_by_page_id = %s where id = %s", (new, page))
+
+
+def added_pages(screen: Screen, *numbers: int, split_of: uuid.UUID | None = None) -> list[uuid.UUID]:
+    """The pages of one later document."""
+    seed = Seed(screen.admin)
+    document = seed.document(screen.w.case)
+    screen.admin.execute("update app.documents set split_of_page_id = %s where id = %s", (split_of, document))
+    return [seed.page(screen.w.case, document, number) for number in numbers]
+
+
+def read_page(screen: Screen, page: uuid.UUID) -> str:
+    """A counting read of a later page, which gets a picture first."""
+    screen.w.pages.append(page)
+    return screen.read(len(screen.w.pages))
+
+
 def rows_of(found: list[str]) -> list[str]:
     return [line for line in found if line.startswith("Page ")]
 
@@ -370,6 +388,77 @@ async def test_a_copy_of_a_page_removed_unread_is_listed_as_its_own_to_read(
     assert rows_of(await lines(client_for, worker_db, screen.w)) == [
         removed,
         f"Page 3: it is dated in the period I had to read in full. Read on {at}.",
+    ]
+
+
+async def test_a_page_replaced_before_it_was_read_is_said_to_be_replaced(
+    client_for: ClientFor, worker_db: Database, screen: Screen, admin: psycopg.Connection
+) -> None:
+    screen.owe(3, "core", "period")
+    screen.version(2)  # page 2 is in the read log, with no read of this picture
+    replace_page_with(admin, screen.page(3), screen.page(2))
+    replaced = "Page 3: replaced by a clearer copy, page 2."
+
+    assert rows_of(await lines(client_for, worker_db, screen.w)) == [
+        "Page 2: I have read it, but there is no record that I read the picture it has now.",
+        replaced,
+    ]
+
+    at = screen.read(2)
+    assert rows_of(await lines(client_for, worker_db, screen.w)) == [
+        f"Page 2: it is dated in the period I had to read in full. Read on {at}.",
+        replaced,
+    ]
+
+
+async def test_a_clearer_copy_read_and_then_given_a_new_picture_is_not_called_unread_on_the_old_pages_line(
+    client_for: ClientFor, worker_db: Database, screen: Screen, admin: psycopg.Connection
+) -> None:
+    screen.owe(3, "core", "period")
+    replace_page_with(admin, screen.page(3), screen.page(2))
+    screen.read(2)
+    admin.execute(
+        "update app.page_source_versions set superseded_at = now() where id = %s", (screen.sources.pop(2),)
+    )
+    admin.execute("update app.page_text_versions set superseded_at = now() where id = %s", (screen.texts.pop(2),))
+    screen.version(2)
+
+    assert rows_of(await lines(client_for, worker_db, screen.w)) == [
+        "Page 2: I have read it, but there is no record that I read the picture it has now.",
+        "Page 3: replaced by a clearer copy, page 2.",
+    ]
+
+
+async def test_a_clearer_copy_quarantined_unread_has_a_line_saying_it_was_removed(
+    client_for: ClientFor, worker_db: Database, screen: Screen, admin: psycopg.Connection
+) -> None:
+    screen.owe(3, "core", "period")
+    screen.owe(3, "processing_exception", "ocr_failed")
+    new = added_pages(screen, 4)[0]
+    replace_page_with(admin, screen.page(3), new)
+    set_quarantine(admin, new)
+    today = long_date(screen.pack.language, screen.pack.date_order, dt.datetime.now(ZoneInfo(screen.pack.timezone)))
+
+    assert rows_of(await lines(client_for, worker_db, screen.w)) == [
+        "Page 3: replaced by a clearer copy, page 4.",
+        "Page 3: replaced by a clearer copy, page 4.",
+        f"Page 4: closed on {today} because the page was removed.",
+    ]
+
+
+async def test_each_half_of_a_split_clearer_copy_has_its_own_line(
+    client_for: ClientFor, worker_db: Database, screen: Screen, admin: psycopg.Connection
+) -> None:
+    screen.owe(3, "core", "period")
+    new = added_pages(screen, 4)[0]
+    replace_page_with(admin, screen.page(3), new)
+    halves = added_pages(screen, 5, 6, split_of=new)
+    at = read_page(screen, halves[0])
+
+    assert rows_of(await lines(client_for, worker_db, screen.w)) == [
+        "Page 3: replaced by a clearer copy, page 5-6.",
+        f"Page 5: it is dated in the period I had to read in full. Read on {at}.",
+        "Page 6: I have not read it yet.",
     ]
 
 
