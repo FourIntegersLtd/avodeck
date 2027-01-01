@@ -69,6 +69,7 @@ from app.core.http import CurrentScope, DbConn, IfMatch, etag, router, stale
 from app.core.jobs import BATCH_PRIORITY, INTERACTIVE_PRIORITY, RESUMABLE_PAUSES
 from app.core.storage import CaseFileStorage
 from app.features.pipeline import focus_job, missing, parser_calls, parsing, paths, received_date, repo, wiring
+from app.features.pipeline.page_states_routes import page_states_router
 from app.features.pipeline.schemas import (
     Appended,
     AppendRecords,
@@ -118,6 +119,7 @@ from app.features.pipeline.together import together
 log = logging.getLogger(__name__)
 
 pipeline_router = router(prefix="/v1/cases", tags=["pipeline"])
+pipeline_router.include_router(page_states_router)
 
 _REVIEW = {"confirm": ("confirmed", "page.duplicate_confirmed"), "undo": ("kept", "page.duplicate_undone")}
 

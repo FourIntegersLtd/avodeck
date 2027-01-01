@@ -821,6 +821,45 @@ order by max(t.finished_at);
 | request_draft | The email to the instructing party you opened and haven't yet said you sent, as you had it (encrypted); cleared when you say it was sent |
 | ready_told_at | When you were last told the bundle is ready, so the same pages are only announced once |
 
+### processing_revisions
+| Field | In plain words |
+|---|---|
+| number | 1, 2, 3… for each case, one more each time the computer changes a page, its facts or its unresolved parts |
+| hash | A fingerprint of the page states, fact versions and unresolved parts at that moment (for audit only) |
+| created_at | When |
+
+### page_stage_results
+| Field | In plain words |
+|---|---|
+| page_id | The page |
+| stage / stage_version | Which step of reading ran, and which version of it |
+| answer_ids | Which model answers it came from (ids only) |
+
+### page_regions
+| Field | In plain words |
+|---|---|
+| page_id | The page |
+| word_ids | The words on the page that may hold something no fact covers (ids only) |
+| reason | A short code for why it is left for you to check |
+| created_at / superseded_at | When it was found, and when a later reading settled it |
+
+### fact_possible_duplicates
+| Field | In plain words |
+|---|---|
+| fact_id / other_fact_id | Two facts that may be the same record |
+| resolved_at | When you said whether they are |
+
+### pages and facts (added by 0169 and 0170)
+| Field | In plain words |
+|---|---|
+| pages.state | How far the computer has got with the page: cut, words found, facts found, checked over, or could not be processed |
+| pages.state_reason / state_changed_at | Why it could not be processed (a code, seen by support), and when the state last changed |
+| cases.processing_state | How far the computer has got with the whole bundle (not the case's status) |
+| facts.occurrence_id / entry_anchor | Which line or row, and which entry, a fact came from (ids only) |
+| facts.field_word_ids / alternate_word_ids / conflict_word_ids | For each part of a fact, the words that show it, other words that show the same, and words that show something different (ids only) |
+| facts.answer_ids | Which model answers the fact came from |
+| facts.needs_resolution | What you must settle before the fact can be checked or cited: something missing, two readings that differ, a possible copy, or added after you read the page |
+
 ### pipeline_job_retries
 | Field | In plain words |
 |---|---|

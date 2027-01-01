@@ -89,6 +89,8 @@ The expert's choice to use focused review (decision 0039, amended): the case's o
 
 Reading an entry (`POST /cases/{case_id}/entries/{entry_id}/read`) is `page.read` and records each page of its span as read for the person, so a co-expert's or assistant's read counts for citing only where it does today (`counts_for_citing`, only the named expert's own reads).
 
+Page states (`GET /cases/{case_id}/page-states`) are `case.view_content`; the failure reason is not sent. A page's unresolved regions (`GET /cases/{case_id}/pages/{n}/regions`) use `page.read` behind the blind-read gate, exactly as its facts do. Only the worker moves a page's state and writes regions and stage results; the database refuses the API role.
+
 ## Checks the database repeats (rule 9, ADR 0013)
 
 Row-level security lets a person update a row; triggers then check each change against the action it is, for the person `app.person_id` names:

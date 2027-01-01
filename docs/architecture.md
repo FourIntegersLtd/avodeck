@@ -321,6 +321,12 @@ A bundle's pages and documents belong to the bundle, not to any one case (ADR 00
 | `instructing_party_requests` | Emails asking the instructing party for missing or clearer records, and when they were sent. | case_id, items, body_text, sent_via, sent_at, message_id, follow_up_on, quarantined_page_ids |
 | `pipeline_job_retries` | How many times a person has put one failed processing job back with "Try again" (at most 5 in its life). Numbers and ids only. | job_id, retries, created_at, updated_at |
 | `case_processing` | The expert's controls over reading the bundle: a request to stop at the next page, and the opt-in to read it again with a newer model. | case_id, cancel_requested_at, cancel_requested_by, reprocess_opted_at, reprocess_opted_by, request_draft (sealed; the opened, unconfirmed email of screen 08b), ready_told_at |
+| `processing_revisions` | ADR 0050: a numbered record of the case's processing each time the system changes a page's state, its facts or its regions. The number is what is compared; the hash is for audit. Append-only. | case_id, number, hash, created_at |
+| `page_stage_results` | ADR 0049: that a stage (a lane, the sweep) has run on a page, at which version, and the answers behind it. | bundle_id, page_id, stage, stage_version, answer_ids |
+| `page_regions` | ADR 0049 rule 3: parts of a page that look like facts and that no fact cites. Word ids and a reason code, never text. | bundle_id, page_id, word_ids[], reason, created_at, superseded_at |
+| `fact_possible_duplicates` | ADR 0049 rule 4: two facts that may be the same record, until the expert says. | case_id, fact_id, other_fact_id, resolved_at |
+
+**Progressive readiness (ADR 0050, migrations 0169, 0170 and 0173).** `pages` also has `state`, `state_reason` and `state_changed_at` (state-machines.md "Page"); `cases` has `processing_state`, internal progress that never replaces `status`; `facts` has `occurrence_id`, `entry_anchor`, `field_word_ids`, `alternate_word_ids`, `conflict_word_ids`, `answer_ids` (field names and word ids, never values) and `needs_resolution` (`incomplete`, `conflict`, `possible_duplicate`, `late`): a fact whose set is not empty cannot be verified or cited.
 
 ### 4.5 Understand
 
@@ -590,6 +596,8 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 | Method | Path | Does |
 |---|---|---|
 | GET | `/cases/{case_id}/bundle/summary` | Page counts by source, duplicates, unreadable count, missing items, gaps, provenance |
+| GET | `/cases/{case_id}/page-states` | ADR 0050: the processing revision number, a count for each page state and each page's number and state (never why a page failed) |
+| GET | `/cases/{case_id}/pages/{n}/regions` | ADR 0049: the parts of a page that no fact cites (word ids and a reason code). 423 until the person has read the page, as the facts route |
 | GET | `/cases/{case_id}/bundle/sorted` | Pages grouped by the pack's sources, then by the date printed on each page (never from facts); every page keeps its own number; quarantined pages left out |
 | GET | `/cases/{case_id}/duplicates` | Pairs to review; thumbnails via `/pages/{page_no}/thumbnail` |
 | PATCH | `/cases/{case_id}/pages/{page_id}/duplicate` | Confirm or undo "copy of page X" |

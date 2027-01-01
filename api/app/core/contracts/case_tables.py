@@ -124,6 +124,10 @@ CASE_TABLES: frozenset[str] = frozenset(
         "ai_request_slots",
         "focus_settings",
         "focus_case_choices",
+        "processing_revisions",
+        "page_stage_results",
+        "page_regions",
+        "fact_possible_duplicates",
     }
 )
 
@@ -142,6 +146,8 @@ BUNDLE_SCOPED_TABLES: frozenset[str] = frozenset(
         "document_parts",
         "document_scans",
         "exhibits",
+        "page_stage_results",
+        "page_regions",
     }
 )
 
@@ -238,7 +244,10 @@ PURGE_ORDER: tuple[str, ...] = (
     "page_reads",
     "transcript_views",
     "second_readings",
+    "fact_possible_duplicates",
     "facts",
+    "page_stage_results",  # P2s: page children, before their page; 0170, ordered by 9025
+    "page_regions",
     "ocr_words",
     "page_analysis",
     "page_embeddings",
@@ -266,6 +275,7 @@ PURGE_ORDER: tuple[str, ...] = (
     "instruction_versions",
     "documents",
     "instructing_party_requests",
+    "processing_revisions",
     "case_processing",
     "report_versions",
     "transcripts",

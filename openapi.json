@@ -14958,6 +14958,87 @@
         "title": "PageShortfall",
         "type": "object"
       },
+      "PageStateCounts": {
+        "properties": {
+          "checked": {
+            "default": 0,
+            "title": "Checked",
+            "type": "integer"
+          },
+          "cut": {
+            "default": 0,
+            "title": "Cut",
+            "type": "integer"
+          },
+          "extracted": {
+            "default": 0,
+            "title": "Extracted",
+            "type": "integer"
+          },
+          "failed": {
+            "default": 0,
+            "title": "Failed",
+            "type": "integer"
+          },
+          "words_available": {
+            "default": 0,
+            "title": "Words Available",
+            "type": "integer"
+          }
+        },
+        "title": "PageStateCounts",
+        "type": "object"
+      },
+      "PageStateItem": {
+        "properties": {
+          "page_no": {
+            "title": "Page No",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "cut",
+              "words_available",
+              "extracted",
+              "checked",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "page_no",
+          "state"
+        ],
+        "title": "PageStateItem",
+        "type": "object"
+      },
+      "PageStates": {
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/PageStateCounts"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/PageStateItem"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "counts",
+          "pages"
+        ],
+        "title": "PageStates",
+        "type": "object"
+      },
       "PageSummary": {
         "properties": {
           "duplicate_of_page_no": {
@@ -24480,6 +24561,57 @@
           "total"
         ],
         "title": "UnreadableQueue",
+        "type": "object"
+      },
+      "UnresolvedRegion": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "no_fact",
+              "unreadable",
+              "struck",
+              "not_asked",
+              "conflict",
+              "unresolved_after_escalation"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "word_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Word Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "word_ids",
+          "reason"
+        ],
+        "title": "UnresolvedRegion",
+        "type": "object"
+      },
+      "UnresolvedRegions": {
+        "properties": {
+          "regions": {
+            "items": {
+              "$ref": "#/components/schemas/UnresolvedRegion"
+            },
+            "title": "Regions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "regions"
+        ],
+        "title": "UnresolvedRegions",
         "type": "object"
       },
       "Upload": {
@@ -35920,6 +36052,59 @@
         ]
       }
     },
+    "/v1/cases/{case_id}/page-states": {
+      "get": {
+        "operationId": "page_states_v1_cases__case_id__page_states_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageStates"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Page States",
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
     "/v1/cases/{case_id}/pages": {
       "get": {
         "operationId": "list_pages_v1_cases__case_id__pages_get",
@@ -37155,6 +37340,68 @@
         "summary": "Mark Read",
         "tags": [
           "reader"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/pages/{page_no}/regions": {
+      "get": {
+        "operationId": "page_regions_v1_cases__case_id__pages__page_no__regions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_no",
+            "required": true,
+            "schema": {
+              "title": "Page No",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnresolvedRegions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Page Regions",
+        "tags": [
+          "pipeline"
         ]
       }
     },

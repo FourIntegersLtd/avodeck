@@ -2468,6 +2468,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/cases/{case_id}/page-states": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Page States */
+        get: operations["page_states_v1_cases__case_id__page_states_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cases/{case_id}/pages": {
         parameters: {
             query?: never;
@@ -2734,6 +2751,23 @@ export interface paths {
         put?: never;
         /** Mark Read */
         post: operations["mark_read_v1_cases__case_id__pages__page_no__read_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/pages/{page_no}/regions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Page Regions */
+        get: operations["page_regions_v1_cases__case_id__pages__page_no__regions_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -11638,6 +11672,52 @@ export interface components {
             /** Found */
             found: number;
         };
+        /** PageStateCounts */
+        PageStateCounts: {
+            /**
+             * Checked
+             * @default 0
+             */
+            checked: number;
+            /**
+             * Cut
+             * @default 0
+             */
+            cut: number;
+            /**
+             * Extracted
+             * @default 0
+             */
+            extracted: number;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+            /**
+             * Words Available
+             * @default 0
+             */
+            words_available: number;
+        };
+        /** PageStateItem */
+        PageStateItem: {
+            /** Page No */
+            page_no: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "cut" | "words_available" | "extracted" | "checked" | "failed";
+        };
+        /** PageStates */
+        PageStates: {
+            counts: components["schemas"]["PageStateCounts"];
+            /** Pages */
+            pages: components["schemas"]["PageStateItem"][];
+            /** Revision */
+            revision: number;
+        };
         /** PageSummary */
         PageSummary: {
             /** Duplicate Of Page No */
@@ -15169,6 +15249,26 @@ export interface components {
             pages: components["schemas"]["UnreadablePage"][];
             /** Total */
             total: number;
+        };
+        /** UnresolvedRegion */
+        UnresolvedRegion: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "no_fact" | "unreadable" | "struck" | "not_asked" | "conflict" | "unresolved_after_escalation";
+            /** Word Ids */
+            word_ids: string[];
+        };
+        /** UnresolvedRegions */
+        UnresolvedRegions: {
+            /** Regions */
+            regions: components["schemas"]["UnresolvedRegion"][];
         };
         /** Upload */
         Upload: {
@@ -22349,6 +22449,46 @@ export interface operations {
             };
         };
     };
+    page_states_v1_cases__case_id__page_states_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageStates"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     list_pages_v1_cases__case_id__pages_get: {
         parameters: {
             query?: {
@@ -23073,6 +23213,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReadOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    page_regions_v1_cases__case_id__pages__page_no__regions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+                page_no: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnresolvedRegions"];
                 };
             };
             /** @description Validation Error */
