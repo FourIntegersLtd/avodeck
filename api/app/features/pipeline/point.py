@@ -47,6 +47,8 @@ class PointResult:
     refused: int  # facts and fields refused
     struck: int  # facts and fields dropped for a crossed-out word
     codes: tuple[str, ...]  # why: distinct fixed codes, in order of first appearance
+    lost: int = 0  # offered facts refused whole, each once
+    hurt: tuple[bool, ...] = ()  # beside `facts`: whether a field of the fact was refused
 
 
 @cache
@@ -368,13 +370,18 @@ def read_page(
     where = {i: o for o in occurrences for i in o.word_ids}
     anchored = {str(f.get("record_anchor")) for f in answer.get("facts") or []}
     facts: list[PointedFact] = []
+    hurt: list[bool] = []
+    lost = 0
     for item in answer.get("facts") or []:
+        before = page.refused
         kind, entry, record = item.get("kind"), item.get("entry_anchor"), item.get("record_anchor")
         if kind not in kinds:
             page.refuse("unknown_kind")
+            lost += 1
             continue
         if record not in offered or entry not in offered:
             page.refuse("anchor_not_offered")
+            lost += 1
             continue
         fields: dict[str, FieldValue] = {}
         named: set[str] = set()
@@ -406,7 +413,9 @@ def read_page(
             value = page.value(ids)
         except _Refused as exc:
             page.refuse(exc.code)
+            lost += 1
             continue
+        hurt.append(page.refused > before)
         facts.append(
             PointedFact(
                 kind=kind,
@@ -420,4 +429,4 @@ def read_page(
                 incomplete=any(name not in fields for name in rules.mandatory_fields.get(kind, ())),
             )
         )
-    return PointResult(tuple(facts), page.refused, page.crossed_out, tuple(page.codes))
+    return PointResult(tuple(facts), page.refused, page.crossed_out, tuple(page.codes), lost, tuple(hurt))

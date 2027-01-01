@@ -74,8 +74,11 @@ endpoint (plan A4).
 
 Checks (each is a configurable threshold with a code default):
 
-- provenance rejections on the page above `LANE_MAX_REJECTED_SHARE` (default 0.2);
-- coverage below the floor in `coverage.py` (unchanged);
+- provenance rejections on the page above `LANE_MAX_REJECTED_SHARE` (default 0.2). The share counts each
+  fact the lane offered once if it was refused, lost a field to a refusal or is incomplete,
+  over all the facts it offered; no single refusal escalates;
+- coverage below the floor in `coverage.py` (unchanged). For the router, `no_facts` fails
+  only when entries cover less than half the countable words or a sweep region is open;
 - the sweep (rule 3) left candidates the lane's targeted question could not resolve, more
   than `LANE_MAX_UNRESOLVED_REGIONS` (default 3);
 - refusal of a page on which the sweep found candidate regions;

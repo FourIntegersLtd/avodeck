@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
 from app.core.config import LaneSettings
-from app.features.pipeline.coverage import LIGHT_REASONS
+from app.features.pipeline.coverage import LIGHT_REASONS, MIN_COVERAGE
 from app.features.pipeline.lane_types import RegionReason
 
 FIRST_LANE = 1
@@ -50,9 +50,10 @@ class LaneOutcome:
     """What one lane's answer for one page came to. Counts and codes only."""
 
     lane: int
-    facts_kept: int = 0
-    facts_refused: int = 0  # refused by the provenance check
+    facts_kept: int = 0  # facts the lane offered that nothing was wrong with
+    facts_refused: int = 0  # refused, missing a refused field, or incomplete: each offered fact once
     coverage_reason: str | None = None  # a code from `coverage.py`
+    entry_share: float = 0.0  # the share of the page's countable words inside an entry
     unresolved_regions: int = 0
     candidates: int = 0  # regions the sweep found on the page
     candidate_kinds: frozenset[str] = frozenset()
@@ -62,7 +63,6 @@ class LaneOutcome:
     schema_invalid: bool = False
     provider_failed: bool = False  # still failing after retries
     handwriting: bool = False
-    refused_value: bool = False  # any refusal code, an incomplete fact or a refused field
 
 
 @dataclass(frozen=True)
@@ -84,10 +84,13 @@ class Decision:
 
 def _checks(outcome: LaneOutcome, config: LaneSettings) -> list[Reason]:
     asked = outcome.facts_kept + outcome.facts_refused
+    # A page that was read and holds no fact is not a failure: its entries cover it and nothing is left open.
+    read_and_empty = (
+        outcome.coverage_reason == "no_facts" and outcome.entry_share >= MIN_COVERAGE and not outcome.unresolved_regions
+    )
     failed = {
-        "refused_value": outcome.refused_value,
         "rejected_share": asked > 0 and outcome.facts_refused / asked > config.max_rejected_share,
-        "coverage": outcome.coverage_reason is not None and outcome.coverage_reason not in LIGHT_REASONS,
+        "coverage": outcome.coverage_reason not in (None, *LIGHT_REASONS) and not read_and_empty,
         "refused_with_candidates": outcome.page_refused and outcome.candidates > 0,
         "truncated": outcome.truncated,
         "schema": outcome.schema_invalid,

@@ -66,7 +66,6 @@ NO_MODEL = "none"  # lane 0
 _INK = 160  # a grey level below this is a mark
 _MAX_STRAY_PIXELS = 20  # more marks than this outside the words and the page is not empty
 _BOX_PAD = 6
-_KEPT_ANYWAY = frozenset({"field_elsewhere"})  # a code for a field that is kept
 
 
 def look_at(
@@ -141,6 +140,7 @@ class _Page:
     report: list[dict[str, Any]] = field(default_factory=list)
     flags: dict[int, _Flags] = field(default_factory=dict)
     last_refused: int = 0
+    last_codes: tuple[str, ...] = ()  # why, beside `last_refused`
     stop: bool = False
     empty: bool = False  # lane 0
     held: bool = False  # already stored at this stage version: no model is asked
@@ -397,8 +397,12 @@ class _Run:
             identifiers=page.identifiers,
         )
         if page.named:
-            kept = (_without_names(f, page.named, self.rules) for f in result.facts)
-            result = replace(result, facts=tuple(f for f in kept if f is not None))
+            kept = [
+                (named, hurt)
+                for f, hurt in zip(result.facts, result.hurt, strict=True)
+                if (named := _without_names(f, page.named, self.rules)) is not None
+            ]
+            result = replace(result, facts=tuple(f for f, _ in kept), hurt=tuple(h for _, h in kept))
         return answer_id, result
 
     def add(self, page: _Page, facts: Sequence[PointedFact]) -> None:
@@ -434,14 +438,16 @@ class _Run:
         asked: tuple[Candidate, ...] = ()
         recovered = 0
         swept_ids: list[str] = []
-        codes: set[str] = set()
+        codes: dict[str, None] = {}
+        offered = faulted = 0  # the lane's facts, and those refused, short of a refused field, or incomplete
         entries: list[Any] | None = None
         if raw is not None:
             page.answers.append(page.loaded.masked.restore({**raw, "facts": []}))
             page.entries.append(self.entries(page, page.answers[-1]))
             entries = page.entries[-1][0]
             _, result = self.read(page, raw, lane)
-            codes |= set(result.codes) - _KEPT_ANYWAY
+            codes.update(dict.fromkeys(result.codes))
+            offered, faulted = len(raw.get("facts") or []), _faulted(result)
             self.add(page, result.facts)
             raised = sweep.candidates(page.words, page.found, page.facts, self.pack, self.rules)
             if lane == lanes.PICTURE_LANE:  # it takes only a picture: no text question is put to it
@@ -458,7 +464,8 @@ class _Run:
                 held = len(page.facts)
                 if answer.pointed:
                     answer_id, swept = self.read(page, self.pointed_page(page, answer), lane)
-                    codes |= set(swept.codes) - _KEPT_ANYWAY
+                    codes.update(dict.fromkeys(swept.codes))
+                    offered, faulted = offered + len(answer.pointed), faulted + _faulted(swept)
                     swept_ids = [answer_id] if swept.facts else []
                     self.add(page, swept.facts)
                 recovered = len(page.facts) - held
@@ -469,17 +476,19 @@ class _Run:
         open_regions = [r for r in left if r.reason != "no_fact"]
         page.asked.append((asked, left))
         if result:  # a lane with no answer leaves what the last one refused
-            page.last_refused = result.refused
+            page.last_refused, page.last_codes = result.refused, tuple(codes)
         kept = [{"word_ids": f.word_ids} for f in page.facts]
         outcome = lanes.LaneOutcome(
             lane=lane,
-            facts_kept=len(result.facts) if result else 0,
-            facts_refused=result.refused if result else 0,
-            refused_value=bool(codes) or bool(result and any(f.incomplete for f in result.facts)),
+            facts_kept=offered - faulted,
+            facts_refused=faulted,
             coverage_reason=(
                 coverage.reason_for(ordered=page.loaded.ordered, struck=page.loaded.struck, kept=kept, entries=entries)
                 if result
                 else None
+            ),
+            entry_share=coverage.entry_coverage(
+                ordered=page.loaded.ordered, struck=page.loaded.struck, entries=entries or []
             ),
             unresolved_regions=len(open_regions),
             candidates=len(raised),
@@ -807,7 +816,7 @@ class _Run:
             availability_evidence=extract.sort_evidence(output, ordered, struck, self.pack),
             entries=entries,
             entries_rejected=rejected,
-            refusal_codes=None,
+            refusal_codes=list(page.last_codes) if answered else None,
             crypto=self.services.crypto,
         )
         await repo.add_possible_duplicates(conn, self.ctx.case_id, [(ids[a], ids[b]) for a, b in pairs])
@@ -1013,6 +1022,10 @@ def _of_this_reading(old: repo.HeldFact, texts: Mapping[str, str]) -> bool:
         for name, value in old.fields.items()
         if isinstance(value, str)
     )
+
+
+def _faulted(result: point.PointResult) -> int:
+    return result.lost + sum(hurt or fact.incomplete for fact, hurt in zip(result.facts, result.hurt, strict=True))
 
 
 def _without_names(fact: PointedFact, named: frozenset[str], rules: Any) -> PointedFact | None:
