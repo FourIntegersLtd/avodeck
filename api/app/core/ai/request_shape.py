@@ -18,6 +18,7 @@ from app.core.ai.bedrock import ModelRequest, ModelRequestRefused, ModelUnavaila
 ANSWER_RULE = "Give your answer by calling the {tool} tool, and in no other way."
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+_EFFORTS_4_6 = ("low", "medium", "high", "max")
 
 
 class UnknownModel(ModelUnavailable):
@@ -33,26 +34,27 @@ class _Family:
     off: str | None  # the `thinking.type` that turns thinking off; None: it cannot be turned off
     temperature: bool = False  # takes a temperature
     forced_tool: bool = True  # may be forced to call a tool while not thinking
-    effort: bool = True  # takes adaptive thinking with an effort
+    efforts: tuple[str, ...] = EFFORTS  # the efforts adaptive thinking takes; none: it takes no effort
 
 
 # `sonnet-5` is sent as it was before this table: temperature and all.
 _FAMILIES = {
-    "haiku-4-5": _Family("disabled", temperature=True, effort=False),
+    "haiku-4-5": _Family("disabled", temperature=True, efforts=()),
     "haiku-5-5": _Family("disabled"),
-    "sonnet-4-6": _Family("disabled", temperature=True),
+    "sonnet-4-6": _Family("disabled", temperature=True, efforts=_EFFORTS_4_6),
     "sonnet-5": _Family("disabled", temperature=True),
     "sonnet-5-5": _Family("between_tools", forced_tool=False),
     "sonnet-5-6": _Family(None, forced_tool=False),
-    "opus-4-6": _Family("disabled", temperature=True),
+    "opus-4-6": _Family("disabled", temperature=True, efforts=_EFFORTS_4_6),
     "opus-4-7": _Family("disabled"),
     "opus-4-8": _Family("disabled"),
     "opus-5": _Family("disabled"),
     "opus-5-5": _Family(None, forced_tool=False),
     "opus-5-6": _Family(None, forced_tool=False),
 }
-# A one-digit minor version only: the digits of a release date are not one.
-_ID = re.compile(r"anthropic\.claude-([a-z]+)-(\d)(?:-(\d))?(?=$|[-:])")
+# One-digit version numbers only, and no further number but a release date (eight digits): `sonnet-5-10` is no
+# known family, not `sonnet-5`.
+_ID = re.compile(r"anthropic\.claude-([a-z]+)-(\d)(?:-(\d))?(?!-\d{1,7}(?!\d))(?=$|[-:])")
 
 
 @dataclass(frozen=True)
@@ -78,7 +80,7 @@ def request_shape(
     if family is None:
         raise UnknownModel("unknown model family: not sent")
     thinks = request.thinking != "off"
-    if thinks and (request.thinking not in EFFORTS or not family.effort):
+    if thinks and request.thinking not in family.efforts:
         raise ShapeNotSupported("thinking value not supported by this model")
     # A model that cannot turn thinking off is asked for as little as it will do.
     effort = request.thinking if thinks else "low" if family.off is None else None
