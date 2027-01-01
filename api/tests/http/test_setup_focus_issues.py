@@ -466,8 +466,8 @@ async def test_confirming_an_edited_issue_changes_nothing(
 async def test_a_word_two_topics_share_is_filed_under_the_topic_of_the_current_wording(
     client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
 ) -> None:
-    """The word is stored once, under the first topic that brought it. The version records the topic the issue's
-    wording brings it in under now."""
+    """The word is stored once for each topic that brings it. The version records the topic the issue's wording
+    brings it in under now."""
     topics = {t["key"]: t for t in LAUNCH.raw("specialty", "focus_topics.yaml")["topics"]}
     first, second = topics["sepsis"], topics["child_fever_illness"]
     shared = {w.lower() for w in _words(first)} & {w.lower() for w in _words(second)}
@@ -477,9 +477,11 @@ async def test_a_word_two_topics_share_is_filed_under_the_topic_of_the_current_w
     both = f"Whether {first['triggers'][0]} or {second['triggers'][0]} was seen"
     made = (await client.post(url(world, "focus/issues"), json={"text": both})).json()
     stored = admin.execute(
-        "select pack_topic_key from app.focus_terms where issue_id = %s and lower(term) = %s", (made["id"], word)
-    ).fetchone()
-    assert stored == ("sepsis",)
+        "select pack_topic_key from app.focus_terms where issue_id = %s and lower(term) = %s"
+        " order by pack_topic_key",
+        (made["id"], word),
+    ).fetchall()
+    assert stored == [("child_fever_illness",), ("sepsis",)]
     got = await client.get(url(world, "focus"))
     version = next(i for i in got.json()["issues"] if i["id"] == made["id"])["version"]
     only_second = f"Whether {second['triggers'][0]} was seen"
