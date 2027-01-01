@@ -95,3 +95,31 @@ async def test_rows_asked_for_in_another_shape_are_not_mixed_up() -> None:
             await cur.execute("select a", ())
             assert await cur.fetchall() == [{"n": 2, "s": "a"}, {"n": 2, "s": "b"}]
     assert len(database.ran) == 2 and database.factories == [dict_row]
+
+
+async def test_a_read_that_starts_with_its_tables_is_remembered_and_forgets_nothing() -> None:
+    database, conn = once()
+    await conn.execute("select a", ())
+    for _ in range(2):  # `updated_at` is a column, not a change
+        await conn.execute("with links as (select updated_at from t) select * from links", ())
+    await conn.execute("select a", ())
+    assert len(database.ran) == 2
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "with x as (insert into t values (1) returning a) select * from x",
+        "with x as (UPDATE t set a = 1 returning a) select * from x",
+        "with x as (delete\nfrom t returning a) select * from x",
+        "with x as (select 1) merge into t using x on true when matched then do nothing",
+        "with x as (select a from t for update) select * from x",
+    ],
+)
+async def test_a_statement_that_may_change_or_lock_goes_through_and_forgets(query: str) -> None:
+    database, conn = once()
+    await conn.execute("select a", ())
+    await conn.execute(query, ())
+    await conn.execute(query, ())
+    await conn.execute("select a", ())
+    assert len(database.ran) == 4
