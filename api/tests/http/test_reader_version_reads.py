@@ -89,7 +89,7 @@ def supersede(admin: psycopg.Connection, w: dict[str, Any], n: int) -> uuid.UUID
         (w["case"], w["pages"][n]),
     ).fetchone()
     assert row is not None
-    return row[0]
+    return uuid.UUID(str(row[0]))
 
 
 async def read(client: httpx.AsyncClient, w: dict[str, Any], n: int, version: object) -> httpx.Response:

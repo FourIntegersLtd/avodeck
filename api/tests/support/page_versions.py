@@ -20,7 +20,7 @@ def version_page(admin: psycopg.Connection, case: uuid.UUID, page: uuid.UUID) ->
             (case, page, f"zz:{uuid.uuid4()}"),
         ).fetchone()
     assert row is not None
-    return row[0]
+    return uuid.UUID(str(row[0]))
 
 
 def page_of(admin: psycopg.Connection, case: uuid.UUID, page_no: int) -> uuid.UUID:
@@ -30,7 +30,7 @@ def page_of(admin: psycopg.Connection, case: uuid.UUID, page_no: int) -> uuid.UU
         (case, page_no),
     ).fetchone()
     assert row is not None
-    return row[0]
+    return uuid.UUID(str(row[0]))
 
 
 def shown(admin: psycopg.Connection, case: uuid.UUID, page_no: int, person: uuid.UUID) -> str:

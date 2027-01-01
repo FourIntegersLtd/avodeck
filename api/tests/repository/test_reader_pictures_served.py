@@ -50,7 +50,7 @@ def supersede(admin: psycopg.Connection, w: dict[str, Any], version: uuid.UUID) 
 def chain_ok(admin: psycopg.Connection, case: uuid.UUID) -> bool:
     row = admin.execute("select app.page_reads_chain_ok(%s)", (case,)).fetchone()
     assert row is not None
-    return row[0]
+    return bool(row[0])
 
 
 async def serve(api_db: Database, w: dict[str, Any], person: uuid.UUID, version: uuid.UUID) -> None:
