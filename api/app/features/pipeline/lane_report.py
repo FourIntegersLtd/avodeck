@@ -1,5 +1,6 @@
-"""The figures the evaluation reads from the stored lane reports (`page_stage_results.report`, decision 0049
-rule 3 and audit B9). Pure: counts only. A page that failed is counted and left out of every average.
+"""The figures the evaluation reads from the stored lane reports (the lane columns of `page_stage_results`,
+decision 0049 rule 3 and audit B9). Pure: counts only. A page that failed is counted and left out of every average.
+Nothing in the app calls `summarise`: the evaluation does (work package P1h).
 
 A page's report is `{"failed", "lane_reached", "lanes": [{"lane", "action", "reasons", "groups", "facts", "added",
 "regions_raised", "regions_open", "sweep_recovered", "sweep_answer_ids", "flagged"}]}`; `from_rows` builds it from
@@ -16,6 +17,7 @@ from typing import Any
 _GROUPS = {"check_failure": ("check_failure",), "qa_risk": ("qa", "risk"), "sweep": ("sweep",)}
 
 
+_NO_ANSWER = {"provider_error", "schema", "truncated"}
 _LANE = (
     "lane",
     "action",
@@ -32,6 +34,8 @@ _LANE = (
 def from_rows(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """One report for each page row (`extract`, `extract_failed`) of `page_stage_results`, in the rows' order, with
     the lane rows of the same page and stage version. The enum arrays may be read as `text[]`."""
+    read = {(r["page_id"], r["stage_version"]) for r in rows if r["lane"] is None and not r["failed"]}
+    rows = [r for r in rows if not (r["stage"].endswith("_failed") and (r["page_id"], r["stage_version"]) in read)]
     lanes: dict[tuple[Any, int, bool], list[Mapping[str, Any]]] = {}
     for row in rows:
         if row["lane"] is not None:
@@ -64,10 +68,10 @@ def summarise(reports: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     sweep: Counter[str] = Counter()
     sampled = with_more = 0
     first = [r["lanes"][0] for r in done if r["lanes"]]
-    if done:
-        rates["first_pass"] = sum(1 for lane in first if not lane["groups"]) / len(done)
+    if first:  # over the pages a model lane read: not those lane 0 set aside or that were never read
+        rates["first_pass"] = sum(1 for lane in first if not lane["groups"]) / len(first)
         for name, groups in _GROUPS.items():
-            rates[name] = sum(1 for lane in first if set(groups) & set(lane["groups"])) / len(done)
+            rates[name] = sum(1 for lane in first if set(groups) & set(lane["groups"])) / len(first)
     for report in done:
         lanes = report["lanes"]
         for lane in lanes:
@@ -76,7 +80,12 @@ def summarise(reports: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             sweep["recovered"] += lane["sweep_recovered"]
         if lanes:
             sweep["open"] += lanes[-1]["regions_open"]
-        if len(lanes) > 1 and "qa" in lanes[0]["groups"] and "check_failure" not in lanes[0]["groups"]:
+        if (
+            len(lanes) > 1
+            and "qa" in lanes[0]["groups"]
+            and "check_failure" not in lanes[0]["groups"]
+            and not _NO_ANSWER & set(lanes[1].get("reasons") or ())  # a failed second look says nothing either way
+        ):
             sampled += 1  # the blind sample is drawn from pages that passed: router recall is read from these
             with_more += lanes[1]["added"] > 0
     return {

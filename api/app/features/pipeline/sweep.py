@@ -204,11 +204,14 @@ def _prescription_like(words: Sequence[PageWord], segment: _Segment, dated: set[
     ]
 
 
+def marked_heading(texts: Sequence[str]) -> bool:
+    """A heading by its colon or its capitals (three letters at least: "OE" is not one)."""
+    letters = [c for text in texts for c in text if c.isalpha()]
+    return texts[-1].endswith(":") or (len(letters) >= 3 and all(c.isupper() for c in letters))
+
+
 def _is_marked_heading(words: Sequence[PageWord], segment: _Segment) -> bool:
-    """A heading by its colon or its capitals."""
-    said = [words[i].text for i in segment.at]
-    letters = [c for text in said for c in text if c.isalpha()]
-    return said[-1].endswith(":") or (len(letters) >= 3 and all(c.isupper() for c in letters))
+    return marked_heading([words[i].text for i in segment.at])
 
 
 def _is_heading(words: Sequence[PageWord], segment: _Segment) -> bool:

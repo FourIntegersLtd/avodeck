@@ -159,16 +159,21 @@ def _masked_runs(words: Sequence[PageWord], sent: str) -> tuple[dict[str, tuple[
     return runs, hidden
 
 
-def _identified(words: Sequence[PageWord], identifiers: Sequence[pii.Span]) -> set[str]:
-    """The words under an identifier that is not a name, by its place in `extract.plain_text`."""
+def covered(words: Sequence[PageWord], spans: Sequence[pii.Span]) -> set[str]:
+    """The words a span covers, by its place in `extract.plain_text`."""
     found: set[str] = set()
     start = 0
     for word in words:
         end = start + len(" ".join(word.text.split()))
-        if any(s.kind != pii.NAME and s.start < end and s.end > start for s in identifiers):
+        if any(s.start < end and s.end > start for s in spans):
             found.add(word.word_id)
         start = end + 1
     return found
+
+
+def joined(texts: Mapping[str, str], ids: Sequence[str]) -> str:
+    """The words' text as one value."""
+    return " ".join(" ".join(provenance.without_ignorable(texts[i]).split()) for i in ids)
 
 
 class _Refused(Exception):
@@ -205,7 +210,7 @@ class _Page:
         self.runs, self.hidden = _masked_runs(words, sent or "")
         if sent is not None and not unmarked(sent):  # nothing is known to have been shown
             self.hidden.update(w.word_id for w in words)
-        self.hidden |= _identified(words, identifiers)
+        self.hidden |= covered(words, [s for s in identifiers if s.kind != pii.NAME])
         self.words = {w.word_id: w.text for w in words}
         self.order = {w.word_id: n for n, w in enumerate(words)}
         self.struck = {w.word_id for w in words if w.struck}
@@ -234,7 +239,7 @@ class _Page:
         return whole
 
     def text(self, ids: Sequence[str]) -> str:
-        return " ".join(" ".join(provenance.without_ignorable(self.words[i]).split()) for i in ids)
+        return joined(self.words, ids)
 
     def field(self, kind: str, kind_type: str, item: Mapping[str, Any]) -> FieldValue | None:
         """The field the cited words support, or None when it is refused or crossed out."""

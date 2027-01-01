@@ -38,7 +38,7 @@ import uuid
 import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -1103,6 +1103,9 @@ class _LoadedPage:
     subject: str
     masked: masked.Masked  # what was hidden from the model, to read its answer back
     read_failure: str | None = None  # why the page has no words: `ocr_failed`, or `altered` (PV-07, PV-10)
+    stripped: str = ""  # `plain_text` with identifiers stripped
+    header: str = ""  # what `text` puts before the page's own words: the page before's, stripped
+    spans: list[pii.Span] = field(default_factory=list)  # the identifiers in `plain_text`
 
 
 async def _load_page(
@@ -1146,10 +1149,14 @@ async def _load_page(
     text = extract.page_text(ordered, stripped.text) if ordered else ""
     found = pii.spans(plain, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
     hidden = masked.Masked(ordered, text, found)
+    own = len(text)
     if header:
         cap = pii.strip(header, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
         text = extract.with_header(text, cap.text)
-    return _LoadedPage(stored, size, texts, ordered, struck, text, page_subject(ordered), hidden, failure)
+    return _LoadedPage(
+        stored, size, texts, ordered, struck, text, page_subject(ordered), hidden, failure,
+        stripped.text, text[: len(text) - own], list(found),
+    )  # fmt: skip
 
 
 def _different_facts(kept: Sequence[Mapping[str, Any]]) -> int:

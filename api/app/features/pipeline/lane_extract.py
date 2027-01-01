@@ -8,16 +8,13 @@ and word ids only (rule 6)."""
 
 from __future__ import annotations
 
-import asyncio
 import io
 import json
 import logging
-import time
 import uuid
 from collections.abc import Mapping, Sequence
-from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
-from datetime import UTC, date, datetime
+from datetime import date
 from typing import Any
 
 from PIL import Image, ImageDraw
@@ -25,7 +22,7 @@ from PIL import Image, ImageDraw
 from app.core.ai import mask, pii, provenance
 from app.core.ai.answers import page_subject
 from app.core.ai.bedrock import ModelRequestRefused
-from app.core.ai.kit import InvalidOutput, OutputTruncated, UsageEvent
+from app.core.ai.kit import InvalidOutput, OutputTruncated
 from app.core.ai.ocr import OcrWord
 from app.core.contracts import page_states
 from app.core.errors import ProcessingPaused
@@ -45,7 +42,6 @@ from app.features.pipeline import (
     point,
     repo,
     service,
-    stage_timings,
     steplog,
     sweep,
     sweep_ask,
@@ -66,7 +62,6 @@ logger = logging.getLogger(__name__)
 STAGE = "extract"
 FAILED_STAGE = "extract_failed"
 STAGE_VERSION = 1  # a new one reads the page again beside what is held
-PAGE_OUTPUT_TOKENS = 1000  # what one page's answer averages (`extract.MAX_PAGES_PER_CALL`)
 NO_MODEL = "none"  # lane 0
 _INK = 160  # a grey level below this is a mark
 _MAX_STRAY_PIXELS = 20  # more marks than this outside the words and the page is not empty
@@ -134,9 +129,13 @@ class _Page:
     header: str
     identifiers: list[pii.Span]
     handwriting: bool
+    named: frozenset[str] = frozenset()  # the words that print a name of the case
     facts: tuple[PointedFact, ...] = ()
     duplicates: tuple[tuple[int, int], ...] = ()
     answers: list[dict[str, Any]] = field(default_factory=list)  # each lane's answer, names put back, facts left out
+    entries: list[tuple[list[Any], int]] = field(
+        default_factory=list
+    )  # beside `answers`: its entries, and how many refused
     asked: list[tuple[tuple[Candidate, ...], tuple[UnresolvedRegion, ...]]] = field(default_factory=list)
     models: dict[str, str] = field(default_factory=dict)  # answer id -> model id
     report: list[dict[str, Any]] = field(default_factory=list)
@@ -163,43 +162,6 @@ class _Page:
         return self.flags.setdefault(lane, _Flags())
 
 
-# --- usage, for the lane's stage timing ---------------------------------------------------------------
-
-_USAGE: ContextVar[list[UsageEvent] | None] = ContextVar("pipeline_lane_usage", default=None)
-
-
-def _count_usage(event: UsageEvent) -> None:
-    held = _USAGE.get()
-    if held is not None:
-        held.append(event)
-
-
-async def _timed(ctx: JobContext, stage: str, pages: int, work: Any) -> Any:
-    calls: list[UsageEvent] = []
-    token = _USAGE.set(calls)
-    started, clock, outcome = datetime.now(UTC), time.monotonic(), "failed"
-    try:
-        result = await work
-        outcome = "ok"
-        return result
-    except ProcessingPaused:
-        outcome = "paused"
-        raise
-    except asyncio.CancelledError:
-        outcome = "cancelled"
-        raise
-    finally:
-        _USAGE.reset(token)
-        await stage_timings.write(
-            ctx,
-            stage_timings.Timing(
-                ctx.case_id, ctx.job_id, stage, ctx.attempt, pages, int((time.monotonic() - clock) * 1000), None,
-                len(calls), sum(c.input_tokens for c in calls), sum(c.output_tokens for c in calls), outcome,
-                started, datetime.now(UTC),
-            ),
-        )  # fmt: skip
-
-
 # --- the run ------------------------------------------------------------------------------------------
 
 
@@ -217,14 +179,14 @@ class _Run:
         self.config = self.kit.settings.lanes
         self.rules = lane_rules.adapt(pack.extraction_rules())
         self.calls = service._shared(service._sort_calls, self.kit, self.kit.primary_limits.concurrency)
-        if _count_usage not in self.kit.usage_hooks:
-            self.kit.usage_hooks.append(_count_usage)
+        steplog.tap_usage(self.kit)
+        self.openings: dict[uuid.UUID, tuple[int, str, bool]] = {}  # page -> number, first anchor, is a heading
 
     def size_of(self, lane: int) -> int:
         """Whole pages in one call, within the lane's output allowance."""
         limits = self.kit.primary_limits
         size = extract.pages_per_call(self.kit.settings.extraction_batch_size, limits.pages_per_call)
-        return max(1, min(size, int(self.config.lanes[lane].max_tokens_batch) // PAGE_OUTPUT_TOKENS))
+        return max(1, min(size, int(self.config.lanes[lane].max_tokens_batch) // extract.PAGE_OUTPUT_TOKENS))
 
     async def load(self, page_id: uuid.UUID, page_no: int) -> _Page:
         loaded = await service._load_page(self.ctx, self.services, self.pack, self.who, page_id)
@@ -236,23 +198,21 @@ class _Run:
             )
             for w in loaded.stored
         ]
-        plain = extract.plain_text(loaded.ordered)
-        names, born = self.who.names, self.who.dates_of_birth
-        stripped = pii.strip(plain, pack=self.pack, names=names, dates_of_birth=born).text
         segments = occurrences.segment(found, self.rules.clause_splitters)
-        bare = extract.page_text(loaded.ordered, stripped) if found else ""
         handwritten = sum(w.handwritten for w in found)
+        names = [s for s in loaded.spans if s.kind == pii.NAME]
         return _Page(
             page_id,
             page_no,
             loaded,
             found,
             segments,
-            sent=point.page_text(loaded.ordered, stripped, segments) if found else "",
-            plain=bare,
-            header=loaded.text[: len(loaded.text) - len(bare)],
-            identifiers=list(pii.spans(plain, pack=self.pack, names=names, dates_of_birth=born)),
+            sent=point.page_text(loaded.ordered, loaded.stripped, segments) if found else "",
+            plain=extract.page_text(loaded.ordered, loaded.stripped) if found else "",
+            header=loaded.header if found else loaded.text,
+            identifiers=loaded.spans,
             handwriting=bool(found) and handwritten / len(found) >= words.HANDWRITTEN_SHARE,
+            named=frozenset(point.covered(found, names)),
         )
 
     async def picture(self, page: _Page) -> bytes | None:
@@ -300,8 +260,11 @@ class _Run:
         task = point.task_for(self.pack, max_tokens, self.rules, handwriting=handwriting)
         return replace(task, model=f"lane{lane}")
 
-    async def ask_pages(self, lane: int, pages: Sequence[_Page], usage: Any) -> dict[int, Mapping[str, Any]]:
-        """The lane's answer for each page that got one. A cut-off group splits; why a lone page got none is kept."""
+    async def ask_pages(
+        self, lane: int, pages: Sequence[_Page], usage: Any, answered: dict[int, Mapping[str, Any]]
+    ) -> dict[int, Mapping[str, Any]]:
+        """The lane's answer for each page that got one. A cut-off group splits; why a lone page got none is kept.
+        Each answer is also put in `answered` as it arrives, so it is not lost when a later ask pauses."""
         by_no = {p.page_no: p for p in pages}
         config = self.config.lanes[lane]
 
@@ -317,11 +280,14 @@ class _Run:
             lone = part[0].flag(lane) if len(part) == 1 else None
             try:
                 try:
-                    return await self.send(self.page_task(lane, part, config.max_tokens_batch), text, subject)
+                    output = await self.send(self.page_task(lane, part, config.max_tokens_batch), text, subject)
                 except OutputTruncated:
                     if lone is None or config.max_tokens_retry <= config.max_tokens_batch:
                         raise
-                    return await self.send(self.page_task(lane, part, config.max_tokens_retry), text, subject)
+                    output = await self.send(self.page_task(lane, part, config.max_tokens_retry), text, subject)
+                for no in extract.pages_of(output).keys() & {p.page_no for p in part}:
+                    by_no[no].flags.pop(lane, None)  # an earlier ask of it that failed no longer counts
+                return output
             except OutputTruncated:
                 if lone is not None:
                     lone.truncated = True
@@ -344,7 +310,7 @@ class _Run:
         group = [(p.page_id, p.page_no) for p in pages]
         found: dict[int, Mapping[str, Any]] = {}
         for i in range(0, len(group), size):
-            found.update(await asking.answer_group(group[i : i + size], ask, lambda page, answer: False))
+            found.update(await asking.answer_group(group[i : i + size], ask, lambda page, answer: False, answered))
         return found
 
     async def ask_picture(self, lane: int, page: _Page) -> Mapping[str, Any] | None:
@@ -408,10 +374,10 @@ class _Run:
 
     # --- reading an answer --------------------------------------------------------------------------
 
-    def read(self, page: _Page, answer: Mapping[str, Any], lane: int) -> point.PointResult:
+    def read(self, page: _Page, answer: Mapping[str, Any], lane: int) -> tuple[str, point.PointResult]:
         answer_id = str(uuid.uuid4())
         page.models[answer_id] = self.config.lanes[lane].model_id
-        return point.read_page(
+        result = point.read_page(
             answer,
             page.words,
             page.found,
@@ -422,6 +388,10 @@ class _Run:
             sent=page.sent,
             identifiers=page.identifiers,
         )
+        if page.named:
+            kept = (_without_names(f, page.named, self.rules) for f in result.facts)
+            result = replace(result, facts=tuple(f for f in kept if f is not None))
+        return answer_id, result
 
     def add(self, page: _Page, facts: Sequence[PointedFact]) -> None:
         merged = merge.merge_page([page.facts, facts], self.rules, page.order)
@@ -459,20 +429,23 @@ class _Run:
         entries: list[Any] | None = None
         if raw is not None:
             page.answers.append(page.loaded.masked.restore({**raw, "facts": []}))
-            entries, _ = self.entries(page, page.answers[-1])
-            result = self.read(page, raw, lane)
+            page.entries.append(self.entries(page, page.answers[-1]))
+            entries = page.entries[-1][0]
+            _, result = self.read(page, raw, lane)
             codes |= set(result.codes) - _KEPT_ANYWAY
             self.add(page, result.facts)
             raised = sweep.candidates(page.words, page.found, page.facts, self.pack, self.rules)
             if lane == lanes.PICTURE_LANE:  # it takes only a picture: no text question is put to it
                 left = tuple(UnresolvedRegion(c.word_ids, "not_asked") for c in raised)
             elif raised:
-                answer = await _timed(self.ctx, "sweep", 1, self.ask_regions(lane, page, raised))
+                async with steplog.timed_step(self.ctx, "sweep") as step:
+                    step.batch_pages = 1
+                    answer = await self.ask_regions(lane, page, raised)
                 held = len(page.facts)
                 if answer.pointed:
-                    swept = self.read(page, self.pointed_page(page, answer), lane)
+                    answer_id, swept = self.read(page, self.pointed_page(page, answer), lane)
                     codes |= set(swept.codes) - _KEPT_ANYWAY
-                    swept_ids = [i for f in swept.facts for i in f.answer_ids][:1]
+                    swept_ids = [answer_id] if swept.facts else []
                     self.add(page, swept.facts)
                 recovered = len(page.facts) - held
                 left = sweep_ask.still_open(raised, answer, page.words, page.found, page.facts, self.pack, self.rules)
@@ -480,7 +453,8 @@ class _Run:
             raised = sweep.candidates(page.words, page.found, page.facts, self.pack, self.rules)
         open_regions = [r for r in left if r.reason != "no_fact"]
         page.asked.append((raised if raw is not None else (), left))
-        page.last_refused = result.refused if result else 0
+        if result:  # a lane with no answer leaves what the last one refused
+            page.last_refused = result.refused
         kept = [{"word_ids": f.word_ids} for f in page.facts]
         outcome = lanes.LaneOutcome(
             lane=lane,
@@ -570,33 +544,61 @@ class _Run:
 
     # --- storing ------------------------------------------------------------------------------------
 
-    def continued(self, page: _Page, before: Sequence[repo.HeldFact]) -> tuple[PointedFact, ...]:
-        """A fact carried over a page break takes that entry's anchor, only when there is one single link."""
-        if not before or not page.found:
-            return page.facts
-
-        def number(anchor: str) -> int:
-            return int(anchor.rsplit("w", 1)[-1])
-
-        last = max((f.entry_anchor or "" for f in before), key=number)
-        previous = [_held_as_pointed(f) for f in before if f.entry_anchor == last]
+    def opening(self, page: _Page) -> tuple[str, bool] | None:
+        """The page's first anchor, and whether it reads as a heading (a date, a colon or capitals)."""
+        if not page.found:
+            return None
         first = page.found[0]
         opening = [(w.word_id, w.text) for w in page.words if w.word_id in first.word_ids]
         texts = [t for _, t in opening]
-        letters = [c for t in texts for c in t if c.isalpha()]
         heading = bool(
-            dates.find(opening, self.pack)
-            or dates.month_dates(texts, self.pack)
-            or texts[-1].endswith(":")
-            or (letters and all(c.isupper() for c in letters))
+            dates.find(opening, self.pack) or dates.month_dates(texts, self.pack) or sweep.marked_heading(texts)
         )
-        top = [i for i, f in enumerate(page.facts) if f.entry_anchor == first.occurrence_id]
-        links = merge.continues(previous, [replace(page.facts[i], entry_anchor=last) for i in top], heading)
-        facts = list(page.facts)
-        for j, i in enumerate(top):
-            if sum(1 for _, after in links if after == j) == 1:
-                facts[i] = replace(facts[i], entry_anchor=last)
-        return tuple(facts)
+        return first.occurrence_id, heading
+
+    async def link(self) -> None:
+        """A fact carried over a page break takes that entry's anchor, only when there is one single link. Done once
+        every group has finished, over the pages stored and the ones that follow them, in page order, so which page was
+        read first makes no difference. Only suggested facts change."""
+        if not self.openings:
+            return
+        async with self.ctx.transaction() as conn:
+            following = await repo.following_anchored_pages(conn, list(self.openings))
+        for page_id, page_no in following:
+            if page_id not in self.openings:
+                later = await self.load(page_id, page_no)
+                if found := self.opening(later):
+                    self.openings[page_id] = (page_no, *found)
+        async with self.ctx.transaction() as conn:
+            await page_states.lock_bundle_revisions(conn)
+            changed = False
+            for page_id, (_, first, heading) in sorted(self.openings.items(), key=lambda item: item[1][0]):
+                if self.scope is not None and not await service._may_write(conn, self.scope, page_id):
+                    continue
+                before = await repo.previous_page_facts(conn, self.ctx.case_id, page_id)
+                if not before:
+                    continue
+                anchors = [f.entry_anchor or "" for f in before]
+                last = max(anchors, key=lambda anchor: int(anchor.rsplit("w", 1)[-1].lstrip("e")))
+                previous = [_held_as_pointed(f) for f in before if f.entry_anchor == last]
+                top = [
+                    (fact_id, fact)
+                    for fact_id, fact in await repo.anchored_facts(conn, self.ctx.case_id, page_id)
+                    if fact.entry_anchor == first and first != last
+                ]
+                links = merge.continues(
+                    previous, [replace(_held_as_pointed(f), entry_anchor=last) for _, f in top], heading
+                )
+                single = [
+                    fact_id
+                    for j, (fact_id, fact) in enumerate(top)
+                    if fact.status == "suggested" and sum(1 for _, after in links if after == j) == 1
+                ]
+                if single:
+                    await repo.set_entry_anchor(conn, single, last)
+                    changed = True
+            if changed:
+                await page_states.record_revision(conn, self.ctx.case_id)
 
     def already_held(self, fact: PointedFact, held: Sequence[repo.HeldFact]) -> bool:
         """A fact the case holds is left exactly as it is: the same record is not written beside it, nor is a new
@@ -624,7 +626,7 @@ class _Run:
                 runs.append([word_id])
 
         def text(ids: Sequence[str]) -> str:
-            return " ".join(" ".join(provenance.without_ignorable(texts[i]).split()) for i in ids)
+            return point.joined(texts, ids)
 
         for run in runs:
             if provenance.atoms(text(run)):
@@ -633,24 +635,22 @@ class _Run:
 
     async def new_facts(self, conn: Any, page: _Page) -> tuple[list[repo.NewFact], list[tuple[int, int]]]:
         held = await repo.held_facts(conn, self.ctx.case_id, page.page_id)
-        before = await repo.previous_page_facts(conn, self.ctx.case_id, page.page_id)
-        merged = self.continued(page, before)
-        places = [i for i, fact in enumerate(merged) if not self.already_held(fact, held)]
+        merged = page.facts
         kept = [
             {
-                "kind": merged[i].kind,
-                "value": self.value_of(page, merged[i]),
-                "word_ids": list(merged[i].word_ids),
-                "fields": {name: f.value for name, f in merged[i].fields.items()},
+                "kind": fact.kind,
+                "value": self.value_of(page, fact),
+                "word_ids": list(fact.word_ids),
+                "fields": {name: f.value for name, f in fact.fields.items()},
             }
-            for i in places
+            for fact in merged
         ]
         stored = page.loaded.stored
         width, height = page.loaded.size or (
             max((x for w in stored for x in w.polygon[0::2]), default=1.0) or 1.0,
             max((y for w in stored for y in w.polygon[1::2]), default=1.0) or 1.0,
         )
-        facts = service._new_facts(
+        checked = service._new_facts(
             kept,
             page.loaded.ordered,
             page.loaded.struck,
@@ -661,16 +661,26 @@ class _Run:
             self.who,
             self.received,
         )
+        # Compared as it would be stored: a field the checks leave out is not in a held fact either.
+        places = [
+            i
+            for i, (fact, new) in enumerate(zip(merged, checked, strict=True))
+            if not self.already_held(
+                replace(fact, fields={n: f for n, f in fact.fields.items() if n in new.fields}), held
+            )
+        ]
+        facts = [checked[i] for i in places]
         position = {old: new for new, old in enumerate(places)}
         pairs = [(position[a], position[b]) for a, b in page.duplicates if a in position and b in position]
         doubled = {n for pair in pairs for n in pair}
         out = []
         for n, (i, new) in enumerate(zip(places, facts, strict=True)):
             fact = merged[i]
+            lost = any(name not in new.fields for name in self.rules.mandatory_fields.get(fact.kind, ()))
             needs = [
                 name
                 for name, applies in (
-                    ("incomplete", fact.incomplete),
+                    ("incomplete", fact.incomplete or lost),
                     ("conflict", bool(fact.conflicts)),
                     ("possible_duplicate", n in doubled),
                 )
@@ -708,10 +718,9 @@ class _Run:
         reason: str | None = None
         if answered:
             output = _combined(page.answers)
-            if page.report:
-                facts, pairs = await self.new_facts(conn, page)
+            facts, pairs = await self.new_facts(conn, page)
             entries, rejected = max(
-                (self.entries(page, a) for a in page.answers),
+                page.entries,
                 key=lambda found: coverage.entry_coverage(ordered=ordered, struck=struck, entries=found[0]),
             )
             output["facts"] = [
@@ -872,11 +881,17 @@ class _Run:
             if not part:
                 continue
             try:
-                await _timed(self.ctx, f"lane{lane}", len(part), self.lane(lane, part, waiting, done, usage))
+                async with steplog.timed_step(self.ctx, f"lane{lane}") as step:
+                    step.batch_pages = len(part)
+                    await self.lane(lane, part, waiting, done, usage)
             except Exception as exc:  # noqa: BLE001 - what is finished is stored, then it is raised
                 error = exc
                 break
-        count = len(await self.store(done))
+        written = await self.store(done)
+        for page in done:
+            if page.page_no in written and (found := self.opening(page)):
+                self.openings[page.page_id] = (page.page_no, *found)
+        count = len(written)
         if error is not None:
             raise error
         return count
@@ -885,25 +900,52 @@ class _Run:
         self, lane: int, part: Sequence[_Page], waiting: dict[int, list[_Page]], finished: list[_Page], usage: Any
     ) -> None:
         """The lane's pages asked and judged. Those that are done go to `finished`, so they are kept even when a
-        later page's call pauses the job."""
-        if lane == lanes.PICTURE_LANE:
-            answers = {}
-            for page in part:
-                answer = await self.ask_picture(lane, page)
-                if answer is not None:
-                    answers[page.page_no] = answer
-        else:
-            answers = await self.ask_pages(lane, part, usage)
+        later page's call pauses the job: an answer already received is judged before the pause is raised."""
+        answers: dict[int, Mapping[str, Any]] = {}
+        halted: ProcessingPaused | None = None
+        try:
+            if lane == lanes.PICTURE_LANE:
+                for page in part:
+                    answer = await self.ask_picture(lane, page)
+                    if answer is not None:
+                        answers[page.page_no] = answer
+            else:
+                answers = await self.ask_pages(lane, part, usage, answers)
+        except ProcessingPaused as paused:
+            halted = paused
         for page in part:
+            if halted and page.page_no not in answers:
+                continue
             if lane == lanes.PICTURE_LANE and page.page_no not in answers and not page.flag(lane).provider_failed:
                 page.stop = True  # no sure mask: nothing was sent
                 finished.append(page)
                 continue
-            decision = await self.lane_on(lane, page, answers.get(page.page_no))
+            try:
+                decision = await self.lane_on(lane, page, answers.get(page.page_no))
+            except ProcessingPaused as paused:
+                halted = halted or paused
+                continue
             if decision.action == "escalate" and decision.next_lane is not None:
                 waiting.setdefault(decision.next_lane, []).append(page)
             else:
                 finished.append(page)
+        if halted:
+            raise halted
+
+
+def _without_names(fact: PointedFact, named: frozenset[str], rules: Any) -> PointedFact | None:
+    """The fact without any field whose words print a name of the case (rule 7: it is never stored as a value), or
+    None when nothing is left of it."""
+    fields = {n: f for n, f in fact.fields.items() if not named.intersection(f.word_ids)}
+    if len(fields) == len(fact.fields):
+        return fact
+    cited = {w for f in fields.values() for w in f.word_ids}
+    gone = named | {w for n, f in fact.fields.items() if n not in fields for w in f.word_ids if w not in cited}
+    word_ids = tuple(w for w in fact.word_ids if w not in gone)
+    if not word_ids:
+        return None
+    incomplete = fact.incomplete or any(n not in fields for n in rules.mandatory_fields.get(fact.kind, ()))
+    return replace(fact, fields=fields, word_ids=word_ids, incomplete=incomplete)
 
 
 def _held_as_pointed(fact: repo.HeldFact) -> PointedFact:
@@ -971,8 +1013,12 @@ async def extract_by_lanes(
         with service._database_gate(ctx):
             limit = service._width(service._extract_concurrency(ctx, services))
             await service.bounded(batches, one, limit, service._stop(ctx, scope))
+            await run.link()
     except BatchRunClosed:
         return 0
+    except Exception:
+        await run.link()  # what was stored before the failure is not read again, so it is linked now
+        raise
     if scope is None:
         await ctx.progress(55, step="sort", step_done=len(waiting), step_total=len(waiting))
     return len(waiting)
