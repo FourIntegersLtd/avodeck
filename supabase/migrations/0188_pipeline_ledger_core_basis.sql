@@ -78,7 +78,7 @@ begin
                 where j.case_id = l.case_id
                   and (j.status in ('queued', 'running') and not (c.on_hold and j.error_code is not distinct from 'case_on_hold')
                          and j.kind in ('compare_copies', 'reconcile_review', 'process_bundle', 'process_pages',
-                           'reprocess_case', 'retry_unread_pages', 'extract_entries')
+                           'reprocess_case', 'retry_unread_pages', 'extract_entries', 'score_focus')  -- a sort queues it itself, below
                     or j.status in ('failed', 'paused') and j.created_at >= l.updated_at
                          and j.kind = case when c.on_hold then 'reconcile_review' else 'compare_copies' end)))
      for update of l skip locked
