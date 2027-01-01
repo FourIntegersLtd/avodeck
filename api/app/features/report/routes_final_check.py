@@ -25,6 +25,8 @@ from app.core.http import DbConn
 from app.core.jobs import registry
 from app.features.report.assemble import PARAGRAPH_PURPOSE
 from app.features.report.checks import (
+    CLIPS,
+    CORE_CHECKS,
     checks_moved_on,
     declaration_version,
     draft_out_of_date,
@@ -184,7 +186,10 @@ async def latest_final_check(
         if words:
             shown.append(Warning(**{k: v for k, v in w.items() if k not in ("start", "end")}, words=words))
     acknowledged = await _acknowledged(conn, case_id)
-    checks = [CheckResult.model_validate(r) for r in results]
+    # a run stored before a check was removed still holds its row, for which the screen has no words; it is out of
+    # date (`reading_moved_on`), so the expert runs it again
+    gone = {r["key"] for r in results if r["source"] == "core"} - {*CORE_CHECKS, *CLIPS}
+    checks = [CheckResult.model_validate(r) for r in results if r["key"] not in gone]
     current = newest is not None and newest[0] == version_id
     # a signed version keeps what it was signed with; only a draft can fall behind the case
     if current and newest is not None and newest[1] == "draft":

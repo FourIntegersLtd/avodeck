@@ -148,7 +148,7 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
   else if (!check || !check.current) unmet.push({ key: "check", text: w("sign.missing.check"), ...reportLink });
   for (const r of failed.filter((f) => f.key !== "expert_details_complete" && f.key !== "signature_ready")) {
     const fix = r.fixes[0] ?? r.fix;
-    unmet.push({ key: r.key, text: nameOf(r), to: fix ? fixPath(fix, caseId) : null, link: fixLabel(fix) });
+    unmet.push({ key: r.key, text: r.code === "still_checking" ? w("check.still.title") : nameOf(r), to: fix ? fixPath(fix, caseId) : null, link: fixLabel(fix) });
   }
 
   return (
@@ -170,19 +170,19 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
       {(failed.length > 0 || notRun.length > 0) && (
         <ul className="rp-fixes">
           {failed.map((r) =>
-            r.key === "required_contents_present" && report.data ? (
+            r.code === "still_checking" ? (
+              <li key={r.key} aria-label={w("check.still.title")}>
+                <Callout title={w("check.still.title")} icon={<AlertIcon />}>
+                  <p>{w("check.still.body")}</p>
+                </Callout>
+              </li>
+            ) : r.key === "required_contents_present" && report.data ? (
               <Contents key={r.key} caseId={caseId} result={r} items={report.data.checklist.items} />
             ) : (
               <Failed key={r.key} caseId={caseId} result={r} size={size} declarations={declarations} />
             ),
           )}
-          {notRun.map((r) => r.code === "still_checking" ? (
-            <li key={r.key} aria-label={w("check.still.title")}>
-              <Callout title={w("check.still.title")} icon={<AlertIcon />}>
-                <p>{w("check.still.body")}</p>
-              </Callout>
-            </li>
-          ) : (
+          {notRun.map((r) => (
             <li key={r.key} aria-label={nameOf(r)}>
               <Callout title={<Titled lead={w("check.unchecked_title")} name={nameOf(r)} />} icon={<AlertIcon />}>
                 <p>{w("check.not_run")}</p>
@@ -338,7 +338,8 @@ function Failed({ caseId, result, size, declarations, lead = w("check.failed_tit
   const nameOf = useResultName();
   const locale = useLocale();
   const fix = result.fixes[0] ?? result.fix;
-  const pages = result.key === "obligations_read" || (result.key === "core_read_in_full" && result.count > 1);
+  // with a code, its one place is not a page: the sort to wait for, or the issues to confirm again
+  const pages = result.key === "obligations_read" && !result.code;
   // The server counts the places to go, and one page can be two of them (read it, type it in). The reading screen
   // counts pages, so this card does too (FR-05).
   const left = result.unit === "page" && result.total != null && result.checked != null ? Math.max(0, result.total - result.checked) : 0;
