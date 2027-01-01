@@ -94,13 +94,12 @@ class ObligationRecord:
 
 
 async def obligation_history(conn: AsyncConnection, case_id: uuid.UUID) -> list[ObligationRecord]:
-    """Every obligation of the case, oldest first. The read's picture version is looked up through `to_jsonb`, as the
-    pipeline does, so that a database without the column counts no read."""
+    """Every obligation of the case, oldest first. The read that satisfied it is the one `OPEN` looks for."""
     cur = await conn.execute(
         "select o.id, o.page_id, o.origin, o.label_key, o.issue_id,"
         " (select min(r.at) from app.page_reads r join app.cases c on c.id = r.case_id"
         " and c.named_expert_id = r.person_id where r.case_id = o.case_id and r.page_id = o.page_id"
-        " and r.counts_for_citing and to_jsonb(r) ->> 'source_version_id' = o.source_version_id::text),"
+        " and r.counts_for_citing and r.source_version_id = o.source_version_id),"
         " d.kind, d.at,"
         " array(select n.page_id from app.page_review_obligation_transfers t"
         " join app.page_review_obligations n on n.id = t.to_obligation_id where t.from_obligation_id = o.id)"

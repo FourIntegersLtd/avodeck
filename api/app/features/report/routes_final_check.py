@@ -224,7 +224,9 @@ async def latest_final_check(
             # with no read log to ask, only which checks apply can be compared; signing still re-runs them all
             own = access.case_role == "named_expert" and reads is not None
             current = not await reading_moved_on(conn, case_id, pack, crypto, reads, version_id, results, own_reads=own)
-    said = await sign_off_screening(conn, case_id, reads, pack, opened_page_ids)
+    said = None
+    if access.case_role == "named_expert":  # nobody else can see which pages the expert opened
+        said = await sign_off_screening(conn, case_id, reads, pack, opened_page_ids)
     screening = None
     if said is not None:
         clear, screened = said.share or (None, None)

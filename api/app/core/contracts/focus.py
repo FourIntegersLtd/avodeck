@@ -1048,11 +1048,13 @@ async def entry_priorities(
 
 class ScreeningResult(BaseModel):
     """One answer of the AI screening (`focus_run_results`). `run_finished`: its run has a `run_finished` event.
-    `words_current`: the words it was about have not been superseded. Content: grades of the screening."""
+    `version_current`: it was about the focus version confirmed last. `words_current`: the words it was about have not
+    been superseded. Content: grades of the screening."""
 
     seq: int
     run_id: uuid.UUID
     run_finished: bool
+    version_current: bool
     entry_id: uuid.UUID
     page_id: uuid.UUID
     status: str
@@ -1067,12 +1069,15 @@ async def screening_results(conn: AsyncConnection, case_id: uuid.UUID) -> list[S
     cur = await conn.execute(
         "select a.seq, a.run_id,"
         " exists (select 1 from app.focus_run_events e where e.run_id = a.run_id and e.kind = 'run_finished'),"
+        " r.focus_version_id = (select v.id from app.focus_versions v where v.case_id = a.case_id"
+        " order by v.version desc limit 1),"
         " a.entry_id, a.page_id, a.status, a.grade,"
         " coalesce((select v.superseded_at is null from app.page_text_versions v where v.id = a.text_version_id),"
         " false),"
         " coalesce((select jsonb_agg(jsonb_build_array(i ->> 'issue_id', i ->> 'grade'))"
         " from jsonb_array_elements(a.issue_results) i), '[]'::jsonb)"
-        " from app.focus_run_results a where a.case_id = %s order by a.seq",
+        " from app.focus_run_results a join app.focus_runs r on r.id = a.run_id and r.case_id = a.case_id"
+        " where a.case_id = %s order by a.seq",
         (case_id,),
     )
     names = list(ScreeningResult.model_fields)

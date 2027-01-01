@@ -705,7 +705,17 @@ async def review_scope(
         out.append(Para(word(language, "scope_unreadable", pages=page_ranges(unreadable))))
     if focus_obligations_on():
         page_nos = {pid: s.no for pid, s in states.items()}
-        found = await appendix_lines(conn, case_id, pack, page_nos=page_nos, seen=read | served)
+        if reads is not None and row is not None:  # those set aside too: a page read stays read
+            read = await reads.read_page_ids(conn, case_id, row[0])
+        found = await appendix_lines(
+            conn,
+            case_id,
+            pack,
+            page_nos=page_nos,
+            seen=read | served,
+            read=read,
+            aside=set(states) - set(pages),
+        )
         out += [Para(line) for line in found]
     return out
 
@@ -722,8 +732,10 @@ async def served_screening_appendix(
     files say and nothing later changes it. None when there is no such appendix."""
     if not focus_obligations_on() or await review_scope_active(conn, case_id) is None:
         return None
-    page_nos, seen = await _numbers_and_seen(conn, case_id, reads, opened_pages)
-    return await appendix_lines(conn, case_id, pack, page_nos=page_nos, seen=seen, by_issue=True)
+    look = await _pages_and_reads(conn, case_id, reads, opened_pages)
+    return await appendix_lines(
+        conn, case_id, pack, page_nos=look.numbers, seen=look.seen, read=look.read, aside=look.aside, by_issue=True
+    )
 
 
 async def sign_off_screening(
@@ -736,21 +748,33 @@ async def sign_off_screening(
     """What the sign-off screen says about the screening; None while there is no screening appendix."""
     if not focus_obligations_on() or await review_scope_active(conn, case_id) is None:
         return None
-    page_nos, seen = await _numbers_and_seen(conn, case_id, reads, opened_pages)
-    return await sign_off(conn, case_id, pack, page_nos=page_nos, seen=seen)
+    look = await _pages_and_reads(conn, case_id, reads, opened_pages)
+    return await sign_off(conn, case_id, pack, page_nos=look.numbers, seen=look.seen, aside=look.aside)
 
 
-async def _numbers_and_seen(
+@dataclass(frozen=True)
+class _Look:
+    """Every page's number, the pages set aside, and those the named expert read, and read or opened (`seen`)."""
+
+    numbers: dict[uuid.UUID, int]
+    aside: set[uuid.UUID]
+    read: set[uuid.UUID]
+    seen: set[uuid.UUID]
+
+
+async def _pages_and_reads(
     conn: AsyncConnection, case_id: uuid.UUID, reads: PageReadLog | None, opened_pages: OpenedPages
-) -> tuple[dict[uuid.UUID, int], set[uuid.UUID]]:
-    """Every page's number, and the pages the named expert read or opened."""
+) -> _Look:
     states = await page_states(conn, case_id)
     cur = await conn.execute("select named_expert_id from app.cases where id = %s", (case_id,))
     row = await cur.fetchone()
-    seen: set[uuid.UUID] = set()
+    read: set[uuid.UUID] = set()
+    opened: set[uuid.UUID] = set()
     if reads is not None and row is not None:
-        seen = await reads.read_page_ids(conn, case_id, row[0]) | await opened_pages(conn, case_id, row[0])
-    return {pid: s.no for pid, s in states.items()}, seen
+        read = await reads.read_page_ids(conn, case_id, row[0])
+        opened = await opened_pages(conn, case_id, row[0])
+    numbers = {pid: s.no for pid, s in states.items()}
+    return _Look(numbers, {pid for pid, s in states.items() if s.set_aside}, read, read | opened)
 
 
 async def _spot_check_line(conn: AsyncConnection, case_id: uuid.UUID, language: str, gone: str) -> str:

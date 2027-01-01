@@ -209,8 +209,10 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "screening_rows_head": "Pages the review required me to read, and when I read them:",
         "screening_read": "Page {page}: {why}. Read on {date} at {time}.",
         "screening_open": "Page {page}: I have not read it yet.",
+        "screening_other_picture": "Page {page}: I have read it, but there is no record that I read the picture it has"
+        " now.",
         "screening_moved": "Page {page}: what had to be read was moved to page {numbers}.",
-        "screening_new_picture": "Page {page}: the page has a new picture, so it had to be read again.",
+        "screening_new_picture": "Page {page}: the page has a new picture, so the new picture had to be read.",
         "screening_removed": "Page {page}: closed on {date} because the page was removed.",
         "screening_why_period": "it is dated in the period I had to read in full",
         "screening_why_undated": "it has no date",
@@ -220,6 +222,9 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "screening_why_ocr_failed": "the computer could not read it",
         "screening_why_extraction_failed": "the computer could not list its entries",
         "screening_why_too_long": "an entry on it was too long to screen",
+        "screening_why_screening_failed": "the screening gave no answer for an entry on it",
+        "screening_why_screening_cannot_assess": "the screening could not tell whether an entry on it is linked to an"
+        " issue",
         "screening_why_ai": "the screening marked it as linked to an issue",
         "screening_why_ai_issue": "the screening marked it as linked to issue {number}",
         "screening_why_other": "it was listed for reading",
