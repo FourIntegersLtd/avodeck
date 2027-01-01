@@ -1707,6 +1707,8 @@ Switching it off deletes nothing: confirmed focus versions, scores and spot chec
 | reconciled_at | When the obligations were last complete; empty means not. A run empties it as it starts |
 | reconciled_job_id | The job that completed them, if any. That job ends just after, and its own end does not put the ledger in doubt; the end of any other run does. Empty while the case is not reconciled |
 | pages_total / pages_versioned / pages_reconciled | How many pages, and how many are done |
+| core_basis | What decided which entries must be read when this was last worked out: focused review off, or on with which confirmed issues and which of the pack's rules, or on with no dates set. Empty means not known |
+| core_code_version | The release of the software that worked it out |
 | updated_at | When this last changed |
 
 ### focus_runs

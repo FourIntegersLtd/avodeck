@@ -32,7 +32,7 @@ from app.core.contracts.facts import Fact, citable_facts
 from app.core.contracts.findings import undecided_finding_ids
 from app.core.contracts.reading import PageReadLog, served_page_ids
 from app.core.contracts.record_entries import entries_for_case
-from app.core.contracts.review_obligations import ledger_state, open_obligations
+from app.core.contracts.review_obligations import PIPELINE_RUN_KINDS, ledger_state, open_obligations
 from app.core.contracts.step_meters import answered_count
 from app.core.contracts.wording_lock import hold_for_a_check
 from app.core.crypto import CaseCrypto
@@ -665,7 +665,8 @@ async def _all_pages_read(i: Reading, r: Result) -> Result:
 async def _obligations_read(i: Reading, r: Result) -> Result:
     """No page is still to be read by the named expert (ninth review 4.3): one place for each page with an open
     obligation, by number only (seventh review C.3). Until the case is reconciled the list may not be complete, an
-    empty one included, so it fails with the code `still_checking`.
+    empty one included, so it fails: `still_checking` while a job that will finish it is queued or running, otherwise
+    `checking_stopped`, with the place to put it right.
 
     A focused review never passes on a sort that has not finished: with no must-read period set by the expert, or
     no search on record (decision 0048), the core is not known; while a sort runs or after it failed, neither is
@@ -683,8 +684,7 @@ async def _obligations_read(i: Reading, r: Result) -> Result:
         if sort == "failed" or not await focus.route_runs(i.conn, i.case_id):
             return _sort_again(r)
     if not await ledger_state(i.conn, i.case_id):
-        r.code = "still_checking"
-        return r.failing([fix("S07", "processing")])
+        return await _not_reconciled(i, r)
     if i.focused:
         unsorted = await unsorted_entries(i.conn, i.case_id)
         read = await i.reads.read_page_ids(i.conn, i.case_id, i.named_expert) if i.reads is not None else set()
@@ -757,6 +757,21 @@ async def _review_scope_stated(i: Reading, r: Result) -> Result:
     if i.completeness.processing_open:
         fixes.append(fix("S07", "processing"))
     return r.failing(fixes)
+
+
+async def _not_reconciled(i: Reading, r: Result) -> Result:
+    """`still_checking` only when waiting will do it. With no period set no job can finish the list, so the expert is
+    sent to the issues; with nothing queued or running that reconciles, to the processing screen. Both still block."""
+    if (await focus.core_basis(i.conn, i.case_id)).startswith("unset:"):
+        r.code = "checking_stopped"
+        return r.failing([fix("issues", "confirm")])
+    cur = await i.conn.execute(  # a job parked for a hold waits for the hold to end, not for us
+        "select 1 from app.jobs where case_id = %s and kind = any(%s) and status in ('queued', 'running')"
+        " and error_code is distinct from 'case_on_hold' limit 1",
+        (i.case_id, [*PIPELINE_RUN_KINDS, "compare_copies", "reconcile_review"]),
+    )
+    r.code = "still_checking" if await cur.fetchone() else "checking_stopped"
+    return r.failing([fix("S07", "processing")])
 
 
 def _sort_again(r: Result) -> Result:

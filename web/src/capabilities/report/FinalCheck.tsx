@@ -45,9 +45,11 @@ function useResultName() {
 /** What the link to put a check right says: the issues screen by its own name, since that is where to go. */
 const fixLabel = (fix: FixAt | null | undefined) => (fix?.screen === "issues" ? w("check.fix_issues") : w("check.fix"));
 const UNITS = ["fact", "quote", "page", "question", "guideline", "figure", "entry"] as const;
+/** The code's words, which differ when the same code sends the expert to the issues. */
+const said = (r: Result) => (r.code === "checking_stopped" && (r.fixes[0] ?? r.fix)?.screen === "issues" ? `${r.code}_issues` : r.code);
 /** The pack's own line for a check, else the screen's line for a core check (none for a check it does not know).
  * `size`: how many entries the check of the entries with no link found asks for, as the server says. */
-const explanation = (r: Result, size: number) => r.explain ?? ((r.code && t(`report.check.explain.${r.key}.${r.code}`, { size }, "")) || t(`report.check.explain.${r.key}`, { size }, ""));
+const explanation = (r: Result, size: number) => r.explain ?? ((r.code && t(`report.check.explain.${r.key}.${said(r)}`, { size }, "")) || t(`report.check.explain.${r.key}`, { size }, ""));
 
 /** "214 facts" or "1,231 of 1,231 pages"; just the number for a unit this screen has no word for. */
 function counted(r: Result, locale: string): string | null {
