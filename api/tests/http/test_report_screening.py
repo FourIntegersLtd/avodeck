@@ -16,10 +16,13 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
+from fastapi import FastAPI
+from psycopg.types.json import Jsonb
 
 from app.core.db import Database
 from app.core.packs import AiScreening, MergedPack, default_library
 from app.core.storage import CaseFileStorage
+from app.features.report.screening_appendix import appendix_lines
 from app.features.report.words import long_date
 from tests.fixtures.report.focus import add_core, confirm_focus, draw_sample, score_none_pile
 from tests.fixtures.report.world import CLEAN, Reads, World, make_ready, store_signature
@@ -38,6 +41,7 @@ from tests.http.test_report_focus_scope import (
     world,
 )
 from tests.support.db import ClientFor
+from tests.support.focus import add_focus_issue
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -210,6 +214,10 @@ async def lines(client_for: ClientFor, worker_db: Database, w: World) -> list[st
     return await appendix(client_for, w)
 
 
+def PAGE_NOS(screen: Screen) -> dict[uuid.UUID, int]:  # noqa: N802
+    return {page: n for n, page in enumerate(screen.w.pages, start=1)}
+
+
 def rows_of(found: list[str]) -> list[str]:
     return [line for line in found if line.startswith("Page ")]
 
@@ -369,6 +377,43 @@ async def test_the_clear_share_warning_appears_only_above_the_packs_threshold(
         " limit set for this kind of case."
     )
     assert (line in found) is warned
+
+
+def grade_issues(screen: Screen, run: uuid.UUID, no: int, grades: dict[uuid.UUID, str]) -> uuid.UUID:
+    """One answer with a grade for each issue, as the screening stores it."""
+    entry = screen.grade(run, no, "may" if "may" in grades.values() else "none")
+    screen.admin.execute("alter table app.focus_run_results disable trigger focus_run_results_append_only")
+    screen.admin.execute(
+        "update app.focus_run_results set issue_results = %s where case_id = %s and entry_id = %s",
+        (Jsonb([{"issue_id": str(i), "grade": g} for i, g in grades.items()]), screen.w.case, entry),
+    )
+    screen.admin.execute("alter table app.focus_run_results enable trigger focus_run_results_append_only")
+    return entry
+
+
+def second_issue(screen: Screen) -> uuid.UUID:
+    return add_focus_issue(screen.admin, screen.w.case, number=2, text="Whether the referral was late")
+
+
+@pytest.mark.usefixtures("obligations_on")
+async def test_the_served_appendix_groups_unopened_may_pages_by_issue_and_counts_each_once(
+    client_for: ClientFor, worker_db: Database, screen: Screen, reads: Reads, app: FastAPI
+) -> None:
+    run = screen.run()
+    first, second = screen.issue(), second_issue(screen)
+    grade_issues(screen, run, 3, {first: "may", second: "may"})
+    grade_issues(screen, run, 2, {first: "none", second: "may"})  # page 2 was read
+    async with worker_db.job(screen.w.case) as conn:
+        pack = screen.pack
+        draft = await appendix_lines(conn, screen.w.case, pack, page_nos=PAGE_NOS(screen), seen=set())
+        served = await appendix_lines(
+            conn, screen.w.case, pack, page_nos=PAGE_NOS(screen), seen={screen.page(2)}, by_issue=True
+        )
+
+    assert not any("issue 1" in line or "issue 2" in line for line in draft)
+    assert "Possibly linked to issue 1, and not opened: pages 3." in served
+    assert "Possibly linked to issue 2, and not opened: pages 3." in served
+    assert "Pages the screening marked as possibly linked to an issue that I did not open (1 page): 3." in served
 
 
 # flag off and served ------------------------------------------------------------------------------------------------
