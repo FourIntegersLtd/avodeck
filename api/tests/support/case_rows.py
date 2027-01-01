@@ -762,6 +762,67 @@ def _after_serving_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -
     }
 
 
+def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[str, int]:
+    """Slice A's page versions, obligations and ledger (migrations 0180 to 0182): one obligation carried to a second,
+    with its transfer and disposition."""
+    page = seed.page(w.case, seed.document(w.case), 980)
+
+    def one(query: str, *params: object) -> uuid.UUID:
+        row = admin.execute(query, params).fetchone()
+        assert row is not None
+        return row[0]
+
+    source = one(
+        "insert into app.page_source_versions (case_id, page_id, source_event) values (%s, %s, 'zz:1') returning id",
+        w.case,
+        page,
+    )
+    text = one(
+        "insert into app.page_text_versions (case_id, page_id, source_version_id, words_fingerprint, word_count,"
+        " source_event) values (%s, %s, %s, %s, 0, 'zz:1') returning id",
+        w.case,
+        page,
+        source,
+        bytes(32),
+    )
+    first, second = (
+        one(
+            "insert into app.page_review_obligations (case_id, page_id, source_version_id, origin, label_key,"
+            " text_version_id) values (%s, %s, %s, %s, 'zz_label', %s) returning id",
+            w.case,
+            page,
+            source,
+            origin,
+            text,
+        )
+        for origin in ("core", "ai_positive")
+    )
+    admin.execute(
+        "insert into app.page_review_obligation_transfers (case_id, from_obligation_id, to_obligation_id, kind)"
+        " values (%s, %s, %s, 'carried_to_new_version')",
+        (w.case, first, second),
+    )
+    admin.execute(
+        "insert into app.page_review_dispositions (obligation_id, case_id, kind) values (%s, %s, 'transferred')",
+        (first, w.case),
+    )
+    admin.execute(
+        "insert into app.case_review_ledgers (case_id, pages_total, pages_versioned, pages_reconciled)"
+        " values (%s, 1, 1, 0)",
+        (w.case,),
+    )
+    return {
+        "documents": 1,
+        "pages": 1,
+        "page_source_versions": 1,
+        "page_text_versions": 1,
+        "page_review_obligations": 2,
+        "page_review_obligation_transfers": 1,
+        "page_review_dispositions": 1,
+        "case_review_ledgers": 1,
+    }
+
+
 SEEDERS = (
     _documents_pages_facts,
     _jobs,
@@ -779,6 +840,7 @@ SEEDERS = (
     _report_tables,
     _after_serving_tables,
     _trial_tables,
+    _page_review_rows,
 )
 
 

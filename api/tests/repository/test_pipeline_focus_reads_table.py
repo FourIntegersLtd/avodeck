@@ -59,7 +59,8 @@ def test_the_table_holds_ids_and_closed_keys_and_no_text(admin: psycopg.Connecti
         "select column_name from information_schema.columns where table_schema = 'app'"
         " and table_name = 'focus_ai_reads'"
     ).fetchall()
-    assert {r[0] for r in found} == {"id", *COLUMNS, "times_asked", "created_at", "updated_at"}
+    later = {"times_asked", "page_id", "text_version_id", "not_eligible_reason"}  # 0159 and 0182; the last a closed key
+    assert {r[0] for r in found} == {"id", *COLUMNS, *later, "created_at", "updated_at"}
 
 
 @pytest.mark.parametrize("extra", [{}, {"grade": "may"}, NONE, NOT_READ], ids=["clear", "may", "none", "not-read"])

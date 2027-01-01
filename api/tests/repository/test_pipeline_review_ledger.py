@@ -13,6 +13,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
+from app.core.crypto import DataKey
 from app.core.db import Database
 from app.core.jobs import JobContext
 from app.core.packs import default_library
@@ -152,7 +153,7 @@ async def test_a_bundle_run_to_its_end_leaves_a_ledger_that_can_be_trusted(h: Ha
 async def test_the_fingerprint_a_run_stores_is_the_one_of_the_words_as_they_are_stored(h: Harness) -> None:
     await read(h)
     async with h.worker_db.job(h.case_id) as conn:
-        key = page_versions.DataKey(plaintext=await h.crypto.key(conn, h.case_id, create=False), wrapped=b"")
+        key = DataKey(plaintext=await h.crypto.key(conn, h.case_id, create=False), wrapped=b"")
         for page in h.pages():
             words = await page_versions.stored_words(conn, h.crypto, h.case_id, page["id"])
             version = await page_versions.current_text(conn, h.case_id, page["id"])
@@ -234,7 +235,7 @@ async def test_a_job_that_reconciled_then_ran_again_and_did_not_is_not_trusted(
     real_progress, real_reconcile, real_ready = JobContext.progress, review_reconcile.reconcile, service._ready
     attempts: list[uuid.UUID] = []
 
-    async def progress(ctx: JobContext, pct: int | None, **more: Any) -> None:
+    async def progress(ctx: JobContext, pct: int, **more: Any) -> None:
         if pct == 100 and len(attempts) == 1:
             raise RuntimeError("zz")  # after this attempt has reconciled
         await real_progress(ctx, pct, **more)
