@@ -573,7 +573,7 @@ async def test_without_focused_review_the_check_is_not_there(
 ) -> None:
     await steps["build"]()
     run = await steps["check"]()
-    assert KEY not in {r["key"] for r in run["results"]} and "all_pages_read" in failures(run)
+    assert "spot_check_done" not in {r["key"] for r in run["results"]} and failures(run) == {"all_pages_read"}
     assert isinstance(ready.case, uuid.UUID)
 
 
