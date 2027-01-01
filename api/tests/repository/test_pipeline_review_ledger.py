@@ -13,6 +13,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
+from app.core.config import PipelineBatchSettings
 from app.core.crypto import DataKey
 from app.core.db import Database
 from app.core.errors import ProcessingPaused
@@ -20,7 +21,7 @@ from app.core.jobs import JobContext
 from app.core.packs import default_library
 from app.core.storage import CaseFileStorage
 from app.core.words_fingerprint import words_fingerprint
-from app.features.pipeline import page_versions, review_reconcile, service
+from app.features.pipeline import page_versions, review_reconcile, service, wiring
 from tests.repository.test_pipeline_focus_job import choose, focus_on  # noqa: F401 - a fixture
 from tests.repository.test_pipeline_page_versions_support import make_world
 from tests.repository.test_pipeline_record_entries import add_entry
@@ -149,6 +150,18 @@ async def test_a_bundle_run_to_its_end_leaves_a_ledger_that_can_be_trusted(h: Ha
         (h.case_id,),
     ).fetchone()
     assert row == ("process_bundle", True)
+
+
+async def test_a_bundle_read_in_page_batches_leaves_a_ledger_that_can_be_trusted(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR 0038: child jobs read the pages and the parent, woken for its last steps, reconciles."""
+    monkeypatch.setattr(wiring.current(), "batches", PipelineBatchSettings(pages=1, min_pages=2, window=2))
+    await h.upload(text_pdf([*PAGES, ["Zzeta zztheta zziota three"]]))
+    assert set((await h.drain()).values()) == {"done"}
+    runs = h.admin.execute("select 1 from app.pipeline_runs where case_id = %s", (h.case_id,)).fetchall()
+    assert len(runs) == 1
+    assert trusted(h)
 
 
 async def test_the_fingerprint_a_run_stores_is_the_one_of_the_words_as_they_are_stored(h: Harness) -> None:
