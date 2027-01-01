@@ -12,7 +12,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +38,15 @@ ENV = cell_env(BEDROCK_SONNET_MODEL_ID=SONNET, PIPELINE_LANES="true", BEDROCK_LA
 ARMS = (1, 3, 5, 10)
 
 Behaviour = Callable[[int, dict[str, Any]], "dict[str, Any] | None"]
+
+
+@pytest.fixture(autouse=True)
+def _environment_put_back() -> Iterator[None]:
+    """The command removes the database and service variables from its own process, which here is the test run's:
+    later tests need them."""
+    before = dict(os.environ)
+    yield
+    os.environ.update(before)
 
 
 def _error(code: str, status: int) -> ClientError:
