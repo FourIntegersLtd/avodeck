@@ -164,3 +164,13 @@ async def test_a_question_offers_no_suggestion_of_a_page_with_a_new_picture(
     add_read(admin, w.case, w.read_page, w.expert, second)
     assert await offered(w.expert) == [str(w.suggested)]
     assert await offered(w.co_expert) == [], "each person's own read"
+
+
+@pytest.mark.parametrize("number", [2**31, 2**63])
+async def test_a_page_number_past_any_page_is_shut_not_an_error(
+    client_for: ClientFor, seed: Seed, number: int
+) -> None:
+    expert = seed.person()
+    case = seed.case(seed.org(members={expert: "owner"}), expert)
+    got = await (await client_for(expert)).get(f"/v1/cases/{case}/pages/{number}/facts")
+    assert got.status_code == 423, got.text

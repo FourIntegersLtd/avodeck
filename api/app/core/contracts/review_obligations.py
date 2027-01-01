@@ -9,7 +9,8 @@ reads them here.
   the case's named expert has no read that counts for citing of its source version. Nobody else's read ends one, and a
   read with no version never does. `OPEN` is that test, for the pipeline to use on the rows it moves.
 - `ledger_state(conn, case_id)`: whether the case's obligations can be trusted to be complete. An empty list of open
-  obligations means "nothing to read" only when it is True.
+  obligations means "nothing to read" only when it is True. Ask it before `open_obligations`: asked after, a run that
+  ends in between could vouch for a list read before it.
 """
 
 from __future__ import annotations
