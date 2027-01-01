@@ -62,6 +62,7 @@ class LaneOutcome:
     schema_invalid: bool = False
     provider_failed: bool = False  # still failing after retries
     handwriting: bool = False
+    refused_value: bool = False  # any refusal code, an incomplete fact or a refused field
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,7 @@ class Decision:
 def _checks(outcome: LaneOutcome, config: LaneSettings) -> list[Reason]:
     asked = outcome.facts_kept + outcome.facts_refused
     failed = {
+        "refused_value": outcome.refused_value,
         "rejected_share": asked > 0 and outcome.facts_refused / asked > config.max_rejected_share,
         "coverage": outcome.coverage_reason is not None and outcome.coverage_reason not in LIGHT_REASONS,
         "refused_with_candidates": outcome.page_refused and outcome.candidates > 0,

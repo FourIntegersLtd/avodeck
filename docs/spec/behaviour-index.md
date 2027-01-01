@@ -89,7 +89,7 @@ One line per table, answering the behaviour questions in plain words: who owns i
 | `pipeline_job_retries` | A | Database function only (`app.requeue_failed_job`, migration 0144); no role reads it | One per failed job a person has retried | Count only goes up; capped at 5 | With the job |
 | `case_processing` | A | Named expert or assistant (case.upload) | One per case | Cancel and reprocess opt-in set and cleared; opened email kept until confirmed sent | Case deletion |
 | `processing_revisions` | A | Worker (a page move writes one for every case on the bundle); the named expert's resolving a fact | Many per case | Append-only, numbered in turn under a lock on the case | Case deletion |
-| `page_stage_results` | A | Worker | One per page, stage and version | Added once, never changed | Case deletion (kept while another case reads the bundle) |
+| `page_stage_results` | A | Worker | One per page, stage, version and reading | Never changed or removed; when the page is to be read afresh (new words, reprocess or retry) `pages.reading` goes up and only rows of that reading count | Case deletion (kept while another case reads the bundle) |
 | `page_regions` | A | Worker | Many per page | Only `superseded_at` is set, once; shown only after the page is read | Case deletion (kept while another case reads the bundle) |
 | `fact_possible_duplicates` | A | Worker adds; named expert resolves | One per pair | `resolved_at` set | Case deletion |
 | `late_fact_acknowledgements` | B | Named expert (verifying), after reading the page | Many per page | Append-only; no longer current when the system changes the page's facts | Case deletion |

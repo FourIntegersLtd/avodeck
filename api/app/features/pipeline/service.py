@@ -38,8 +38,9 @@ import uuid
 import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
+from itertools import takewhile
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +55,7 @@ from app.core.ai.cell import model_for
 from app.core.ai.kit import InvalidOutput, OutputTruncated, TooLargeForFallback
 from app.core.ai.ocr import OcrFailed, OcrPage, OcrResult, record_call
 from app.core.config import ConfigError, document_limits, pipeline_progressive_ready, sandbox_settings
+from app.core.contracts import page_states
 from app.core.contracts.fact_dates import latest_printed_date
 from app.core.contracts.fact_flags import flag_for_recheck
 from app.core.contracts.fact_verifications import log_remaps
@@ -706,24 +708,131 @@ async def _opened_words(
     ]
 
 
-def _same_words(wanted: Sequence[str], value: str | None, words: Sequence[tuple[str, str]]) -> list[str] | None:
-    """The ids of the first unbroken run of `words` that reads exactly as `wanted` once both are cut
-    into rule 2's atoms (`provenance.atoms`: "1.5" is not "15", "<60" is not "60"), and in which the
-    fact's value still passes the provenance check."""
+def _places(wanted: Sequence[str], words: Sequence[tuple[str, str]]) -> Iterator[tuple[int, int]]:
+    """Each unbroken run of `words`, as (first, last) place, that reads exactly as `wanted` once both are cut
+    into rule 2's atoms (`provenance.atoms`: "1.5" is not "15", "<60" is not "60")."""
     target = provenance.atoms(" ".join(wanted))
     if not target:
-        return None
-    texts = dict(words)
+        return
+    marks = list(takewhile(lambda text: not provenance.atoms(text), reversed(wanted)))[::-1]
     for start in range(len(words)):
         for end in range(start, len(words)):
             found = provenance.atoms(" ".join(text for _, text in words[start : end + 1]))
-            if len(found) >= len(target):
+            if found == target:  # the words with no atoms at the end of `wanted` ("-") go with it, in their order
+                for text in marks:
+                    if end + 1 >= len(words) or words[end + 1][1] != text:
+                        break
+                    end += 1
+                yield start, end
                 break
-        if found == target:
-            ids = [word_id for word_id, _ in words[start : end + 1]]
-            if value is None or provenance.supported(value, ids, texts):
-                return ids
+            if len(found) > len(target):  # not `>=`: a "%" in a word of its own changes an atom, not their number
+                break
+
+
+def _same_words(wanted: Sequence[str], value: str | None, words: Sequence[tuple[str, str]]) -> list[str] | None:
+    """The ids of the first such run in which the fact's value still passes the provenance check."""
+    texts = dict(words)
+    for start, end in _places(wanted, words):
+        ids = [word_id for word_id, _ in words[start : end + 1]]
+        if value is None or provenance.supported(value, ids, texts):
+            return ids
     return None
+
+
+def _moved_words(
+    word_ids: Sequence[str], value: str | None, old: Sequence[tuple[str, str]], new: Sequence[tuple[str, str]]
+) -> list[str] | None:
+    """Where the words `word_ids` of the old reading stand in the new one, or None when that cannot be told. A fact
+    whose words stand apart moves run by run, in the same order on the page; every run must have one possible place.
+    Its value must then be shown by one run, or be all the runs read one after another (as the expert checked it)."""
+    order = {word_id: n for n, (word_id, _) in enumerate(old)}
+    if any(w not in order for w in word_ids):
+        return None
+    runs: list[list[int]] = []
+    for n in sorted(order[w] for w in word_ids):
+        if runs and n == runs[-1][-1] + 1:
+            runs[-1].append(n)
+        else:
+            runs.append([n])
+    unchanged = [t for _, t in old] == [t for _, t in new]  # the same text: every word is where it was
+    if len(runs) < 2:
+        if unchanged:
+            same = [new[n][0] for n in runs[0]] if runs else []
+            if same and (value is None or provenance.supported(value, same, dict(new))):
+                return same
+        return _same_words([old[order[w]][1] for w in word_ids], value, new)
+    if unchanged:
+        placed = [(run[0], run[-1]) for run in runs]
+    else:
+        choices: list[list[tuple[int, int]]] = []
+        for run in runs:
+            by_end: dict[int, tuple[int, int]] = {}
+            for start, end in _places([old[n][1] for n in run], new):
+                best = by_end.get(end)
+                if best is None or abs(end - start + 1 - len(run)) < abs(end - best[0] + 1 - len(run)):
+                    by_end[end] = (start, end)
+            choices.append(list(by_end.values()))
+        # The earliest and the latest places that keep the order: they agree only when there is just one way.
+        earliest: list[tuple[int, int]] = []
+        for options in choices:
+            after = earliest[-1][1] if earliest else -1
+            here = min((o for o in options if o[0] > after), key=lambda o: o[1], default=None)
+            if here is None:
+                return None
+            earliest.append(here)
+        latest: list[tuple[int, int]] = []
+        for options in reversed(choices):
+            before = latest[-1][0] if latest else len(new)
+            latest.append(max((o for o in options if o[1] < before), key=lambda o: o[0]))
+        if latest[::-1] != earliest:
+            return None
+        placed = earliest
+    groups = [[new[n][0] for n in range(start, end + 1)] for start, end in placed]
+    ids = [word_id for group in groups for word_id in group]
+    if value is None:
+        return ids
+    texts = dict(new)
+    shown = [a for group in groups for a in provenance.atoms(" ".join(texts[w] for w in group))]
+    if provenance.supported(value, ids, texts):
+        return ids
+    return ids if not provenance.has_hidden_characters(value) and provenance.atoms(value) == shown else None
+
+
+def _moved_fields(
+    fields: Mapping[str, Sequence[str]],
+    word_ids: Sequence[str],
+    old: Mapping[str, str],
+    found: Sequence[str],
+    new: Mapping[str, str],
+) -> dict[str, list[str]]:
+    """Each field's words in the new reading, for a fact whose words `word_ids` now read as `found`: the new words
+    holding the same atoms as the field's old ones did. A word with no atoms of its own ("<", "%") is placed by what
+    it says and the atoms before it, and also goes with a neighbour whose atom it changes."""
+
+    def places(ids: Sequence[str], texts: Mapping[str, str]) -> dict[str, set[object]]:
+        out: dict[str, set[object]] = {}
+        start = 0
+        for word_id in ids:
+            end = start + len(provenance.atoms(texts[word_id]))
+            out[word_id] = set(range(start, end)) or {(start, texts[word_id].strip())}
+            start = end
+        return out
+
+    def joins(first: str, second: str) -> bool:
+        a, b = provenance.atoms(new[first]), provenance.atoms(new[second])
+        return (not a or not b) and provenance.atoms(f"{new[first]} {new[second]}") != a + b
+
+    before, after = places(word_ids, old), places(found, new)
+    moved = {}
+    for name, ids in fields.items():
+        cited = set().union(*(before.get(i, set()) for i in ids))
+        here = {i for i in found if after[i] & cited}
+        for first, second in zip(found, found[1:], strict=False):
+            if (first in here or second in here) and joins(first, second):
+                here |= {first, second}
+        if here:
+            moved[name] = [i for i in found if i in here]
+    return moved
 
 
 async def _settle(
@@ -740,16 +849,17 @@ async def _settle(
     old = dict(before)
     new = [(w.id, w.text) for w in page.words]
     polygons = {w.id: list(w.polygon) for w in page.words}
-    moved: dict[uuid.UUID, tuple[list[str], dict[str, float] | None]] = {}
+    moved: dict[uuid.UUID, tuple[list[str], dict[str, float] | None, dict[str, list[str]]]] = {}
     logged: list[tuple[uuid.UUID, list[str], list[str]]] = []
     lost: list[uuid.UUID] = []
-    for fact_id, word_ids, value in await repo.checked_facts(conn, case_id, page_id, crypto):
-        wanted = [old[w] for w in word_ids if w in old]
-        found = _same_words(wanted, value, new) if len(wanted) == len(word_ids) else None
+    for fact_id, word_ids, value, fields in await repo.checked_facts(conn, case_id, page_id, crypto):
+        found = _moved_words(word_ids, value, before, new)
         if found is None:
             lost.append(fact_id)
         else:
-            moved[fact_id] = (found, extract.box(found, polygons, page.width, page.height) if placed else None)
+            box = extract.box(found, polygons, page.width, page.height) if placed else None
+            in_order = [w for w, _ in before if w in word_ids]
+            moved[fact_id] = (found, box, _moved_fields(fields, in_order, old, found, dict(new)))
             logged.append((fact_id, word_ids, found))
     await repo.settle_facts(conn, page_id, moved)
     if logged:
@@ -870,6 +980,9 @@ async def _read_words(ctx: JobContext, services: PipelineServices, scope: BatchS
             ):
                 await services.storage.put(path, blob)  # S3 with no connection held
         async with ctx.transaction() as conn:
+            if before or services.kit is not None and services.kit.settings.lanes.enabled:
+                # Lock order: before `store_words` or the settling of facts touches a row.
+                await page_states.lock_bundle_revisions(conn)
             if scope is not None and not await _may_write(conn, scope, page_id):
                 return  # the page was set aside meanwhile: write nothing (F64)
             rows: list[repo.WordRow] = []
@@ -910,6 +1023,8 @@ async def _read_words(ctx: JobContext, services: PipelineServices, scope: BatchS
             await repo.set_language(conn, page_id, language.detect(" ".join(w.text for w in page.words), spoken))
             if before:
                 await _settle(conn, ctx.case_id, page_id, before, page, services.crypto, placed=source != "expert")
+            elif page.words and services.kit is not None and services.kit.settings.lanes.enabled:
+                await repo.forget_extraction(conn, [page_id])  # its first words: it has not been extracted yet
 
     try:
         await bounded(
@@ -1001,6 +1116,9 @@ class _LoadedPage:
     subject: str
     masked: masked.Masked  # what was hidden from the model, to read its answer back
     read_failure: str | None = None  # why the page has no words: `ocr_failed`, or `altered` (PV-07, PV-10)
+    stripped: str = ""  # `plain_text` with identifiers stripped
+    header: str = ""  # what `text` puts before the page's own words: the page before's, stripped
+    spans: list[pii.Span] = field(default_factory=list)  # the identifiers in `plain_text`
 
 
 async def _load_page(
@@ -1044,10 +1162,14 @@ async def _load_page(
     text = extract.page_text(ordered, stripped.text) if ordered else ""
     found = pii.spans(plain, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
     hidden = masked.Masked(ordered, text, found)
+    own = len(text)
     if header:
         cap = pii.strip(header, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
         text = extract.with_header(text, cap.text)
-    return _LoadedPage(stored, size, texts, ordered, struck, text, page_subject(ordered), hidden, failure)
+    return _LoadedPage(
+        stored, size, texts, ordered, struck, text, page_subject(ordered), hidden, failure,
+        stripped.text, text[: len(text) - own], list(found),
+    )  # fmt: skip
 
 
 def _different_facts(kept: Sequence[Mapping[str, Any]]) -> int:
@@ -1091,6 +1213,74 @@ def _entries_of(
     return entries, sorted_entries.rejected
 
 
+def _new_facts(
+    kept: Sequence[Mapping[str, Any]],
+    ordered: list[tuple[str, str]],
+    struck: set[str],
+    lines: Mapping[str, int],
+    polygons: Mapping[str, list[float]],
+    size: tuple[float, float],
+    pack: Any,
+    who: Any,
+    received: date,
+    *,
+    from_lanes: bool = False,
+) -> list[repo.NewFact]:
+    """The page's facts to store, one for each of `kept` (already checked against their words): result rows checked,
+    dates repaired and judged, fields kept only where the page supports them. A fact `from_lanes` may cite words that
+    stand apart, so its date never adds the words in between."""
+    width, height = size
+    facts: list[repo.NewFact] = []
+    results = pack.focus_rule_facts().results
+    live = {w: t for w, t in ordered if w not in struck}
+    printed = date_repair.printed_on([(w, t) for w, t in ordered if w not in struck], lines, pack)
+    date_words = {w for d in printed for w in d.word_ids}  # a date split over words is no figure either
+    layout = result_rows.Layout([(w, polygons[w]) for w, _ in ordered])
+    read = [f.get("fields") or {} for f in kept if results is not None and f["kind"] == results.fact_kind]
+    units, flags = (
+        {str(fields[key]) for fields in read if key and fields.get(key)}
+        for key in ((results.unit, results.flag) if results is not None else (None, None))
+    )
+    for f in kept:
+        fields = dict(f.get("fields") or {})
+        doubt = None
+        if results is not None and f["kind"] == results.fact_kind:
+            checked = result_rows.check_or_mark(
+                results, fields, str(f["value"]), f["word_ids"], live, layout, date_words, units, flags
+            )
+            doubt = checked.doubt
+            fields = {k: v for k, v in fields.items() if k not in checked.leave_out}
+        dated = date_repair.date_a_fact(
+            str(f["kind"]),
+            fields,
+            f["word_ids"],
+            ordered,
+            struck,
+            lines,
+            pack,
+            anchor=received,
+            dates_of_birth=who.dates_of_birth,
+        )
+        when, basis = dates.checked(dated.when, dated.basis, who.dates_of_birth, received)
+        extra = dated.cite
+        facts.append(
+            repo.NewFact(
+                kind=str(f["kind"]),
+                fields=extract.checked_fields(str(f["kind"]), fields, f["word_ids"], ordered, struck, when, pack),
+                value=str(f["value"]),
+                word_ids=date_repair.cited_with(f["word_ids"], extra, ordered, apart=from_lanes)
+                if extra
+                else list(f["word_ids"]),
+                bbox=extract.box(f["word_ids"], polygons, width, height),
+                event_date=when,
+                date_basis=basis,
+                date_word_ids=dated.date_word_ids,
+                doubtful=doubt is not None,
+            )
+        )
+    return facts
+
+
 async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScope | None = None) -> int:
     """Extracts every page waiting for it, in batches of up to `extract.pages_per_call` pages sent to
     the model in one call (one call per batch, not per page, to stay inside the account-wide Bedrock
@@ -1113,14 +1303,20 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         if scope is None:
             await repo.reset_undone(conn, ctx.case_id)
         waiting = await repo.pages_to_extract(conn, ctx.case_id, first=first, last=last)
-        if not waiting:
-            return 0
-        pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
-        who = await services.identity(conn, ctx.case_id)
-        received = await repo.received_day(conn, ctx.case_id)  # a two-digit year is read back from it
+        if waiting:
+            pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
+            who = await services.identity(conn, ctx.case_id)
+            received = await repo.received_day(conn, ctx.case_id)  # a two-digit year is read back from it
+    if not waiting:
+        await _link_pages(ctx, services, scope)
+        return 0
     if services.kit is None:
         raise ProcessingPaused("model_unavailable")
     steplog.tap_usage(services.kit)
+    if services.kit.settings.lanes.enabled:
+        from app.features.pipeline import lane_extract  # it builds on this module
+
+        return await lane_extract.extract_by_lanes(ctx, services, scope, waiting, pack, who, received)
     limits = services.kit.primary_limits  # the first-choice provider's own ceilings
     task = extract.task_for(pack, limits.max_output_tokens)
     bedrock_task = extract.task_for(pack)  # a re-split call goes to Bedrock, whose answer limit is the default
@@ -1336,56 +1532,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                         evidence = extract.sort_evidence(output, ordered, struck, pack)
                         entries, entries_rejected = again_entries, again_rejected
                         reason = coverage.reason_for(ordered=ordered, struck=struck, kept=kept, entries=entries)
-            facts = []
-            results = pack.focus_rule_facts().results
-            live = {w: t for w, t in ordered if w not in struck}
-            printed = date_repair.printed_on([(w, t) for w, t in ordered if w not in struck], lines, pack)
-            date_words = {w for d in printed for w in d.word_ids}  # a date split over words is no figure either
-            layout = result_rows.Layout([(w.word_id, w.polygon) for w in stored])
-            read = [f.get("fields") or {} for f in kept if results is not None and f["kind"] == results.fact_kind]
-            units, flags = (
-                {str(fields[key]) for fields in read if key and fields.get(key)}
-                for key in ((results.unit, results.flag) if results is not None else (None, None))
-            )
-            for f in kept:
-                fields = dict(f.get("fields") or {})
-                doubt = None
-                if results is not None and f["kind"] == results.fact_kind:
-                    checked = result_rows.check_or_mark(
-                        results, fields, str(f["value"]), f["word_ids"], live, layout, date_words, units, flags
-                    )
-                    doubt = checked.doubt
-                    fields = {k: v for k, v in fields.items() if k not in checked.leave_out}
-                dated = date_repair.date_a_fact(
-                    str(f["kind"]),
-                    fields,
-                    f["word_ids"],
-                    ordered,
-                    struck,
-                    lines,
-                    pack,
-                    anchor=received,
-                    dates_of_birth=who.dates_of_birth,
-                )
-                when, basis = dates.checked(dated.when, dated.basis, who.dates_of_birth, received)
-                extra = dated.cite
-                facts.append(
-                    repo.NewFact(
-                        kind=str(f["kind"]),
-                        fields=extract.checked_fields(
-                            str(f["kind"]), fields, f["word_ids"], ordered, struck, when, pack
-                        ),
-                        value=str(f["value"]),
-                        word_ids=(
-                            date_repair.cited_with(f["word_ids"], extra, ordered) if extra else list(f["word_ids"])
-                        ),
-                        bbox=extract.box(f["word_ids"], polygons, width, height),
-                        event_date=when,
-                        date_basis=basis,
-                        date_word_ids=dated.date_word_ids,
-                        doubtful=doubt is not None,
-                    )
-                )
+            facts = _new_facts(kept, ordered, struck, lines, polygons, (width, height), pack, who, received)
             async with writes, ctx.transaction() as conn:
                 if scope is not None and not await _may_write(conn, scope, page_id):
                     return  # the page was set aside meanwhile: write nothing (F64)
@@ -1479,6 +1626,14 @@ async def _suggest_quarantine(ctx: JobContext, services: PipelineServices) -> No
     if flagged:
         async with ctx.transaction() as conn:
             await repo.add_suggestions(conn, ctx.case_id, flagged, quarantine.REASON)
+
+
+async def _link_pages(ctx: JobContext, services: PipelineServices, scope: BatchScope | None = None) -> None:
+    """With the lanes on, the links over page breaks still to be made from what is stored; otherwise nothing."""
+    if services.kit is not None and services.kit.settings.lanes.enabled:
+        from app.features.pipeline import lane_extract  # it builds on this module
+
+        await lane_extract.link_stored(ctx, services, scope)
 
 
 async def _sort(ctx: JobContext, services: PipelineServices) -> None:
@@ -1942,6 +2097,7 @@ async def _tail(ctx: JobContext, services: PipelineServices) -> None:
         extracted = await repo.sort_batch_count(conn, ctx.job_id)
     if extracted:
         await ctx.progress(STEP_STARTS["sort"], step="sort", monotone=True)
+        await _link_pages(ctx, services)  # between two batches, which neither child may write
         await _suggest_quarantine(ctx, services)
     await _run_steps(ctx, services, STEPS[3:])
     await run_step(ctx, services, "embed")  # the children embedded their pages; this catches any left
@@ -2142,7 +2298,11 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                 )
                 if got is None:
                     continue
-                cited = date_repair.cited_with(fact.word_ids, got.cite, ordered) if got.cite else None
+                cited = (
+                    date_repair.cited_with(fact.word_ids, got.cite, ordered, apart=fact.from_lanes)
+                    if got.cite
+                    else None
+                )
                 if await repo.set_fact_event_date(
                     conn,
                     ctx.case_id,

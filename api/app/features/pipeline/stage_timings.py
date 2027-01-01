@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-STAGES = frozenset({"split", "ocr", "sort", "duplicates", "missing", "embed"})
+STAGES = frozenset({"split", "ocr", "sort", "duplicates", "missing", "embed", "lane1", "lane2", "lane3", "sweep"})
 OUTCOMES = frozenset({"ok", "paused", "cancelled", "failed"})
 WRITE_SECONDS = 1.0  # a slow database must not hold the job up
 
