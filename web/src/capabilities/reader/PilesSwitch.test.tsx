@@ -38,7 +38,7 @@ test("after choosing another group, nothing of the last one is shown under its n
   await userEvent.click(await tab(/^Other pages/));
   expect(await tab(/^Other pages/)).toHaveAttribute("aria-current", "page");
   expect(screen.queryByRole("heading", { level: 2, name: "Other pages" })).toBeNull();
-  expect(screen.queryByText("1 of 1 read")).toBeNull();
+  expect(screen.queryByText("1 entry in this group")).toBeNull();
   expect(screen.queryByLabelText("Entry on page 11")).toBeNull();
   held.release();
   expect(await row(12)).toBeVisible();
@@ -72,7 +72,7 @@ test("going to another group and straight back shows the first group's own entri
   await settle();
   expect(await row(11)).toBeVisible();
   expect(screen.getByRole("heading", { level: 2, name: "To read" })).toBeVisible();
-  expect(screen.getByText("1 of 1 read")).toBeVisible();
+  expect(screen.getByText("1 entry in this group")).toBeVisible();
   expect(screen.queryByLabelText("Entry on page 12")).toBeNull();
 });
 

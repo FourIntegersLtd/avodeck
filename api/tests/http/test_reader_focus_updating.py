@@ -4,8 +4,8 @@ A decision on a copy or on a page set aside queues a new sort of the same confir
 finished sort left still stands, so the lists, the counts and "the next entry" keep serving it, and
 `GET /v1/cases/{id}/entries` says so with `updating: true` (left out at any other time). An entry that sort did not
 have (its page was brought back, or split since) is listed on the last level: no record drops out of the order. The
-first sort of a version has no order to show yet, and what must not rest on an order about to change (the spot check,
-what moved) still waits.
+first sort of a version has no order to show yet, and what must not rest on an order about to change (the spot check)
+still waits.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ import psycopg
 import pytest
 
 from app.features.reader import reading_order
-from tests.http.test_reader_focus_moved import confirm, sort
 from tests.http.test_reader_focus_piles_routes import (  # noqa: F401
     BANDS,
     BEFORE,
@@ -28,10 +27,30 @@ from tests.http.test_reader_focus_piles_routes import (  # noqa: F401
     storage,
     world,
 )
+from tests.support.focus import add_focus_version
 from tests.support.page_versions import read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
+
+def confirm(admin: psycopg.Connection, w: dict[str, Any], version: int) -> uuid.UUID:
+    return add_focus_version(admin, w["case"], version, w["expert"], {"issues": [], "terms": []})
+
+
+def sort(
+    admin: psycopg.Connection,
+    w: dict[str, Any],
+    version: uuid.UUID,
+    bands: dict[int, str],
+    core: tuple[int, ...] = (),
+) -> None:
+    for n, band in bands.items():
+        admin.execute(
+            "insert into app.entry_focus_scores (entry_id, case_id, focus_version_id, band, score, matched, core,"
+            " core_reason) values (%s, %s, %s, %s, 1, '[]', %s, %s)",
+            (w["entries"][n], w["case"], version, band, n in core, "period" if n in core else None),
+        )
+
 
 SAME = dict(zip((1, 2, 3, 4, 5), BANDS, strict=True))
 
@@ -274,10 +293,7 @@ async def test_what_must_not_rest_on_an_order_about_to_change_still_waits(
 ) -> None:
     sort(admin, world, confirm(admin, world, 2), {**SAME, 1: "none"})
     client = await client_for(world["expert"])
-    moved = (await _get(client, world, "focus/searches"))["moved"]
-    assert (moved["earlier"], moved["later"]) == (0, 1)
     job = sort_again(admin, seed, world)
-    assert "moved" not in await _get(client, world, "focus/searches")
     refused = await client.post(f"{base(world)}/focus/spot-check")
     assert refused.status_code == 409 and refused.json()["error"]["code"] == "not_ready"
     _step(admin, job, "running", "done")

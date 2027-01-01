@@ -16,6 +16,7 @@ import psycopg
 import pytest
 
 from app.core.contracts.focus import Evidence, priority_level
+from app.core.contracts.review_obligations import sign_off_counts
 from app.core.packs import default_library
 from tests.http.test_reader_focus_piles_routes import aconn, app, base, serve, storage, world  # noqa: F401
 from tests.repository.test_pipeline_record_entries import add_entry
@@ -36,20 +37,12 @@ SECRETS = ("zz_secret_reason", "zz_secret_grade", "zz-model", "zz-prompt", "w7",
 def _versions(admin: psycopg.Connection, w: dict[str, Any], n: int) -> tuple[uuid.UUID, uuid.UUID]:
     """The page's current picture and words, as the pipeline records them."""
     page, case = w["pages"][n], w["case"]
-    found = admin.execute(
-        "select s.id, t.id from app.page_source_versions s join app.page_text_versions t on t.source_version_id = s.id"
-        " where s.page_id = %s and s.superseded_at is null and t.superseded_at is null",
-        (page,),
+    source = version_page(admin, case, page)
+    row = admin.execute(
+        "select id from app.page_text_versions where page_id = %s and superseded_at is null", (page,)
     ).fetchone()
-    if found:
-        return found[0], found[1]
-    source, text = version_page(admin, case, page), uuid.uuid4()
-    admin.execute(
-        "insert into app.page_text_versions (id, case_id, page_id, source_version_id, words_fingerprint, word_count,"
-        " source_event) values (%s, %s, %s, %s, %s, 1, %s)",
-        (text, case, page, source, bytes(32), f"zz:{text}"),
-    )
-    return source, text
+    assert row is not None
+    return source, row[0]
 
 
 def _owe(
@@ -216,8 +209,98 @@ async def test_a_page_owed_with_no_entry_is_still_listed(
     client = await client_for(found["expert"])
     body = await _listed(client, found)
     extra = _by_page(body)[6]
-    assert extra["id"] is None and extra["list"] == "to_read" and extra["section_position"] == 1
+    assert extra["id"] == str(page), "a missing id would say that the page could not be taken apart"
+    assert set(extra) == BEFORE and extra["list"] == "to_read" and extra["section_position"] == 1
     assert body["counts"] == {"to_read": 1, "other": 5}
+
+
+async def test_a_page_owed_with_no_entry_is_opened_and_read_like_any_other(
+    client_for: Any,
+    admin: psycopg.Connection,
+    seed: Seed,
+    serve: Any,  # noqa: F811
+    found: dict[str, Any],
+) -> None:
+    page = seed.page(found["case"], seed.document(found["case"]), 6)
+    found["pages"][6] = page
+    _owe(admin, found, 6, "processing_exception", "ocr_failed", entry=False)
+    client = await client_for(found["expert"])
+    url = f"{base(found)}/entries/{page}/read"
+    unseen = await client.post(url, json={"dwell_seconds": 3})
+    assert unseen.status_code == 409 and unseen.json()["error"]["code"] == "not_seen"
+    await serve(found, found["expert"], 6)
+    assert (await client.post(url, json={"dwell_seconds": 3})).json()["pages_read"] == [6]
+    (opened,) = (await _listed(client, found, entry_id=str(page)))["entries"]
+    assert [o["label_key"] for o in opened["obligations"]] == ["ocr_failed"]
+    assert (await _listed(client, found))["counts"] == {"to_read": 0, "other": 5}
+
+
+async def test_a_read_that_closed_nothing_is_asked_for_again(
+    client_for: Any,
+    admin: psycopg.Connection,
+    serve: Any,  # noqa: F811
+    found: dict[str, Any],
+) -> None:
+    """A read from before pictures had versions opens the page but ends no obligation: the page is still to be read,
+    the way on leads to it, and reading it again closes it."""
+    _owe(admin, found, 2, "core", "period")
+    admin.execute("update app.page_source_versions set legacy = true where page_id = %s", (found["pages"][2],))
+    for who in ("expert", "assistant"):
+        admin.execute(
+            "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds) values (%s, %s, %s, 5)",
+            (found["case"], found["pages"][2], found[who]),
+        )
+    client = await client_for(found["expert"])
+    entry = _by_page(await _listed(client, found))[2]
+    assert (entry["read"], entry["list"], entry["read_again"]) == (True, "to_read", True)
+    assert (await client.get(f"{base(found)}/entries/next")).json()["entry"]["first_page"] == 2
+    helper = await client_for(found["assistant"])  # only the named expert's read ends an obligation
+    assert "read_again" not in _by_page(await _listed(helper, found))[2]
+    assert (await helper.get(f"{base(found)}/entries/next")).json()["entry"]["first_page"] != 2
+    await serve(found, found["expert"], 2)
+    url = f"{base(found)}/entries/{found['entries'][2]}/read"
+    assert (await client.post(url, json={"dwell_seconds": 3})).json()["pages_read"] == [2]
+    entry = _by_page(await _listed(client, found))[2]
+    assert entry["list"] == "other" and "read_again" not in entry
+
+
+async def test_whether_the_pages_are_checked_is_asked_before_what_is_owed(
+    client_for: Any, monkeypatch: pytest.MonkeyPatch, found: dict[str, Any]
+) -> None:
+    """Asked after, a run that ends in between would vouch for a list read before it."""
+    asked: list[str] = []
+
+    def noting(where: str, name: str) -> None:
+        module = __import__(f"app.features.reader.{where}", fromlist=[name])
+        real = getattr(module, name)
+
+        async def call(*args: Any) -> Any:
+            asked.append(name)
+            return await real(*args)
+
+        monkeypatch.setattr(module, name, call)
+
+    noting("reading_order", "ledger_state")
+    noting("reading_order", "open_obligations")
+    noting("focus_routes", "ledger_state")
+    noting("focus_routes", "sign_off_counts")
+    client = await client_for(found["expert"])
+    await _listed(client, found)
+    await client.get(f"{base(found)}/reading-left")
+    assert asked == ["ledger_state", "open_obligations", "ledger_state", "sign_off_counts"]
+
+
+async def test_the_sign_off_counts_are_one_look_at_the_obligations(aconn: psycopg.AsyncConnection) -> None:  # noqa: F811
+    """Two looks could count, by origin, a page that became owed between them and is not read."""
+    looks: list[str] = []
+
+    class Counting:
+        async def execute(self, query: Any, params: Any = None) -> Any:
+            looks.append(str(query))
+            return await aconn.execute(query, params)
+
+    await sign_off_counts(Counting(), uuid.uuid4())  # type: ignore[arg-type]
+    assert len(looks) == 1
 
 
 @pytest.mark.parametrize("params", [{"pile": "match"}, {"core": "true"}, {"pile": "none", "core": "true"}])

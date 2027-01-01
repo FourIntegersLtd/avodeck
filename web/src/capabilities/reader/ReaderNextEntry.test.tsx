@@ -66,6 +66,22 @@ describe("After reading an entry from the reading order", () => {
   });
 });
 
+describe("A page whose earlier read did not count", () => {
+  test("says why, and can be read again before going on", async () => {
+    const now = mockOrder([opened({ list: "to_read", sort_order: 1, read: true, read_again: true }), orderEntry(42)]);
+    now.reader.read = true;
+    const { user } = renderAt(AT);
+    const button = await screen.findByRole("button", { name: /^I've read this/ });
+    expect(screen.getByText(/Please read this page again/)).toBeVisible();
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
+    await nextButton();
+    expect(now.entries[0]?.read_again).toBeUndefined();
+    expect(screen.queryByText(/Please read this page again/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^I've read this/ })).toBeNull();
+  });
+});
+
 describe("The keys on an entry opened from the reading order", () => {
   test.each(["{ArrowRight}", "j"])("%s does what the button does: the next entry", async (key) => {
     const { user, router } = await openAndRead([opened(), orderEntry(42)]);

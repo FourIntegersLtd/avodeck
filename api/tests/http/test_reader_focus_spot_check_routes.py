@@ -32,7 +32,7 @@ from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.db import Database
 from app.features.reader import focus_spot_check, focus_words
 from app.features.reader.focus_spot_check import draw_entries
-from tests.http.test_reader_focus_piles_routes import version_words
+from tests.support.page_versions import version_page
 from tests.repository.test_pipeline_record_entries import add_entry
 from tests.support.files import build_app
 from tests.support.focus import add_focus_version
@@ -121,7 +121,7 @@ def read_page(admin: psycopg.Connection, case: uuid.UUID, page: uuid.UUID, perso
     """The person has read the page's current picture (a row in the read log, as the reader writes it)."""
     current = "select id from app.page_source_versions where page_id = %s and superseded_at is null"
     if admin.execute(current, (page,)).fetchone() is None:
-        version_words(admin, case, page)
+        version_page(admin, case, page)
     admin.execute(
         "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds, source_version_id)"
         " select %s, %s, %s, 20, id from app.page_source_versions where page_id = %s and superseded_at is null",
@@ -366,7 +366,7 @@ async def test_a_drawn_entry_whose_date_needs_checking_says_so(
     assert {(e["kind"], e["date_basis"]) for e in made["entries"]} == {(None, None)}  # not before the page is read
     for drawn in made["entries"]:
         page = world["page_of"][uuid.UUID(drawn["id"])]
-        version_words(admin, world["case"], page)
+        version_page(admin, world["case"], page)
         admin.execute(
             "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds, source_version_id)"
             " select %s, page_id, %s, 20, id from app.page_source_versions where page_id = %s"

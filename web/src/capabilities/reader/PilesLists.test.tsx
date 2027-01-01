@@ -59,10 +59,20 @@ test("a read entry says what it is and, in plain words, why it was to be read", 
   expect(one).not.toHaveTextContent(/zz_key|zz_unnamed/);
 });
 
-test("a page to read with no entry leads to its page", async () => {
-  mockOrder([orderEntry(11, { id: null, list: "to_read", sort_order: 1 })]);
+test("'To read' says how many are in it: a page read leaves it, so no share of it is ever read", async () => {
+  mockOrder([orderEntry(11, { list: "to_read", sort_order: 1 }), orderEntry(12, { list: "to_read", sort_order: 1 })]);
   renderAt(PATH);
-  expect(within(await row(11)).getByRole("link", { name: "Read page 11" })).toHaveAttribute("href", `/cases/${CASE_ID}/read/11`);
+  await row(11);
+  expect(screen.getByText("2 entries in this group")).toBeVisible();
+  expect(screen.queryByText(/of 2 read/)).toBeNull();
+});
+
+test("a page whose earlier read did not count says to read it again, never that it is done", async () => {
+  mockOrder([readEntry(11, { list: "to_read", sort_order: 1, read_again: true })]);
+  renderAt(PATH);
+  const one = await row(11);
+  expect(within(one).getByText("Please read this page again")).toBeVisible();
+  expect(within(one).queryByText("You've read this")).toBeNull();
 });
 
 describe("While the pages are being checked", () => {

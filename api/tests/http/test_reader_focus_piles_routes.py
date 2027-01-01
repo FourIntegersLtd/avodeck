@@ -98,16 +98,6 @@ def serve(admin: psycopg.Connection, aconn: psycopg.AsyncConnection, storage: Ca
     return _serve
 
 
-def version_words(admin: psycopg.Connection, case: uuid.UUID, page: uuid.UUID) -> None:
-    """The page's current picture and the words read from it: a read holds only with both."""
-    source = version_page(admin, case, page)
-    admin.execute(
-        "insert into app.page_text_versions (case_id, page_id, source_version_id, words_fingerprint, word_count,"
-        " source_event) values (%s, %s, %s, %s, 0, %s)",
-        (case, page, source, bytes(32), f"zz:{uuid.uuid4()}"),
-    )
-
-
 @pytest.fixture
 def world(admin: psycopg.Connection, seed: Seed) -> dict[str, Any]:
     expert, assistant, viewer, stranger = seed.person(), seed.person(), seed.person(), seed.person()
@@ -118,7 +108,7 @@ def world(admin: psycopg.Connection, seed: Seed) -> dict[str, Any]:
     doc = seed.document(case)
     pages = {n: seed.page(case, doc, n) for n in (1, 2, 3, 4, 5)}
     for page in pages.values():
-        version_words(admin, case, page)
+        version_page(admin, case, page)
     issue = add_focus_issue(admin, case)
     term = add_focus_term(admin, case, issue, "anaemia")
     version = add_focus_version(
@@ -414,7 +404,7 @@ def _scored(
 ) -> uuid.UUID:
     """One more page with one entry; scored into `band` (no score row at all when `band` is None)."""
     page = seed.page(w["case"], seed.document(w["case"]), n)
-    version_words(admin, w["case"], page)
+    version_page(admin, w["case"], page)
     entry = add_entry(admin, w["case"], page, 1)
     if band is not None:
         admin.execute(
