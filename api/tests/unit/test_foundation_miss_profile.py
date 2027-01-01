@@ -7,11 +7,16 @@ test are pure (`app.evals.miss_profile`), so no database and no model is involve
 
 from __future__ import annotations
 
+import collections
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from app.core.packs import REPO, load_library
 from app.evals import miss_profile as mp
+from app.evals import recorded_run
+from tests.support.packs import FIXTURE
 
 VALUE = "hb 120"
 
@@ -257,3 +262,154 @@ def test_the_report_holds_no_page_text_or_values() -> None:
         assert needle in text
     for cause in mp.CAUSES:
         assert cause.replace("_", " ") in text or mp.LABELS[cause] in text
+
+
+# --- repeats, what the recordings cannot show, and words not located --------------------------------
+
+TWICE = ("hb", "120", "seen", "hb", "120")
+
+
+def test_a_missed_repeat_is_tested_against_its_own_occurrence() -> None:
+    # printed twice, listed twice citing the first, stored once: the second printing is cited by nothing
+    merged = answer(fact(["w1", "w2"]), fact(["w1", "w2"]))
+    run = run_of([STORED], p1=page(w=words(*TWICE), answers=[merged]))
+    profile = mp.build(run, wanted(2), RULES)
+    assert profile["by_cause"][mp.MERGED] == 1
+    for signal in ("words_cited_by_nothing", "filled_row_without_fact"):
+        assert profile["signal_cause"][mp.MERGED][signal] == {"fires": 1}
+    # only the second printing cited: the miss is the first
+    run = run_of([STORED], p1=page(w=words(*TWICE), answers=[answer(fact(["w4", "w5"]))]))
+    assert mp.build(run, wanted(2), RULES)["observability"]["fired"] == 1
+
+
+def test_merged_is_said_only_when_the_cited_words_match() -> None:
+    apart = answer(fact(["w1", "w2"]), fact(["w4", "w5"]))
+    run = run_of([STORED], p1=page(w=words(*TWICE), answers=[apart]))
+    assert [m.cause for m in mp.classify(run, wanted(2))] == [mp.OTHER]
+
+
+def test_a_refused_fact_is_matched_by_kind_and_cited_words_not_by_value() -> None:
+    wrong_value = answer(fact(["w1", "w2"], value="hb 999", status="refused"))
+    assert [m.cause for m in mp.classify(one(answers=[wrong_value]), wanted())] == [mp.REJECTED]
+    other_kind = answer(fact(["w1", "w2"], kind="task", value="hb 999", status="refused"))
+    assert [m.cause for m in mp.classify(one(answers=[other_kind]), wanted())] == [mp.ABSENT]
+    elsewhere = answer(fact(["w5"], value="hb 999", status="refused"))
+    assert [m.cause for m in mp.classify(one(answers=[elsewhere]), wanted())] == [mp.ABSENT]
+    wrong_words = answer(fact(["w5"], status="refused"))  # the right value citing the wrong words
+    assert [m.cause for m in mp.classify(one(answers=[wrong_words]), wanted())] == [mp.REJECTED]
+
+
+def test_the_coverage_signal_is_left_out_of_the_figure_for_a_recorded_run() -> None:
+    run = one(reason="low_coverage")  # its only signal
+    assert mp.observability(run, wanted(), RULES)["fired"] == 0
+    text = mp.render(mp.build(run, wanted(), RULES), code_lines=str, commands=[])
+    row = next(line for line in text.splitlines() if line.startswith(f"| {mp.SIGNAL_LABELS['coverage_below_floor']}"))
+    assert "not measurable" in row
+    live = {**run, "recorded": False}
+    assert mp.observability(live, wanted(), RULES)["fired"] == 1
+    text = mp.render(mp.build(live, wanted(), RULES), code_lines=str, commands=[])
+    assert "not measurable on recordings" not in text and "recordings cannot show" not in text
+
+
+def test_words_not_found_as_one_run_are_told_apart_and_counted_both_ways() -> None:
+    run = run_of([], p1=page(w=words("120", "x", "hb"), answers=[answer()], handwriting=True), p2=page())
+    truth = wanted() + [{"page": 2, "kind": "task", "value": "ok", "quote": "ok", "fields": {}}]
+    assert [e.reason for e in mp.annotation_errors(run, truth)] == ["words_present_not_one_run"]
+    profile = mp.build(run, truth, RULES)
+    assert profile["observability"]["counted"] == 1
+    assert profile["observability_with_unlocated"]["counted"] == 2
+    assert profile["observability_with_unlocated"]["fired"] >= 1  # the handwriting page
+    assert profile["unlocated_on_handwriting_pages"] == 1
+    assert set(profile["observability"]["by_kind"]) == {"result", "task"}
+    assert profile["observability"]["by_kind"]["result"] == {"counted": 0, "fired": 0}
+
+
+def test_the_pack_gives_the_words_that_make_a_token_fact_like() -> None:
+    rules = mp.rules_from_pack(load_library(FIXTURE.root).combine(*FIXTURE.codes))
+    assert "alphaterm" in rules.vocabulary
+    run = one(w=words("Alphaterm:", "noted"))
+    assert mp.fact_like_token(run, {**wanted()[0], "value": "alphaterm noted", "quote": ""}, rules) is True
+
+
+def test_the_lane_zero_section_leads_with_the_pages_safe_to_skip() -> None:
+    run = run_of([], p1=page(w=[]), p2=page(w=words("a", "b")))
+    text = mp.render(mp.build(run, wanted(page_no=2), RULES), code_lines=str, commands=[])
+    section = text.split("## Lane 0 share")[1].split("##")[0].strip().splitlines()
+    assert section[0].startswith("Pages safe to skip: at most 1 of 2")
+
+
+def test_the_report_states_no_conclusion_the_counts_do_not_give() -> None:
+    differs = [answer(fact(["w1", "w2"])), answer(origin="coverage")]
+    run = one(answers=differs)
+    notes = mp.notes_for(run, wanted())
+    text = mp.render(mp.build(run, wanted(), RULES), code_lines=str, commands=[], notes=notes)
+    for claim in ("3,499", "773", "near-universal", "changed nothing", "would not lose"):
+        assert claim not in text
+    assert "0 of them" in notes[0] and len(notes) == 1  # no repeated listing, so nothing said about them
+    repeats = one(answers=[answer(fact(["w1", "w2"]), fact(["w1", "w2"]), fact(["w1", "w2"]))])
+    assert mp.notes_for(repeats, wanted())[1].startswith("2 ")
+
+
+def test_each_cause_with_a_place_in_the_code_is_found_there() -> None:
+    for cause in mp.CODE_ANCHORS:
+        path, _, line = mp.code_location(cause, REPO).rpartition(":")
+        assert path == mp.CODE_ANCHORS[cause][0] and line.isdigit()
+    assert mp.code_location(mp.OTHER, REPO).startswith("none")
+
+
+# --- the recorded run -------------------------------------------------------------------------------
+
+TEXTS = {"w1": "hb", "w2": "120", "w3": "gone"}
+
+
+def raw(*facts: tuple[str, list[str]]) -> dict[str, Any]:
+    return {"facts": [{"kind": "result", "value": v, "word_ids": ids} for v, ids in facts]}
+
+
+def test_each_fact_of_an_answer_is_kept_refused_or_struck() -> None:
+    found = recorded_run.fact_statuses(
+        raw(("hb 120", ["w1", "w2"]), ("hb 999", ["w1", "w2"]), ("gone", ["w3"])), TEXTS, {"w3"}
+    )
+    assert [f["status"] for f in found] == ["kept", "refused", "struck"]
+
+
+def test_a_later_answer_is_a_retry_after_a_refusal_and_a_coverage_ask_otherwise() -> None:
+    good, bad = raw(("hb 120", ["w1", "w2"])), raw(("hb 999", ["w1", "w2"]))
+    assert [a["origin"] for a in recorded_run.answers_of([good, good], TEXTS, set())] == ["first", "coverage"]
+    assert [a["origin"] for a in recorded_run.answers_of([bad, good], TEXTS, set())] == ["first", "retry"]
+
+
+def test_the_answer_that_stood_is_chosen_as_the_live_check_chooses_it() -> None:
+    good, bad = raw(("hb 120", ["w1", "w2"])), raw(("hb 999", ["w1", "w2"]))
+    none_stored: collections.Counter[tuple[str, str]] = collections.Counter()
+    assert recorded_run.stood_of([bad, raw()], TEXTS, set(), none_stored) == 1  # fewer refused
+    assert recorded_run.stood_of([good, good], TEXTS, set(), none_stored) == 0  # a tie keeps the first
+    assert recorded_run.stood_of([raw(), good], TEXTS, set(), collections.Counter({("result", "hb 120"): 1})) == 1
+    assert recorded_run.stood_of([], TEXTS, set(), none_stored) == 0
+
+
+@pytest.mark.parametrize(
+    "dsn",
+    [
+        "postgresql://u:p@db.example.com:57322/postgres",
+        "postgresql://u:p@127.0.0.1:55322/postgres",
+        "postgresql://u:p@127.0.0.1:56322/postgres",
+        "postgresql://u:p@127.0.0.1/postgres",
+    ],
+)
+def test_the_run_refuses_any_database_but_the_local_scratch_one(dsn: str) -> None:
+    with pytest.raises(SystemExit):
+        recorded_run.check_dsn(dsn)
+
+
+def test_the_run_takes_the_local_scratch_database() -> None:
+    recorded_run.check_dsn("postgresql://u:p@127.0.0.1:57322/postgres")
+
+
+def test_the_run_file_is_never_written_inside_the_repository(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def record(out: Path) -> dict[str, Any]:
+        raise AssertionError("the run started")
+
+    monkeypatch.setattr(recorded_run, "record", record)
+    with pytest.raises(SystemExit, match="outside the repository"):
+        recorded_run.main(["--out", str(REPO / "evals" / "run.json")])
