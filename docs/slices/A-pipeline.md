@@ -24,6 +24,8 @@ After upload, the expert gets a numbered, sorted bundle: every page read by OCR,
 ## Tables owned
 `ocr_words`, `missing_items`, `record_gaps`, `record_entries`, `instructing_party_requests`. Writes the OCR/source/duplicate columns of `pages` and inserts `facts` with status `suggested` (contract owned by foundation).
 
+Page versions and review obligations (migrations 0180 to 0182, focused-review rebuild P1a): `page_source_versions`, `page_text_versions`, `page_review_obligations`, `page_review_obligation_transfers`, `page_review_dispositions`, `case_review_ledgers`.
+
 ## Worker job: `process_bundle` / `process_pages`
 split (pikepdf) → render 150–200 dpi (pypdfium2) → hashes → text-layer check (born-digital pages: words from pypdfium2, no OCR) → **T-07a** OCR (Azure DI Layout) for the rest → low-confidence flag → `pii.strip` → **T-07b** extraction (Sonnet 5, cached prompt), up to `extraction_batch_size` pages (default 10) per call, to stay inside the cell's Bedrock on-demand throughput ceiling — the model answers each page under its own `page_no`, never citing another page's word IDs → `provenance.check` per page → date normalisation (dateparser, date order from the pack) → duplicates (pHash + MinHash + rapidfuzz, with date/value equality) → record gaps (monthly density per source) → **T-07c** missing documents (references matched to inventory) → embeddings (bge-small) → email via Resend ("Your bundle is ready", no patient details).
 
