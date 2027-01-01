@@ -1,8 +1,9 @@
 """Cuts a page into rows, lines and clauses (decision 0049 rule 1): pure, no database.
 
 The first word of each is an anchor the model may point at, so the same words always give the same anchors. A
-printed row with a column gap, next to another such row, is read as a table row, whatever order its words are
-stored in. Everything else is a printed line, never joined to the next one, cut at the pack's literal splitters.
+printed row with a column gap is read as a table row, whatever order its words are stored in, when a row close to
+it has a gap in line with its own; two columns of running text are not a table. Everything else is a printed line,
+never joined to the next one, cut at the pack's literal splitters.
 """
 
 from __future__ import annotations
@@ -15,25 +16,52 @@ from app.features.pipeline import dates
 from app.features.pipeline.lane_types import Occurrence, PageWord
 from app.features.pipeline.result_rows import Layout
 
+_ROW_GAP = 4.0  # word heights: further apart than this, two rows are not one table
+_PROSE_CELL = 3  # words: two cells of this many or more, side by side, are running text in two columns
 
-def _table_rows(words: Sequence[PageWord], layout: Layout) -> list[list[str]]:
-    """The printed rows that have a column gap and sit next to another row that has one."""
-    placed = [w for w in words if layout.placed(w.word_id)]
-    height = {w.word_id: sum((w.polygon or ())[1::2]) / 4 for w in placed}
+
+class _Rows(Layout):
+    """`Layout` with what telling a table needs: where a row is down the page and where its column gaps are,
+    both measured along the way the text runs, so a turned page reads as an upright one."""
+
+    def down(self, row: Sequence[str]) -> tuple[int, float]:
+        place = self._places[row[0]]
+        return place.turn, place.across
+
+    def gaps(self, row: Sequence[str]) -> list[tuple[float, float]]:
+        ends = [
+            (self._places[a], self._places[b]) for a, b in pairwise(self.row(row[0], row)) if not self.touching(a, b)
+        ]
+        return [(a.along + a.length / 2, b.along - b.length / 2) for a, b in ends]
+
+    def prose(self, row: Sequence[str]) -> bool:
+        """Whether the row is two long runs of words with one gap between them."""
+        ordered = self.row(row[0], row)
+        cuts = [n for n, (a, b) in enumerate(pairwise(ordered), start=1) if not self.touching(a, b)]
+        return len(cuts) == 1 and min(cuts[0], len(ordered) - cuts[0]) >= _PROSE_CELL
+
+    def one_table(self, one: Sequence[str], two: Sequence[str]) -> bool:
+        """Whether two rows are close, with a column gap in line."""
+        a, b = self._places[one[0]], self._places[two[0]]
+        if a.turn != b.turn or abs(a.across - b.across) > _ROW_GAP * max(a.height, b.height):
+            return False
+        if self.prose(one) and self.prose(two):
+            return False
+        return any(left < end and start < right for left, right in self.gaps(one) for start, end in self.gaps(two))
+
+
+def _table_rows(words: Sequence[PageWord], layout: _Rows) -> list[list[str]]:
+    """The printed rows that sit next to another row of the same table."""
     rows: list[list[str]] = []
-    for word in placed:
+    for word in (w for w in words if layout.placed(w.word_id)):
         row = next((r for r in rows if layout.together(r[0], word.word_id)), None)
         if row is None:
             rows.append([word.word_id])
         else:
             row.append(word.word_id)
-    rows.sort(key=lambda r: height[r[0]])
-    gapped = [any(not layout.touching(a, b) for a, b in pairwise(layout.row(r[0], r))) for r in rows]
-    return [
-        row
-        for n, row in enumerate(rows)
-        if gapped[n] and ((n > 0 and gapped[n - 1]) or (n + 1 < len(rows) and gapped[n + 1]))
-    ]
+    rows.sort(key=layout.down)
+    joined = [layout.one_table(a, b) for a, b in pairwise(rows)]
+    return [row for row, above, below in zip(rows, [False, *joined], [*joined, False], strict=False) if above or below]
 
 
 def _cuts(texts: Sequence[str], splitters: Sequence[str]) -> list[int]:
@@ -67,7 +95,7 @@ def _cuts(texts: Sequence[str], splitters: Sequence[str]) -> list[int]:
 
 def segment(words: Sequence[PageWord], splitters: Sequence[str]) -> tuple[Occurrence, ...]:
     """The page's occurrences in the order of their first words; every word is in exactly one."""
-    layout = Layout((w.word_id, w.polygon or ()) for w in words)
+    layout = _Rows((w.word_id, w.polygon or ()) for w in words)
     lines = dates.line_numbers((w.word_id, w.polygon or ()) for w in words)
     position = {w.word_id: n for n, w in enumerate(words)}
     found: list[Occurrence] = []

@@ -5,19 +5,21 @@ pure pieces, no database, no model call.
   written value. `value` is in the schema only for handwriting, or when the pack lists a field whose value is not
   a span; there are no printed dates.
 - `page_text`: the identifier-stripped page, one word per line, with the anchors on offer marked.
+- `unmarked`: that text without the marks, which is what `masked.Masked` must be given.
 - `read_page`: one page's answer turned into facts. Every value comes from the cited words and passes
   `provenance.check`; what does not is refused with a fixed code, never with page text (rules 2 and 6).
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from typing import Any, Protocol
 
-from app.core.ai import provenance
+from app.core.ai import pii, provenance
 from app.core.ai.kit import AiTask
 from app.core.packs import MergedPack
 from app.features.pipeline import dates, extract
@@ -25,6 +27,7 @@ from app.features.pipeline.lane_types import FieldValue, Occurrence, PageWord, P
 
 PROMPT_VERSION = "2027-01-01.1"
 ANCHOR_MARK = "> "
+_PLACEHOLDER = re.compile(r"\[([A-Z][A-Z_]*)_\d+\]")  # what `pii.strip` puts in place of an identifier
 
 
 class Rules(Protocol):
@@ -116,7 +119,9 @@ def task_for(
 
 def page_text(words: Sequence[tuple[str, str]], stripped: str, occurrences: Sequence[Occurrence]) -> str:
     """`extract.page_text` (built from the identifier-stripped text only) with `> ` before each anchor. An anchor
-    whose word was swallowed by a placeholder is offered on a line of its own, with no text."""
+    whose word was swallowed by a placeholder is offered on a line of its own, with no text.
+
+    `masked.Masked` reads the ID as the first thing on a line, so give it `unmarked(...)` of this, never this."""
     shown = {line.partition(" ")[0]: line for line in extract.page_text(words, stripped).splitlines()}
     anchors = {o.occurrence_id for o in occurrences}
     lines: list[str] = []
@@ -127,6 +132,31 @@ def page_text(words: Sequence[tuple[str, str]], stripped: str, occurrences: Sequ
         elif mark:
             lines.append(mark + word_id)
     return "\n".join(lines)
+
+
+def unmarked(sent: str) -> str:
+    """`page_text` without its anchor marks and the anchors that stand alone: `extract.page_text`'s own text."""
+    lines = (line.removeprefix(ANCHOR_MARK) for line in sent.split("\n"))
+    return "\n".join(line for line in lines if " " in line)
+
+
+def _masked_runs(words: Sequence[PageWord], sent: str) -> tuple[dict[str, tuple[str, ...]], set[str]]:
+    """As `masked.Masked` reads it: a line with a placeholder stands for its word and every word up to the next
+    line's. Returns each such word's run, and the words of runs that hide something other than a name."""
+    place = {w.word_id: n for n, w in enumerate(words)}
+    lines = [parts for line in unmarked(sent).split("\n") if (parts := line.partition(" "))[0] in place]
+    ends = [place[word_id] for word_id, _, _ in lines[1:]] + [len(words)]
+    runs: dict[str, tuple[str, ...]] = {}
+    hidden: set[str] = set()
+    for (word_id, _, shown), end in zip(lines, ends, strict=False):
+        kinds = set(_PLACEHOLDER.findall(shown))
+        if not kinds:
+            continue
+        run = tuple(w.word_id for w in words[place[word_id] : end])
+        runs.update(dict.fromkeys(run, run))
+        if kinds != {pii.NAME}:
+            hidden.update(run)
+    return runs, hidden
 
 
 class _Refused(Exception):
@@ -150,8 +180,9 @@ def _shaped(shape: str | None, value: str, cited: Sequence[tuple[str, str]], pac
 class _Page:
     """One page's words, and what was refused while reading its answer."""
 
-    def __init__(self, words: Sequence[PageWord], pack: MergedPack, rules: Rules, handwriting: bool) -> None:
+    def __init__(self, words: Sequence[PageWord], pack: MergedPack, rules: Rules, handwriting: bool, sent: str) -> None:
         self.pack, self.rules, self.handwriting = pack, rules, handwriting
+        self.runs, self.hidden = _masked_runs(words, sent)
         self.words = {w.word_id: w.text for w in words}
         self.order = {w.word_id: n for n, w in enumerate(words)}
         self.struck = {w.word_id for w in words if w.struck}
@@ -171,6 +202,14 @@ class _Page:
     def in_order(self, ids: Sequence[str]) -> tuple[str, ...]:
         return tuple(sorted(set(ids), key=self.order.__getitem__))
 
+    def unmask(self, ids: Sequence[str]) -> tuple[str, ...]:
+        """The cited words, a name placeholder standing for every word of the name. Any other identifier the model
+        was not shown is refused: only names are put back (rule 7, `masked`)."""
+        whole = self.in_order([w for i in ids for w in self.runs.get(i, (i,))])
+        if self.hidden.intersection(whole):
+            raise _Refused("masked_identifier")
+        return whole
+
     def text(self, ids: Sequence[str]) -> str:
         return " ".join(" ".join(provenance.without_ignorable(self.words[i]).split()) for i in ids)
 
@@ -181,7 +220,7 @@ class _Page:
             raise _Refused("no_words")
         if any(i not in self.words for i in cited):
             raise _Refused("unknown_word")
-        ids = self.in_order(cited)
+        ids = self.unmask(cited)
         if self.struck.intersection(ids):
             return None
         yes = item.get("yes")
@@ -222,10 +261,48 @@ class _Page:
 
     def role(self, given: Any) -> str | None:
         """The model's role label, kept only when the page prints those words."""
-        if not isinstance(given, str) or provenance.has_hidden_characters(given):
+        if not isinstance(given, str):
             return None
-        wanted = provenance.atoms(given)
-        return given if wanted and provenance.contains_whole(self.said, wanted) else None
+        wanted = [] if provenance.has_hidden_characters(given) else provenance.atoms(given)
+        if wanted and provenance.contains_whole(self.said, wanted):
+            return given
+        self.codes["role_not_printed"] = None
+        return None
+
+
+def _apart(
+    page: _Page,
+    kind: str,
+    types: Mapping[str, Any],
+    fields: dict[str, FieldValue],
+    record: Occurrence,
+    where: Mapping[str, Occurrence],
+    anchored: set[str],
+) -> None:
+    """Compares a fact's fields with its record. A date is often printed elsewhere; any other field must agree.
+
+    Refuses the fact when no cited word is in the record. A field wholly in another occurrence is coded, and left
+    out when it is one that must not be borrowed from another record (a shaped or mandatory one). A heading, a line
+    above the record with no number that no fact is anchored on, is no record of its own."""
+    within = set(record.word_ids)
+    undated = {name: f for name, f in fields.items() if types[name] != "date"}
+    if fields and not any(within.intersection(f.word_ids) for f in (undated or fields).values()):
+        raise _Refused("anchor_mismatch")
+
+    def heading(other: Occurrence) -> bool:
+        above = page.order[other.occurrence_id] < page.order[record.occurrence_id]
+        numbered = any(char.isdigit() for i in other.word_ids for char in page.words[i])
+        return above and not numbered and other.occurrence_id not in anchored
+
+    for name, found in undated.items():
+        others = [where[i] for i in found.word_ids if i in where]
+        if within.intersection(found.word_ids) or all(map(heading, others)):
+            continue
+        if f"{kind}.{name}" in page.rules.span_shapes or name in page.rules.mandatory_fields.get(kind, ()):
+            page.refuse("other_record")
+            del fields[name]
+        else:
+            page.codes["field_elsewhere"] = None
 
 
 def read_page(
@@ -237,12 +314,17 @@ def read_page(
     answer_id: str,
     *,
     handwriting: bool = False,
+    sent: str = "",
 ) -> PointResult:
     """One page's answer (`page_schema`) as facts. `handwriting` says the page was sent as handwriting, so a
-    written `value` is read; it must still be found in the cited words."""
-    page = _Page(words, pack, rules, handwriting)
+    written `value` is read; it must still be found in the cited words. `sent` is the `page_text` the model was
+    shown, without any header of the page before: pass it whenever identifiers were stripped, or a placeholder
+    the model cites is not known to be one."""
+    page = _Page(words, pack, rules, handwriting, sent)
     kinds = {k["key"]: k.get("fields", {}) for k in pack.fact_kinds()}
     offered = {o.occurrence_id: o for o in occurrences}
+    where = {i: o for o in occurrences for i in o.word_ids}
+    anchored = {str(f.get("record_anchor")) for f in answer.get("facts") or []}
     facts: list[PointedFact] = []
     for item in answer.get("facts") or []:
         kind, entry, record = item.get("kind"), item.get("entry_anchor"), item.get("record_anchor")
@@ -272,12 +354,13 @@ def read_page(
                 page.drop_struck()
             else:
                 fields[name] = read
-        cited = [i for f in fields.values() for i in f.word_ids]
-        ids = page.in_order(cited or [i for i in offered[record].word_ids if i not in page.struck])
-        if not ids:
-            page.drop_struck()
-            continue
         try:
+            _apart(page, kind, kinds[kind], fields, offered[record], where, anchored)
+            cited = [i for f in fields.values() for i in f.word_ids]
+            ids = page.in_order(cited) or page.unmask([i for i in offered[record].word_ids if i not in page.struck])
+            if not ids:
+                page.drop_struck()
+                continue
             value = page.value(ids)
         except _Refused as exc:
             page.refuse(exc.code)
