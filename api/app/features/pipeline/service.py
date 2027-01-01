@@ -54,6 +54,7 @@ from app.core.ai.cell import model_for
 from app.core.ai.kit import InvalidOutput, OutputTruncated, TooLargeForFallback
 from app.core.ai.ocr import OcrFailed, OcrPage, OcrResult, record_call
 from app.core.config import ConfigError, document_limits, pipeline_progressive_ready, sandbox_settings
+from app.core.contracts import page_states
 from app.core.contracts.fact_dates import latest_printed_date
 from app.core.contracts.fact_flags import flag_for_recheck
 from app.core.contracts.fact_verifications import log_remaps
@@ -726,6 +727,32 @@ def _same_words(wanted: Sequence[str], value: str | None, words: Sequence[tuple[
     return None
 
 
+def _moved_fields(
+    fields: Mapping[str, Sequence[str]],
+    word_ids: Sequence[str],
+    old: Mapping[str, str],
+    found: Sequence[str],
+    new: Mapping[str, str],
+) -> dict[str, list[str]]:
+    """Each field's words in the new reading, for a fact whose words `word_ids` now read as `found`: the new words
+    holding the same atoms of that run as the field's old ones did."""
+
+    def places(ids: Sequence[str], texts: Mapping[str, str]) -> dict[str, set[int]]:
+        out, start = {}, 0
+        for word_id in ids:
+            end = start + len(provenance.atoms(texts[word_id]))
+            out[word_id], start = set(range(start, end)), end
+        return out
+
+    before, after = places(word_ids, old), places(found, new)
+    moved = {}
+    for name, ids in fields.items():
+        cited = set().union(*(before.get(i, set()) for i in ids))
+        if here := [i for i in found if after[i] & cited]:
+            moved[name] = here
+    return moved
+
+
 async def _settle(
     conn: AsyncConnection,
     case_id: uuid.UUID,
@@ -740,16 +767,17 @@ async def _settle(
     old = dict(before)
     new = [(w.id, w.text) for w in page.words]
     polygons = {w.id: list(w.polygon) for w in page.words}
-    moved: dict[uuid.UUID, tuple[list[str], dict[str, float] | None]] = {}
+    moved: dict[uuid.UUID, tuple[list[str], dict[str, float] | None, dict[str, list[str]]]] = {}
     logged: list[tuple[uuid.UUID, list[str], list[str]]] = []
     lost: list[uuid.UUID] = []
-    for fact_id, word_ids, value in await repo.checked_facts(conn, case_id, page_id, crypto):
+    for fact_id, word_ids, value, fields in await repo.checked_facts(conn, case_id, page_id, crypto):
         wanted = [old[w] for w in word_ids if w in old]
         found = _same_words(wanted, value, new) if len(wanted) == len(word_ids) else None
         if found is None:
             lost.append(fact_id)
         else:
-            moved[fact_id] = (found, extract.box(found, polygons, page.width, page.height) if placed else None)
+            box = extract.box(found, polygons, page.width, page.height) if placed else None
+            moved[fact_id] = (found, box, _moved_fields(fields, word_ids, old, found, dict(new)))
             logged.append((fact_id, word_ids, found))
     await repo.settle_facts(conn, page_id, moved)
     if logged:
@@ -870,6 +898,9 @@ async def _read_words(ctx: JobContext, services: PipelineServices, scope: BatchS
             ):
                 await services.storage.put(path, blob)  # S3 with no connection held
         async with ctx.transaction() as conn:
+            if before or services.kit is not None and services.kit.settings.lanes.enabled:
+                # Lock order: before `store_words` or the settling of facts touches a row.
+                await page_states.lock_bundle_revisions(conn)
             if scope is not None and not await _may_write(conn, scope, page_id):
                 return  # the page was set aside meanwhile: write nothing (F64)
             rows: list[repo.WordRow] = []
@@ -1185,11 +1216,13 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         if scope is None:
             await repo.reset_undone(conn, ctx.case_id)
         waiting = await repo.pages_to_extract(conn, ctx.case_id, first=first, last=last)
-        if not waiting:
-            return 0
-        pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
-        who = await services.identity(conn, ctx.case_id)
-        received = await repo.received_day(conn, ctx.case_id)  # a two-digit year is read back from it
+        if waiting:
+            pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
+            who = await services.identity(conn, ctx.case_id)
+            received = await repo.received_day(conn, ctx.case_id)  # a two-digit year is read back from it
+    if not waiting:
+        await _link_pages(ctx, services, scope)
+        return 0
     if services.kit is None:
         raise ProcessingPaused("model_unavailable")
     steplog.tap_usage(services.kit)
@@ -1506,6 +1539,14 @@ async def _suggest_quarantine(ctx: JobContext, services: PipelineServices) -> No
     if flagged:
         async with ctx.transaction() as conn:
             await repo.add_suggestions(conn, ctx.case_id, flagged, quarantine.REASON)
+
+
+async def _link_pages(ctx: JobContext, services: PipelineServices, scope: BatchScope | None = None) -> None:
+    """With the lanes on, the links over page breaks still to be made from what is stored; otherwise nothing."""
+    if services.kit is not None and services.kit.settings.lanes.enabled:
+        from app.features.pipeline import lane_extract  # it builds on this module
+
+        await lane_extract.link_stored(ctx, services, scope)
 
 
 async def _sort(ctx: JobContext, services: PipelineServices) -> None:
@@ -1969,6 +2010,7 @@ async def _tail(ctx: JobContext, services: PipelineServices) -> None:
         extracted = await repo.sort_batch_count(conn, ctx.job_id)
     if extracted:
         await ctx.progress(STEP_STARTS["sort"], step="sort", monotone=True)
+        await _link_pages(ctx, services)  # between two batches, which neither child may write
         await _suggest_quarantine(ctx, services)
     await _run_steps(ctx, services, STEPS[3:])
     await run_step(ctx, services, "embed")  # the children embedded their pages; this catches any left

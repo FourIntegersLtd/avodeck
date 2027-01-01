@@ -9,7 +9,7 @@ set lock_timeout = '3s';
 create type app.lane_action as enum ('accept', 'escalate', 'stop');
 create type app.lane_reason as enum (
   'refused_value', 'rejected_share', 'coverage', 'refused_with_candidates', 'truncated', 'schema', 'provider_error',
-  'unresolved', 'risk', 'qa_sample');
+  'unresolved', 'risk', 'qa_sample', 'refused');
 create type app.lane_reason_group as enum ('check_failure', 'risk', 'qa', 'sweep');
 
 alter table app.page_stage_results
@@ -39,8 +39,19 @@ alter table app.stage_timings
     not valid;
 
 -- A new reading of a page's words (or a new extraction the expert asked for) supersedes what was stored for the old
--- one: the worker removes those rows, so the page is read again at the same stage version.
-grant delete on app.page_stage_results to app_worker;
+-- one without touching it (the table stays append-only): the page counts its readings, each result row names the one
+-- it belongs to, and only the current one is looked at.
+alter table app.pages add column reading smallint not null default 1;
+alter table app.page_stage_results
+  add column reading smallint not null default 1,
+  drop constraint page_stage_results_page_id_stage_stage_version_key,
+  add constraint page_stage_results_page_stage_reading_key unique (page_id, stage, stage_version, reading);
+
+-- The entry a fact was read under, when that is the page's first: linking over a page break moves `entry_anchor`, and
+-- is worked out again from this each time. A word id, like `entry_anchor`.
+alter table app.facts
+  add column opening_anchor text,
+  add constraint facts_opening_anchor_check check (app.is_word_id(opening_anchor)) not valid;
 
 reset lock_timeout;
 reset role;
