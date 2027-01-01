@@ -277,6 +277,20 @@ def _checked(row: Row, asked: Asked, output: Mapping[str, Any], reasons: Sequenc
 # The report ----------------------------------------------------------------------------------------------
 
 
+def _incomplete(rows: Sequence[Row], models: Mapping[str, Mapping[str, Any]]) -> str | None:
+    """Why a run that reached its end still lacks the numbers it was for; None if it has them. A model reported as
+    not run is explained already, unless that leaves nothing measured at all."""
+    answered = {row.role for row in rows if row.kind == "arm" and row.input_tokens is not None}
+    return (
+        "; ".join(
+            f"{role}: {'no arm request was answered' if found['run'] else found['why']}"
+            for role, found in models.items()
+            if role not in answered and (found["run"] or not answered)
+        )
+        or None
+    )
+
+
 def _spread(values: Sequence[float]) -> dict[str, float] | None:
     return {"median": round(statistics.median(values), 3), "worst": round(max(values), 3)} if values else None
 
@@ -340,6 +354,8 @@ def _table(records: Sequence[Mapping[str, Any]], columns: Sequence[str]) -> list
 
 def _markdown(report: Mapping[str, Any]) -> str:
     ended = "partial" if report["partial"] else "complete"
+    if report["incomplete"]:
+        ended += f" (incomplete: {report['incomplete']})"
     lines = [
         f"Screening benchmark: {ended}; stopped by {report['stopped'] or '-'}; failed {report['failed'] or '-'}.",
         f"Provider {report['provider']}, region {report['region']}.",
@@ -410,10 +426,12 @@ class Benchmark:
         self.stopped: str | None = None
         self.failed: str | None = None
         self.done = False
+        self.incomplete: str | None = None
 
     def write(self) -> None:
         report = {
-            "partial": not self.done,
+            "partial": not self.done or self.incomplete is not None,
+            "incomplete": self.incomplete,
             "stopped": self.stopped,
             "failed": self.failed,
             "provider": PROVIDER,
@@ -589,6 +607,7 @@ class Benchmark:
             for role, model_id in self.models.items():
                 if model_id is not None:
                     await self.model(role, model_id)
+            self.incomplete = _incomplete(self.rows, self.answered)
             self.done = True
         except BoundReached as reached:
             self.stopped = str(reached)
@@ -723,4 +742,6 @@ def command(args: argparse.Namespace, env: Mapping[str, str] | None) -> int:
         f"calls sent={run.budget.calls} spent=${run.budget.spent:.4f} stopped={run.stopped or '-'}"
         f" failed={run.failed or '-'} report={out}"
     )
-    return 0 if run.done else 1
+    if run.incomplete:
+        print(f"incomplete: {run.incomplete}")
+    return 0 if run.done and not run.incomplete else 1
