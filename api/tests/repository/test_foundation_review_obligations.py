@@ -7,16 +7,25 @@ import uuid
 
 import psycopg
 import pytest
+from psycopg import sql
 
 from app.core.contracts.review_obligations import ledger_state
 from app.core.db import Database
+from tests.support.case_rows import CaseWorld, fill_every_case_table
 from tests.support.db import scope_for
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
 
 # The jobs after which the pipeline reconciles a case, and the sort that changes what is core.
-RUN_KINDS = ("process_bundle", "process_pages", "reprocess_case", "retry_unread_pages", "extract_entries", "score_focus")
+RUN_KINDS = (
+    "process_bundle",
+    "process_pages",
+    "reprocess_case",
+    "retry_unread_pages",
+    "extract_entries",
+    "score_focus",
+)
 
 
 @pytest.fixture
@@ -35,9 +44,7 @@ def ledger(
     )
 
 
-def finished_job(
-    admin: psycopg.Connection, seed: Seed, case: uuid.UUID, kind: str, ago: str = "1 minute"
-) -> None:
+def finished_job(admin: psycopg.Connection, seed: Seed, case: uuid.UUID, kind: str, ago: str = "1 minute") -> None:
     job = seed.job(case, kind=kind)
     for status in ("running", "done"):
         admin.execute("update app.jobs set status = %s where id = %s", (status, job))
@@ -57,9 +64,7 @@ async def test_a_reconciled_ledger_with_no_later_run_is_reconciled(
     assert await reconciled(api_db, case, expert) is True
 
 
-async def test_a_case_with_no_ledger_row_is_not_reconciled(
-    api_db: Database, made: tuple[uuid.UUID, uuid.UUID]
-) -> None:
+async def test_a_case_with_no_ledger_row_is_not_reconciled(api_db: Database, made: tuple[uuid.UUID, uuid.UUID]) -> None:
     case, expert = made
     assert await reconciled(api_db, case, expert) is False
 
@@ -101,3 +106,42 @@ async def test_what_finished_before_or_changes_no_pages_leaves_it_reconciled(
     other = seed.case(seed.org(members={expert: "owner"}), expert)
     finished_job(admin, seed, other, "process_bundle")
     assert await reconciled(api_db, case, expert) is True
+
+
+REVIEW_TABLES = (
+    "page_source_versions",
+    "page_text_versions",
+    "page_review_obligations",
+    "page_review_obligation_transfers",
+    "page_review_dispositions",
+    "case_review_ledgers",
+    "focus_runs",
+    "focus_run_events",
+    "focus_run_results",
+)
+
+
+async def test_the_api_reads_the_review_tables_of_a_case_the_person_can_see_and_no_other(
+    api_db: Database, admin: psycopg.Connection, seed: Seed
+) -> None:
+    expert = seed.person()
+    org = seed.org(kind="team", members={expert: "owner"})
+    world = CaseWorld(seed.case(org, expert, status="served"), expert, org)
+    fill_every_case_table(admin, seed, world)
+    stranger = seed.person()
+    seed.org(kind="personal", members={stranger: "owner"})
+
+    async def seen(person: uuid.UUID) -> dict[str, bool]:
+        found = {}
+        async with api_db.request(scope_for(person)) as conn:
+            for table in REVIEW_TABLES:
+                cur = await conn.execute(
+                    sql.SQL("select exists (select 1 from app.{} where case_id = %s)").format(sql.Identifier(table)),
+                    (world.case,),
+                )
+                row = await cur.fetchone()
+                found[table] = bool(row and row[0])
+        return found
+
+    assert await seen(expert) == dict.fromkeys(REVIEW_TABLES, True)
+    assert await seen(stranger) == dict.fromkeys(REVIEW_TABLES, False)
