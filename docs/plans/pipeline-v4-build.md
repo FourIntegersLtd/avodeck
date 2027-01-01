@@ -160,7 +160,7 @@ The run was stopped part way, so it does not settle B9's gates. **The lanes stay
 
 **Why facts were missed (231).** Mostly tasks: 49 were not said and 60 were put inside another record. Another 35 are examinations kept in a consultation's own field. The expected file and the prompt define these kinds differently.
 
-**The answer key has gaps.** 148 of the 900 pages have no expected facts, mostly lab reports: `evals/generator/hospital.py` records only the facts passed to it. The precision gate is unchanged, and the report now also shows precision over the labelled pages.
+**The answer key has gaps.** 148 of the 900 pages have no expected facts, mostly lab reports: `evals/generator/hospital.py` records only the facts passed to it. A further 69 pages have none because they are copies, so a copy that is read still counts against precision. The precision gate is unchanged, and the report now also shows precision over the labelled pages.
 
 **Before any second paid run**, which needs a new yes from the founder:
 

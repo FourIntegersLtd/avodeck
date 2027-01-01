@@ -422,14 +422,15 @@ class Saved:
         return found
 
     def unused_charges(self) -> list[dict[str, Any]]:
-        """What the saved run paid for answers nobody has asked for: {lane, pounds, pages}. A replay that accepts an
-        answer the run refused never asks for the second one."""
+        """What the saved run paid for answers nobody has asked for: {lane, pounds, pages, unused}. A replay
+        that accepts an answer the run refused never asks for the second one."""
         out = []
         for key, own in self.answers.items():
             model, pages = self._from[key]
-            usd = sum(cost_usd(model, usage) for _, usage, _ in own[self.asked[key] :] if usage != Usage())
-            if usd:
-                out.append({"lane": LANE_OF.get(model), "pounds": usd / USD_PER_GBP, "pages": pages})
+            left = [cost_usd(model, usage) for _, usage, _ in own[self.asked[key] :] if usage != Usage()]
+            if left:
+                pounds = sum(left) / USD_PER_GBP
+                out.append({"lane": LANE_OF.get(model), "pounds": pounds, "pages": pages, "unused": len(left)})
         return out
 
     def take(self, request: ModelRequest, *, repeat: bool) -> Served:

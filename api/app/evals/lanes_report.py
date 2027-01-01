@@ -335,8 +335,19 @@ def _lanes(
     lane2 = sum(c["pounds"] for c in calls if c["lane"] == "lane2")
     sample_cost = lane2 * sampled_only / len(second) if second else 0.0
     out.append(figure("cost_pounds.blind_sample", sample_cost, sampled_only, kind="total", of="sample-only pages"))
-    lost = sum(c["pounds"] for c in failed)
-    out.append(figure("cost_pounds.retries_and_failed", lost, len(failed), kind="total", of="charged calls"))
+    lost = [c for c in failed if not c.get("unused")]
+    out.append(
+        figure(
+            "cost_pounds.retries_and_failed",
+            sum(c["pounds"] for c in lost),
+            len(lost),
+            kind="total",
+            of="charged calls",
+        )
+    )
+    unused = [c for c in failed if c.get("unused")]  # a page's share of a saved answer a replay never asked for
+    pounds, answers = sum(c["pounds"] for c in unused), sum(c["unused"] for c in unused)
+    out.append(figure("cost_pounds.answers_not_used", pounds, answers, kind="total", of="page answers"))
     every = [*calls, *failed]  # each charge, answered or not
     sonnet = sum(c["pounds"] for c in every if c["lane"] == "lane2")
     everything = sum(c["pounds"] for c in every)
