@@ -173,6 +173,8 @@ Open and merge that pull request. Reads made with the new code stay and still co
 
 ## 6. Switch `FOCUS_OBLIGATIONS` on
 
+**Before P6a only.** Once P6a is merged nothing reads this variable: setting or deleting it changes nothing, and it is no way back.
+
 **Only with P1e live.** Without it, a page read before the upgrade that now has to be read again says it is already read, so the reading screen shows no "I've read this page" button and the expert cannot finish. In the rehearsal a case read in full had 2 such pages out of 2. This counts the cases and pages that have such a page to read again:
 
 <!-- sql: reread -->
