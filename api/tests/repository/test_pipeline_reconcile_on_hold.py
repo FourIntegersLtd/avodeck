@@ -35,26 +35,28 @@ MAY_WRITE = {
 }
 
 
-async def before_the_upgrade(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+async def before_the_upgrade(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     """A case processed before the review tables were filled: each page has its backfilled picture version and no
     text version, the ledger row of migration 0182, and the expert's reads naming no picture."""
 
     async def not_yet(ctx: jobs.JobContext) -> None: ...
 
-    async def no_words_version(*args: Any, **kwargs: Any) -> None: ...
+    async def no_version(*args: Any, **kwargs: Any) -> None: ...
 
     with monkeypatch.context() as m:
         m.setattr(service, "_reconcile", not_yet)
-        m.setattr(page_versions, "new_text_version", no_words_version)
+        for write in ("new_source_version", "new_text_version"):
+            m.setattr(page_versions, write, no_version)
         await read(h)
-    assert h.admin.execute("select 1 from app.page_text_versions where case_id = %s", (h.case_id,)).fetchone() is None
+    for table in ("page_source_versions", "page_text_versions"):
+        made = h.admin.execute(f"select 1 from app.{table} where case_id = %s", (h.case_id,))  # noqa: S608
+        assert made.fetchone() is None
     h.admin.execute("delete from app.case_review_ledgers where case_id = %s", (h.case_id,))
     for page in h.pages():
         h.admin.execute(
             "insert into app.page_source_versions (case_id, page_id, source_event, legacy)"
-            " select %s, %s, 'backfill:zz', true where not exists (select 1 from app.page_source_versions"
-            " where page_id = %s)",
-            (h.case_id, page["id"], page["id"]),
+            " values (%s, %s, 'backfill:zz', true)",
+            (h.case_id, page["id"]),
         )
         add_read(h.admin, h.case_id, page["id"], h.expert, None)
     h.admin.execute(
@@ -64,11 +66,11 @@ async def before_the_upgrade(h: Harness, monkeypatch: pytest.MonkeyPatch) -> Non
     )
 
 
-def hold(h: Harness) -> None:
+def hold(h: Harness) -> None:  # noqa: F811
     h.admin.execute("update app.cases set on_hold = true where id = %s", (h.case_id,))
 
 
-async def work(h: Harness) -> None:
+async def work(h: Harness) -> None:  # noqa: F811
     """Runs the worker until every job of the case has ended or is waiting for the hold."""
     resting = (
         "select count(*) from app.jobs where case_id = %s and status not in ('done', 'failed')"
@@ -87,20 +89,20 @@ async def work(h: Harness) -> None:
                 await task
 
 
-async def open_pages(h: Harness) -> list[bool]:
+async def open_pages(h: Harness) -> list[bool]:  # noqa: F811
     """Rule 3's answer for each page: would its suggestions be shown to the expert?"""
     async with h.api_db.request(scope_for(h.expert)) as conn:
         return [await PageReads().has_read(conn, h.case_id, n, h.expert) for n in range(1, len(h.pages()) + 1)]
 
 
-def jobs_of(h: Harness, *kinds: str) -> list[tuple[Any, ...]]:
+def jobs_of(h: Harness, *kinds: str) -> list[tuple[Any, ...]]:  # noqa: F811
     return h.admin.execute(
         "select kind, status, error_code from app.jobs where case_id = %s and kind = any(%s) order by created_at",
         (h.case_id, list(kinds)),
     ).fetchall()
 
 
-def snapshot(h: Harness) -> dict[str, set[str]]:
+def snapshot(h: Harness) -> dict[str, set[str]]:  # noqa: F811
     """Every row of every app table, as text."""
     names = h.admin.execute(
         "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace"
@@ -115,7 +117,7 @@ def snapshot(h: Harness) -> dict[str, set[str]]:
     }
 
 
-async def test_a_held_cases_read_pages_open_again(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_held_cases_read_pages_open_again(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     await before_the_upgrade(h, monkeypatch)
     hold(h)
     assert await open_pages(h) == [False, False]
@@ -126,7 +128,7 @@ async def test_a_held_cases_read_pages_open_again(h: Harness, monkeypatch: pytes
     assert trusted(h)
 
 
-async def test_it_writes_only_review_rows_and_calls_nothing(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_it_writes_only_review_rows_and_calls_nothing(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     await before_the_upgrade(h, monkeypatch)
     hold(h)
     await sweep(h)
@@ -145,7 +147,8 @@ async def test_it_writes_only_review_rows_and_calls_nothing(h: Harness, monkeypa
 
 
 async def test_a_comparison_already_waiting_for_the_hold_does_not_stand_in_its_way(
-    h: Harness, monkeypatch: pytest.MonkeyPatch
+    h: Harness,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     await before_the_upgrade(h, monkeypatch)
     await sweep(h)  # queued, and then the case is put on hold before the worker gets to it
@@ -160,7 +163,8 @@ async def test_a_comparison_already_waiting_for_the_hold_does_not_stand_in_its_w
 
 
 async def test_it_does_not_wait_for_a_run_that_the_hold_has_stopped(
-    h: Harness, monkeypatch: pytest.MonkeyPatch
+    h: Harness,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     await before_the_upgrade(h, monkeypatch)
     hold(h)
@@ -174,7 +178,7 @@ async def test_it_does_not_wait_for_a_run_that_the_hold_has_stopped(
     assert jobs_of(h, "reconcile_review") == [("reconcile_review", "done", None)]
 
 
-async def test_reconciling_a_held_case_again_changes_nothing(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_reconciling_a_held_case_again_changes_nothing(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     await before_the_upgrade(h, monkeypatch)
     hold(h)
     await sweep(h)
@@ -187,7 +191,7 @@ async def test_reconciling_a_held_case_again_changes_nothing(h: Harness, monkeyp
     assert {name for name in after if after[name] != before[name]} == {"jobs"}
 
 
-async def test_a_case_not_on_hold_is_reconciled_as_before(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_case_not_on_hold_is_reconciled_as_before(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     await before_the_upgrade(h, monkeypatch)
     await sweep(h)
     await work(h)
