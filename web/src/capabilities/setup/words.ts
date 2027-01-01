@@ -124,6 +124,7 @@ const WORDS = {
   "issues.add_word": "Add your own word",
   "issues.your_word": "Your word",
   "issues.add_word_submit": "Add this word",
+  "issues.word_counts_less": "On its own, a word you add counts for less than the words we suggest.",
   "issues.word_exists": "That word is already there.",
   "issues.word_too_long": "That is too long. Please keep the word or short phrase to {{longest}} characters or fewer.",
   "issues.edit": "Edit this issue",
