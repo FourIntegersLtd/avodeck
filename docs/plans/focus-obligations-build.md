@@ -53,7 +53,7 @@ Statuses: not started, running, in review, merged, blocked.
 | P4b batch sizer | `slice/a-batch-sizer` | pipeline-owner | none | running (cloud session started 2027-01-01) |
 | P5a pack settings | `slice/0-screening-pack` | foundation-owner | none | merged (PR #506) |
 | P5b appendix rows | `slice/f-screening-appendix` | report-owner | P2c, P3b, P5a | running (started early 2027-01-01 on the parts that need no missing code) |
-| P6a remove the old coverage path and flag | `slice/f-remove-coverage` | report-owner, foundation-owner for the flag | P1d, P3b, P5b | not started |
+| P6a remove the old coverage path and flag | `slice/f-remove-coverage` | report-owner, foundation-owner for the flag | P1d, P3b, P5b | running, stacked early on P1d; draft only, main parent merges after the new check is live |
 | P7a spot check on recorded answers | `slice/0-spot-check` | foundation-owner | P2c | running (started early 2027-01-01 on the parts that need no missing code) |
 | P8 benchmark command | `slice/a-focus-benchmark` | pipeline-owner, foundation-owner for the named files | P2c, P4a, P4b to finish | running (started 2027-01-01) |
 | P9 upgrade rehearsal and go-live steps | `slice/0-focus-go-live` | foundation-owner | P1a, P1b, P1c, P2b to finish | running (started 2027-01-01) |
