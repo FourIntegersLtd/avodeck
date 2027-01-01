@@ -213,9 +213,7 @@ async def test_the_states_are_read_under_the_revision_lock(
         await page_states.current_revision(writer, served.case, for_write=True)
         signing = asyncio.create_task(sign(client_for, served, path))
         assert await queued_behind_a_lock(signing, admin_dsn), "the sign did not wait"
-        await writer.execute(
-            "update app.pages set state = 'words_available' where id = %s", (served.pages[path.page],)
-        )
+        await writer.execute("update app.pages set state = 'words_available' where id = %s", (served.pages[path.page],))
         await writer.commit()
         resp = await asyncio.wait_for(signing, 30)
     assert_refused(resp, admin, served)
