@@ -33,6 +33,7 @@ from app.core.storage import CaseFileStorage, case_prefix, upload_prefix
 from tests.support.contracts import add_report_version
 from tests.support.isolation_seal import CRYPTO
 from tests.support.isolation_world import IsolationWorld, Tenant
+from tests.support.page_versions import version_page
 from tests.support.seed import Seed
 
 _COUNTER = itertools.count(7001)  # page numbers and version numbers no other seeder uses
@@ -142,6 +143,7 @@ async def seed_page(env: Env, t: Tenant) -> tuple[Obj, Obj]:
     await put_sealed(env, t.case, image_path, image)
     await put_sealed(env, t.case, paths.thumbnail_path(t.case, page), thumb)
     env.admin.execute("update app.pages set image_path = %s where id = %s", (image_path, page))
+    version_page(env.admin, t.case, page)
     return (
         Obj(f"/pages/{number}/image", image, (image_token.encode(),), "image/jpeg"),
         Obj(f"/pages/{number}/thumbnail", thumb, (thumb_token.encode(),), "image/jpeg"),

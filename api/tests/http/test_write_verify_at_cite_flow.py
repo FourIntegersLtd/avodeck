@@ -22,6 +22,7 @@ from tests.fixtures.stub_facts import load_stub_facts
 from tests.support.contracts import add_question
 from tests.support.db import ClientFor
 from tests.support.packs import LAUNCH
+from tests.support.page_versions import read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -58,7 +59,7 @@ async def test_verify_then_cite_succeeds_and_a_role_without_the_duty_cannot_veri
     question = add_question(admin, case, status="confirmed")
     client = await client_for(expert)
     base = f"/v1/cases/{case}"
-    assert (await client.post(f"{base}/pages/118/read", json={"dwell_seconds": 20})).status_code == 200
+    assert (await client.post(f"{base}/pages/118/read", json=read_body(case, 118, 20))).status_code == 200
     facts = (await client.get(f"{base}/pages/118/facts")).json()["facts"]
     fact = next(f for f in facts if f["value"] and f["word_ids"])
 

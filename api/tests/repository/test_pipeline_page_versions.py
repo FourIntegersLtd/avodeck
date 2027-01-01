@@ -1,4 +1,4 @@
-"""Slice A: page source and text versions (migration 0168, ninth review 1 and 4.1). Made-up words."""
+"""Slice A: page source and text versions (migration 0180, ninth review 1 and 4.1). Made-up words."""
 
 from __future__ import annotations
 
@@ -113,7 +113,7 @@ async def test_backfill_gives_one_legacy_version_per_page_dated_at_migration(w: 
         before[0],
         w.case_id,
     )
-    assert sorted(rows) == sorted((p, "backfill:0168", True, None, True) for p in w.pages)
+    assert sorted(rows) == sorted((p, "backfill:0180", True, None, True) for p in w.pages)
     assert count(w, "page_text_versions") == 0  # words are fingerprinted by the reconciliation job
 
 

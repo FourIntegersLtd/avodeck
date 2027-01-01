@@ -1982,19 +1982,33 @@ async def _finish(ctx: JobContext, services: PipelineServices) -> None:
     await run_step(ctx, services, "embed")
     await _ready(ctx, services)
     await focus_job.queue_scoring(ctx)
-    await _queue_reconcile(ctx)
+    await _reconcile(ctx)
     await ctx.progress(100, step=STEPS[-1])
 
 
-async def _queue_reconcile(ctx: JobContext) -> None:
-    """After a pipeline run, brings the case's page versions and obligations up to date in a job of its own
-    (`compare_copies`), which runs once this one has ended. A failure here never fails the run."""
+async def _reconcile(ctx: JobContext) -> None:
+    """Brings the case's page versions and obligations up to what its pages hold now (`review_reconcile`), as the last
+    thing a pipeline run does. A failure here never fails the run: the ledger then says "not reconciled", and
+    housekeeping queues the reconciliation again."""
     try:
+        services = current()
         async with ctx.transaction() as conn:
-            if not await repo.queued_job(conn, ctx.case_id, COMPARE_COPIES):
-                await job_registry().enqueue(conn, ctx.case_id, COMPARE_COPIES)
+            pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
+            await review_reconcile.reconcile(
+                conn,
+                ctx.case_id,
+                crypto=services.crypto,
+                pack=pack,
+                event=f"reconcile:{ctx.job_id}",
+                job_id=ctx.job_id,
+            )
     except Exception as exc:
-        log.warning("could not queue the review reconciliation for case %s: %s", ctx.case_id, type(exc).__name__)
+        log.warning("could not reconcile the review obligations for case %s: %s", ctx.case_id, type(exc).__name__)
+        try:
+            async with ctx.transaction() as conn:
+                await review_reconcile.failed(conn, ctx.case_id)
+        except Exception as again:  # the ledger is not trusted all the same (`review_reconcile.started`)
+            log.warning("could not mark case %s as not reconciled: %s", ctx.case_id, type(again).__name__)
 
 
 async def process_bundle(ctx: JobContext) -> None:
@@ -2004,6 +2018,7 @@ async def process_bundle(ctx: JobContext) -> None:
     sort and to run the tail (ADR 0038)."""
     services = current()
     async with ctx.transaction() as conn:
+        await review_reconcile.started(conn, ctx.case_id)
         state = await repo.run_state(conn, ctx.job_id)
     if state is not None:
         cap_checkouts(ctx, services)  # a run exists: this job is a batch-mode parent
@@ -2084,7 +2099,8 @@ async def _batch_mode(ctx: JobContext, services: PipelineServices) -> None:
     while True:
         async with ctx.transaction() as conn:
             verdict = await repo.enter_run(conn, ctx.job_id)
-        if verdict == "end":
+        if verdict == "end":  # the run is over: this job died before its last step, or another run took its place
+            await _reconcile(ctx)
             return
         if verdict == "park":
             raise JobParked
@@ -2110,7 +2126,7 @@ async def _tail(ctx: JobContext, services: PipelineServices) -> None:
     await focus_job.queue_scoring(ctx)
     async with ctx.transaction() as conn:
         await repo.finish_run(conn, ctx.job_id)
-    await _queue_reconcile(ctx)
+    await _reconcile(ctx)
     await ctx.progress(100, step=STEPS[-1])
 
 
@@ -2140,10 +2156,11 @@ async def reprocess_case(ctx: JobContext) -> None:
     await _hold_for_run(ctx)
     services = current()
     async with ctx.transaction() as conn:
+        await review_reconcile.started(conn, ctx.case_id)
         await repo.reset_for_reprocess(conn, ctx.case_id)
     await ctx.progress(40, step="sort")
     await _sort(ctx, services)
-    await _queue_reconcile(ctx)
+    await _reconcile(ctx)
     await ctx.progress(100, step="sort")
 
 
@@ -2155,12 +2172,13 @@ async def retry_unread_pages(ctx: JobContext) -> None:
     await _hold_for_run(ctx)
     services = current()
     async with ctx.transaction() as conn:
+        await review_reconcile.started(conn, ctx.case_id)
         await repo.reset_unread(conn, ctx.case_id, ctx.job_id)
     await ctx.progress(40, step="sort")
     await _sort(ctx, services)
     await ctx.progress(100, step="sort")
     await focus_job.queue_scoring(ctx)  # the entries it added have no pile yet
-    await _queue_reconcile(ctx)
+    await _reconcile(ctx)
 
 
 async def extract_entries(ctx: JobContext) -> None:
@@ -2170,13 +2188,15 @@ async def extract_entries(ctx: JobContext) -> None:
     await _hold_for_run(ctx)
     services = current()
     async with ctx.transaction() as conn:
+        await review_reconcile.started(conn, ctx.case_id)
         waiting = await repo.pages_to_read_entries(conn, ctx.case_id)
-        if not waiting:
-            await ctx.progress(100, step="entries")
-            return
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
         who = await services.identity(conn, ctx.case_id)
         received = await repo.received_day(conn, ctx.case_id)
+    if not waiting:
+        await _reconcile(ctx)
+        await ctx.progress(100, step="entries")
+        return
     if services.kit is None:
         raise ProcessingPaused("model_unavailable")
     task = extract.task_for(pack)
@@ -2213,21 +2233,26 @@ async def extract_entries(ctx: JobContext) -> None:
     await bounded(waiting, one, stop=_stop(ctx))
     await ctx.progress(100, step="entries", step_done=len(waiting), step_total=len(waiting))
     await focus_job.queue_scoring(ctx)
-    await _queue_reconcile(ctx)
+    await _reconcile(ctx)
 
 
 async def compare_copies(ctx: JobContext) -> None:
     """Compares the pages that were marked compared though they had no picture hash (PR 395; queued by
     `app.pipeline_queue_copy_compare`, migration 0167), then reconciles the case's page versions and obligations
-    (migration 0170; also queued after every pipeline run). Code only: stored pictures and words, no model or reading
-    service."""
+    (migration 0182: also queued once for each case that existed then, and after a focus sort). Code only: stored
+    pictures and words, no model or reading service."""
     await _hold_for_run(ctx)
     services = current()
     await _duplicates(ctx, services)
     async with ctx.transaction() as conn:
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
         await review_reconcile.reconcile(
-            conn, ctx.case_id, crypto=services.crypto, pack=pack, event=f"reconcile:{ctx.job_id}"
+            conn,
+            ctx.case_id,
+            crypto=services.crypto,
+            pack=pack,
+            event=f"reconcile:{ctx.job_id}",
+            job_id=ctx.job_id,
         )
     await ctx.progress(100, step="duplicates")
 

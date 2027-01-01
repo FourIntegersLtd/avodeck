@@ -30,6 +30,7 @@ from tests.http.test_reader_focus_piles_routes import (  # noqa: F401
     storage,
     world,
 )
+from tests.support.page_versions import read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -69,7 +70,7 @@ async def _next(client: Any, w: dict[str, Any], after: int | None = None) -> dic
 
 async def _read(client: Any, w: dict[str, Any], *pages: int) -> None:
     for n in pages:
-        assert (await client.post(f"{base(w)}/pages/{n}/read", json={"dwell_seconds": 9})).status_code == 200
+        assert (await client.post(f"{base(w)}/pages/{n}/read", json=read_body(w["case"], n, 9))).status_code == 200
 
 
 async def test_going_on_from_each_entry_reads_every_one_in_the_order_of_the_lists(
