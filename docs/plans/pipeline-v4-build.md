@@ -3,7 +3,7 @@
 The single source of truth for building Part B of `docs/chatgpt-audit-review.md` with decisions 0049 and 0050. Update it after every merge. If you have lost the context, read this file and carry on from the status lines.
 
 - The parent session plans, dispatches, reviews, fixes small findings and merges. It writes no slice code.
-- Each package is one cloud session (Sonnet 4.6) on its own branch. At most four at once.
+- Each package is one cloud session (Sonnet 5.6; P0a to P0d ran on Sonnet 5.5) on its own branch. At most four at once.
 - Everything new sits behind `PIPELINE_LANES` and `PIPELINE_PROGRESSIVE_READY`, both off by default.
 - Full briefs are in `docs/plans/pipeline-v4-briefs/`. A later package's brief is written when it is unblocked, because it depends on what was merged before it.
 
@@ -26,10 +26,10 @@ Statuses: not started, running, in review, merged, blocked.
 
 | Package | Branch | Owner | Needs | Status |
 |---|---|---|---|---|
-| P0a miss profile | `slice/0-miss-profile` | foundation-owner | none | not started |
-| P0b stage timings | `slice/a-stage-timings` | pipeline-owner, foundation-owner for the named files | none | not started |
-| P0c recall gate | `slice/0-recall-gate` | foundation-owner | none | not started |
-| P0d scanner wake and worker sandbox | `slice/0-scan-wake` | foundation-owner | none | not started |
+| P0a miss profile | `slice/0-miss-profile` | foundation-owner | none | running (cloud session started 2027-01-01) |
+| P0b stage timings | `slice/a-stage-timings` | pipeline-owner, foundation-owner for the named files | none | running (cloud session started 2027-01-01) |
+| P0c recall gate | `slice/0-recall-gate` | foundation-owner | none | running (cloud session started 2027-01-01) |
+| P0d scanner wake and worker sandbox | `slice/0-scan-wake` | foundation-owner | none | running (cloud session started 2027-01-01) |
 | P1e pack additions | `slice/0-lane-packs` | foundation-owner | P0a | not started |
 | P1a point, don't write | `slice/a-point-schema` | pipeline-owner | P0a, P1e | not started |
 | P1b recall sweep | `slice/a-recall-sweep` | pipeline-owner | P0a, P1e | not started |
