@@ -4,16 +4,17 @@ Every function runs on the caller's connection, so row-level security applies, a
 transaction. Whoever changes a case's facts calls `record_revision` in the same transaction, and whoever adds or
 supersedes regions calls `record_region_changes`; `resolve_fact` and `advance_pages` / `advance_page` record their own.
 
-Lock order: every caller takes the revision lock (`current_revision(..., for_write=True)`, or any of the recording
-functions) before it locks a fact row. A job's fact write takes it by itself on a case processed progressively.
+Lock order: the revision lock comes before any page, region or fact row lock. A person's request takes its own
+case's (`current_revision(..., for_write=True)`, `resolve_fact`). A job takes that of every live case on its bundle,
+in id order (`lock_bundle_revisions`); the recording functions, `advance_pages` and a job's page update or fact
+write on a case processed progressively do it by themselves. A job that locks a page (`for share`) or changes
+regions before any of those calls it first.
 
 A revision's `number` is what is compared. Its `hash` is for the audit trail and is one of two kinds:
 - full manifest (`record_revision`): sha256 of every page state, fact version and live region of the case.
 - chained (a page move or region change): sha256 of the previous hash and one line for each move or region, so it
   costs the same on a large bundle. It does not describe the whole case; the next full hash does.
 
-A transaction that moves pages and also writes facts or regions moves the pages first: a move locks every case on
-the bundle, in one order, and taking one case's lock before that can deadlock with a sibling case's job.
 States, ids, word ids and codes only: never page text (rule 6).
 """
 
@@ -90,6 +91,27 @@ select line from (
 """
 
 
+async def lock_bundle_revisions(conn: AsyncConnection) -> None:
+    """Worker only: the revision lock of every live case on the job's bundle, in id order, until the transaction
+    ends."""
+    await conn.execute("select app.lock_bundle_revisions()")
+
+
+async def lock_if_progressive(conn: AsyncConnection) -> None:
+    """`lock_bundle_revisions` when the job's case is processed progressively; otherwise no lock."""
+    await conn.execute(
+        "select app.lock_bundle_revisions() from app.cases"
+        " where id = app.current_job_case_id() and processing_state is not null"
+    )
+
+
+async def _lock_for_write(conn: AsyncConnection, case_id: uuid.UUID) -> None:
+    cur = await conn.execute("select current_user = 'app_worker'")
+    if (await cur.fetchone() or (False,))[0]:
+        await lock_bundle_revisions(conn)
+    await conn.execute(f"select pg_advisory_xact_lock({_LOCK_KEY})", (case_id,))  # noqa: S608
+
+
 async def current_revision(
     conn: AsyncConnection, case_id: uuid.UUID, lock: bool = False, for_write: bool = False
 ) -> ProcessingRevision:
@@ -97,7 +119,7 @@ async def current_revision(
     transaction ends. A caller that will go on to record one passes `for_write` (exclusive) instead: two holders of
     the shared lock that both record would deadlock."""
     if for_write:
-        await conn.execute(f"select pg_advisory_xact_lock({_LOCK_KEY})", (case_id,))  # noqa: S608
+        await _lock_for_write(conn, case_id)
     elif lock:
         await conn.execute(f"select pg_advisory_xact_lock_shared({_LOCK_KEY})", (case_id,))  # noqa: S608
     cur = await conn.execute(
@@ -110,7 +132,7 @@ async def current_revision(
 
 async def record_revision(conn: AsyncConnection, case_id: uuid.UUID) -> ProcessingRevision:
     """The next revision of the case, numbered under a lock held until the transaction ends."""
-    await conn.execute(f"select pg_advisory_xact_lock({_LOCK_KEY})", (case_id,))  # noqa: S608
+    await _lock_for_write(conn, case_id)
     cur = await conn.execute(_MANIFEST, {"case": case_id})
     digest = hashlib.sha256("\n".join(str(r[0]) for r in await cur.fetchall()).encode()).hexdigest()
     number = (await current_revision(conn, case_id)).number + 1
@@ -126,6 +148,7 @@ async def advance_pages(conn: AsyncConnection, moves: list[PageMove]) -> None:
     cannot see."""
     if not moves:
         return
+    await lock_bundle_revisions(conn)
     for page_id, to, reason in moves:
         cur = await conn.execute(
             "update app.pages set state = %s, state_reason = %s where id = %s", (to, reason, page_id)
@@ -144,7 +167,7 @@ async def advance_page(
 
 async def record_region_changes(conn: AsyncConnection, region_ids: list[uuid.UUID]) -> None:
     """Record regions just added or superseded as one chained revision of each case that reads the bundle.
-    Worker only. Move pages and record these before writing facts (lock order, above)."""
+    Worker only."""
     if region_ids:
         await conn.execute("select app.record_region_changes(%s::uuid[])", (region_ids,))
 

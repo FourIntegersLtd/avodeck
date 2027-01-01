@@ -208,7 +208,7 @@ def chained(previous: str, *moves: tuple[uuid.UUID, str]) -> str:
 
 
 def revisions(admin: psycopg.Connection, case: uuid.UUID) -> list[tuple[int, str]]:
-    return admin.execute(  # type: ignore[return-value]
+    return admin.execute(
         "select number, hash from app.processing_revisions where case_id = %s order by number", (case,)
     ).fetchall()
 
