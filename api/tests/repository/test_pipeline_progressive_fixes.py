@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as dt
 import logging
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -16,8 +19,9 @@ from app.core.ai.bedrock import ModelRequest, ServiceBusy
 from app.core.contracts import page_states
 from app.core.db import Database
 from app.core.errors import ProcessingPaused
+from app.core.jobs import RESUMABLE_PAUSES
 from app.core.storage import CaseFileStorage
-from app.features.pipeline import lane_extract, lanes, progressive, repo, service
+from app.features.pipeline import ingest, lane_extract, lanes, progressive, repo, service
 from tests.repository import test_pipeline_progressive as base
 from tests.repository.test_pipeline_progressive import (
     Opener,
@@ -37,7 +41,9 @@ from tests.repository.test_pipeline_support import (
     rekeyed_store,
     subset_document,
     subset_page_bytes,
+    text_pdf,
 )
+from tests.support.jobs import open_worker
 from tests.support.packs import LAUNCH
 from tests.support.seed import Seed
 
@@ -49,6 +55,32 @@ async def _queue_read_again(w: World, page_numbers: list[int]) -> None:
     ids = [p["id"] for p in w.h.pages() if p["bundle_page_no"] in page_numbers]
     async with w.h.api_db.request(support_scope(w.h)) as conn:
         await service.queue_pages(conn, w.h.case_id, ids)
+
+
+def _job_statuses(w: World, kind: str) -> list[str]:
+    rows = w.h.admin.execute(
+        "select status from app.jobs where case_id = %s and kind = %s", (w.h.case_id, kind)
+    ).fetchall()
+    return [r[0] for r in rows]
+
+
+@asynccontextmanager
+async def _working(w: World) -> AsyncIterator[None]:
+    async with open_worker(w.h.registry, w.h.worker_db, w.h.worker_dsn) as worker:
+        task = asyncio.create_task(worker.run(concurrency=1))
+        try:
+            yield
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+
+async def _sweep_and_run(w: World, kind: str) -> None:
+    """The pipeline's housekeeping sweep hands a waiting job back, and a worker runs it."""
+    w.h.admin.execute("select app.pipeline_heal_runs(%s)", (sorted(RESUMABLE_PAUSES),))
+    async with _working(w):
+        await until(lambda: _job_statuses(w, kind) == ["done"])
 
 
 # --- 1: a failed read or split opens no gate ----------------------------------------------------------
@@ -68,6 +100,8 @@ async def test_a_pause_while_reading_sends_no_page_past_the_unread_one(world: Op
         await w.run(scanned_pdf(3))
         assert "paused" in w.statuses.values(), w.statuses
         assert w.model.asked(3) == 0
+        assert _job_statuses(w, service.PROCESS_BUNDLE) == ["paused"]
+        assert w.case_state() != "ready"
 
 
 def _has_words(w: World, page_no: int) -> bool:
@@ -153,11 +187,12 @@ async def test_ready_reports_the_time_to_the_first_cut_and_the_last_checked(
 
 async def test_the_tail_keeps_the_latest_printed_date_of_the_whole_bundle(world: Opener) -> None:
     async with world() as w:
-        await w.run(born_digital("alpha", "bravo"))
+        later = long_page("bravo").replace("12 Mar 2021", "5 Apr 2022")
+        await w.run(text_pdf([[long_page("alpha")], [later]]))
         row = w.h.admin.execute(
             "select date_anchor from app.case_processing where case_id = %s", (w.h.case_id,)
         ).fetchone()
-        assert row == (dt.date(2021, 3, 12),)
+        assert row == (dt.date(2022, 4, 5),)
 
 
 # --- 6: a pause in extraction stops the reader ------------------------------------------------------------
@@ -185,7 +220,7 @@ async def test_after_extraction_pauses_only_the_pages_in_flight_are_read(
         w.model.before = refuse
         w.ocr.before = slow
         await w.run(scanned_pdf(12))
-        assert paused and len(started) < 12, started
+        assert paused and len(started) <= 3, started
 
 
 # --- 7: claims on the retry path, renewed while a round runs ------------------------------------------------
@@ -205,10 +240,14 @@ async def test_a_retry_leaves_a_page_another_job_holds(world: Opener) -> None:
         await w.drain()
         assert w.model.asked(2) == before
         assert w.case_state() != "ready"
+        w.h.admin.execute("update app.pages set extract_job = null where id = %s", (w.h.pages()[1]["id"],))
+        await _sweep_and_run(w, service.RETRY_UNREAD_PAGES)
+        assert w.model.asked(2) == before + 1
+        assert w.case_state() == "ready" and w.state(2) == "checked"
 
 
 async def test_a_long_round_renews_its_claim(world: Opener, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(progressive, "RENEW_S", 0.1, raising=False)
+    monkeypatch.setattr(progressive, "RENEW_S", 0.1)
     async with world() as w:
         renewed: list[bool] = []
 
@@ -342,3 +381,123 @@ async def test_the_recorded_bundle_gives_the_same_facts_with_the_flag_on(
     for record in caplog.records:
         if record.name == progressive.__name__:
             print(f"pages={len(h.pages())} facts_off={len(off)} facts_on={len(on)} {record.getMessage()}")
+
+
+# --- second round 1: a page whose words arrive late is extracted ------------------------------------------
+
+
+async def test_a_page_read_after_its_ocr_failed_is_sent_to_the_model(world: Opener) -> None:
+    async with world(texts=texts(2)) as w:
+        w.ocr.fail = {2}
+        await w.run(scanned_pdf(2))
+        assert w.states()[2] == ("failed", "ocr_failed") and w.model.asked(2) == 0
+        w.ocr.fail = set()
+        await _queue_read_again(w, [2])
+        await w.drain()
+        assert set(w.statuses.values()) == {"done"}, w.statuses
+        assert w.model.asked(2) == 1
+        assert [f[0] for f in w.facts()] == [1, 2]
+        assert w.state(2) == "checked" and w.case_state() == "ready"
+
+
+# --- second round 2: an undone quarantine ------------------------------------------------------------------
+
+
+async def test_the_case_is_not_ready_while_an_undone_page_waits_to_be_extracted(world: Opener) -> None:
+    async with world() as w:
+        await w.run(born_digital("alpha", "bravo"))
+        url = f"/v1/cases/{w.h.case_id}/pages/{w.h.pages()[1]['id']}/quarantine"
+        answer = await w.h.client.post(url, json={"reason": "wrong_patient"})
+        assert answer.status_code == 200, answer.text
+        await w.drain()
+        answer = await w.h.client.delete(url)
+        assert answer.status_code == 200, answer.text
+
+        async def refuse(request: ModelRequest) -> None:
+            raise ProcessingPaused("cost_guard")
+
+        w.model.before = refuse
+        await w.drain()
+        assert _job_statuses(w, service.PROCESS_PAGES) == ["paused"], w.statuses
+        assert w.case_state() != "ready"
+
+
+# --- second round 3: a redraw that fails ---------------------------------------------------------------------
+
+
+async def test_a_checked_page_whose_redraw_fails_is_failed_and_the_case_is_ready(
+    world: Opener, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with world() as w:
+        await w.run(born_digital("alpha", "bravo"))
+
+        async def altered(self: Any, doc: Any) -> Any:
+            raise ingest.Altered()
+
+        monkeypatch.setattr(ingest._Files, "load", altered)
+        await _queue_read_again(w, [2])
+        await w.drain()
+        assert set(w.statuses.values()) == {"done"}, w.statuses
+        assert w.states()[2] == ("failed", "ocr_failed")
+        assert w.case_state() == "ready"
+
+
+# --- second round 5: waiting for another job's claim -----------------------------------------------------------
+
+
+async def test_the_wait_for_another_jobs_claim_notices_stop(world: Opener) -> None:
+    async with world() as w:
+        await w.run(born_digital("alpha", "bravo"))
+        page = w.h.pages()[1]["id"]
+        w.h.admin.execute(
+            "update app.pages set extract_job = %s, extract_claimed_at = now() where id = %s", (uuid.uuid4(), page)
+        )
+        await _queue_read_again(w, [2])
+        async with _working(w):
+            await until(lambda: w.state(2) == "words_available")
+            w.h.admin.execute(
+                "insert into app.case_processing (case_id, cancel_requested_at) values (%s, now())"
+                " on conflict (case_id) do update set cancel_requested_at = now()",
+                (w.h.case_id,),
+            )
+            await until(lambda: _job_statuses(w, service.PROCESS_PAGES) == ["paused"], seconds=10)
+        assert w.case_state() != "ready"
+
+
+# --- second round 6: the other case on the bundle --------------------------------------------------------------
+
+
+def _sibling(w: World, seed: Seed, state: str) -> uuid.UUID:
+    """Another case on the same bundle, at `state`."""
+    org = w.h.admin.execute("select organisation_id from app.cases where id = %s", (w.h.case_id,)).fetchone()
+    assert org is not None
+    other = seed.case(org[0], w.h.expert, packs=LAUNCH.case_row())
+    w.h.admin.execute(
+        "update app.cases set bundle_id = (select bundle_id from app.cases where id = %s), processing_state = %s"
+        " where id = %s",
+        (w.h.case_id, state, other),
+    )
+    return other
+
+
+def _state_of(w: World, case_id: uuid.UUID) -> str | None:
+    row = w.h.admin.execute("select processing_state from app.cases where id = %s", (case_id,)).fetchone()
+    assert row is not None
+    return None if row[0] is None else str(row[0])
+
+
+async def test_a_sibling_case_leaves_ready_while_a_shared_page_is_read_again(world: Opener, seed: Seed) -> None:
+    async with world(texts=texts(2)) as w:
+        await w.run(scanned_pdf(2))
+        ready, busy = _sibling(w, seed, "ready"), _sibling(w, seed, "checking")
+        seen: list[tuple[str | None, str | None]] = []
+
+        async def note(n: int) -> None:
+            seen.append((_state_of(w, ready), _state_of(w, busy)))
+
+        w.ocr.before = note
+        await _queue_read_again(w, [2])
+        await w.drain()
+        assert set(w.statuses.values()) == {"done"}, w.statuses
+        assert seen == [("extracting", "checking")]
+        assert (_state_of(w, ready), _state_of(w, busy)) == ("ready", "checking")
