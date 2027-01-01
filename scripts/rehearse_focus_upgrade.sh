@@ -269,7 +269,7 @@ FOCUS_OBLIGATIONS=1 helper new finish "$OUT/cases.json" 2>"$OUT/finish.err" | te
 FOCUS_OBLIGATIONS=1 checks new flag-on-after-reading
 say "with the old path removed (P6a): what the obligations alone would say"
 # An obligation is open until its page's named expert has read that version (P1b adds the version to a read).
-# Nor is one on a quarantined page. This does not restate a confirmed copy's reading coming back to it when the page
+# Nor is one on a quarantined page. This does not restate what a confirmed copy owes (came back or derived) when the page
 # kept is quarantined unread (`core/contracts/review_obligations`): the rehearsal quarantines no page kept.
 if [ "$(sql -At -c "select count(*) from information_schema.columns where table_schema = 'app'
     and table_name = 'page_reads' and column_name = 'source_version_id'")" = 1 ]; then

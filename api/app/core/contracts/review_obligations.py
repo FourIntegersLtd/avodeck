@@ -15,6 +15,11 @@ reads them here.
   still unread, whether or not the copy has been undone, and down a chain of copies to the nearest page not
   quarantined. It is the copy's obligation that is open again, on the copy's current picture, until the named expert
   reads the copy. Nothing is written: let the page kept back and it owes the read again.
+- A confirmed copy with no duty of its own is asked the same way: while the page it is a copy of is quarantined with a
+  reading unread (and not already come back to a page that gave it), the copy owes that reading on its current picture.
+  A quarantined copy passes it to its own confirmed copies; a suggested or superseded one takes no part. Every copy
+  owes, until the named expert reads it. It is derived on each read, under the id of the obligation it stands for; a
+  copy with no current picture is listed under that obligation's picture and stays open.
 - `page_obligations(conn, case_id, page_ids=None)`: every obligation of the current picture of those pages (default:
   every page), satisfied or not, those that came back to a copy included, for a screen that says why a page was
   to be read. Show it only for a page the person has read (rule 3).
@@ -31,7 +36,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from psycopg import AsyncConnection
@@ -63,20 +68,44 @@ _READ_AT = (
     " and r.source_version_id = {version})"
 )
 # One statement, so that nothing can change between the parts of one answer.
+# One statement, so that every number made from it is one look: the obligations, then the pages duplicate review has
+# confirmed as copies (no id), each with the named expert's read of its current picture.
 _LEDGER = (
-    "select o.id, o.page_id, p.bundle_page_no, o.origin, o.label_key, o.issue_id, o.entry_id, o.source_version_id,"
-    " own.superseded_at is null, now_.id, p.quarantined, p.quarantined_at, d.kind, d.at,"  # noqa: S608
+    "select o.id, o.page_id, p.bundle_page_no as page_no, o.origin, o.label_key, o.issue_id, o.entry_id,"  # noqa: S608
+    " o.source_version_id, own.superseded_at is null, now_.id as current_id, p.quarantined, p.quarantined_at,"
+    " d.kind, d.at,"
     f" {_READ_AT.format(version='o.source_version_id')}, {_READ_AT.format(version='now_.id')},"
     " array(select t.to_obligation_id from app.page_review_obligation_transfers t"
     f" where t.from_obligation_id = o.id and t.kind = '{_COPIED}'),"
     " array(select t.to_obligation_id from app.page_review_obligation_transfers t"
-    f" where t.from_obligation_id = o.id and t.kind <> '{_COPIED}')"
+    f" where t.from_obligation_id = o.id and t.kind <> '{_COPIED}'),"
+    " null::uuid as of_page_id, o.created_at as made"
     " from app.page_review_obligations o join app.pages p on p.id = o.page_id"
     " join app.page_source_versions own on own.id = o.source_version_id"
     " left join app.page_source_versions now_ on now_.page_id = o.page_id and now_.superseded_at is null"
     " left join app.page_review_dispositions d on d.obligation_id = o.id"
-    " where o.case_id = %s order by o.created_at, o.id"
+    " where o.case_id = %(case)s"
+    " union all"
+    " select null, p.id, p.bundle_page_no, null, null, null, null, null, null, now_.id, p.quarantined,"
+    " null, null, null,"
+    f" null, {_READ_AT.format(version='now_.id').replace('o.case_id', 'k.id').replace('o.page_id', 'p.id')},"
+    " '{}', '{}', p.duplicate_of_page_id, null"
+    " from app.cases k join app.pages p on p.bundle_id = k.bundle_id"
+    " join app.page_analysis a on a.page_id = p.id and a.duplicate_status = 'confirmed'"
+    " left join app.page_source_versions now_ on now_.page_id = p.id and now_.superseded_at is null"
+    " where k.id = %(case)s and p.duplicate_of_page_id is not null and p.superseded_by_page_id is null"
+    " order by made, id, page_no, page_id"
 )
+
+
+@dataclass(frozen=True)
+class _Copy:
+    of_page_id: uuid.UUID
+    page_id: uuid.UUID
+    page_no: int
+    quarantined: bool
+    current_id: uuid.UUID | None
+    read_at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -143,10 +172,73 @@ class _Ledger:
     def is_open(self, r: _Row) -> bool:
         return self.unread(r) and not r.quarantined
 
+    def owed_by_copies(self, copies: list[_Copy]) -> list[_Row]:
+        """Rows that are not stored: a confirmed copy's share of a reading unread on a quarantined original."""
+        of: dict[uuid.UUID, list[_Copy]] = {}
+        for c in copies:
+            of.setdefault(c.of_page_id, []).append(c)
+        # Already asked of a page not quarantined that gave it: everything that page handed on.
+        returned: set[uuid.UUID] = set()
+        pending = [to for r in self.rows if self.came_back(r) and not r.quarantined for to in r.copied_to]
+        while pending:
+            if (to := pending.pop()) not in returned:
+                returned.add(to)
+                pending += self._by_id[to].copied_to
+
+        def duty(page_id: uuid.UUID, r: _Row) -> tuple[object, ...]:
+            return page_id, r.origin, r.label_key, r.issue_id, r.entry_id
+
+        asked = {duty(r.page_id, r) for r in self.rows if self.unread(r)}
+        derived: list[_Row] = []
+        for r in self.rows:
+            if not (r.quarantined and self.unread(r)) or r.id in returned:
+                continue
+            seen = {r.page_id}
+            originals = [r.page_id]
+            while originals:
+                for c in of.get(originals.pop(), ()):
+                    if c.page_id in seen:
+                        continue
+                    seen.add(c.page_id)
+                    if c.quarantined:
+                        originals.append(c.page_id)
+                    elif duty(c.page_id, r) not in asked:
+                        asked.add(duty(c.page_id, r))
+                        derived.append(
+                            replace(
+                                r,
+                                page_id=c.page_id,
+                                page_no=c.page_no,
+                                version_id=c.current_id or r.version_id,
+                                version_current=True,
+                                current_id=c.current_id,
+                                quarantined=False,
+                                quarantined_at=None,
+                                disposition=None,
+                                disposed_at=None,
+                                read_own=c.read_at,
+                                read_current=c.read_at,
+                                copied_to=[],
+                                moved_to=[],
+                            )
+                        )
+        return derived
+
 
 async def _ledger(conn: AsyncConnection, case_id: uuid.UUID) -> _Ledger:
-    cur = await conn.execute(_LEDGER, (case_id,))
-    return _Ledger([_Row(*row) for row in await cur.fetchall()])
+    cur = await conn.execute(_LEDGER, {"case": case_id})
+    rows: list[_Row] = []
+    copies: list[_Copy] = []
+    for row in await cur.fetchall():
+        if row[0] is None:
+            _, page_id, page_no, *_, of_page_id, _ = row
+            current_id, quarantined, read_at = row[9], row[10], row[15]
+            copies.append(_Copy(of_page_id, page_id, page_no, quarantined, current_id, read_at))
+        else:
+            rows.append(_Row(*row[:-2]))
+    ledger = _Ledger(rows)
+    ledger.rows = rows + ledger.owed_by_copies(copies)
+    return ledger
 
 
 @dataclass(frozen=True)
