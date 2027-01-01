@@ -46,7 +46,7 @@ The report adds `input_factor` (billed input over estimated) and `output_per_ent
 
 ## The recorded run
 
-There are no recorded T-07d answers for the planted bundles in `evals/gb-eaw/`, so this is the recorded answer the job's tests use, `api/tests/fixtures/t07d/valid.json` (made by hand; two made-up entries, one issue, fixture pack). It shows that the figures are recorded; it says nothing about capacity.
+There are no recorded T-07d answers for the planted bundles in `evals/gb-eaw/`, so this is the recorded answer the job's tests use, `api/tests/fixtures/t07d/valid.json` (made by hand; two made-up entries, one issue, fixture pack). It shows that the figures are recorded; it says nothing about capacity. It was made before the per-issue contract (prompt `2027-01-01.1`), whose prompt is longer, so the estimate below is of the earlier request.
 
 | job | sorted_at | first_ai_answer_at | screened_at | core_graded_at |
 | --- | --- | --- | --- | --- |
