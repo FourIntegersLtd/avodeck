@@ -25,6 +25,7 @@ from app.core.db import Database
 from app.core.storage import CaseFileStorage, upload_prefix
 from app.features.pipeline.paths import page_image_path
 from tests.support.files import MB, SyntheticFile, build_app, local_storage
+from tests.support.page_versions import version_page
 from tests.support.seed import Seed
 from tests.support.uploads import put, row, start
 
@@ -147,6 +148,7 @@ async def test_the_page_picture_is_fetched_with_no_connection_held(
     page = seed.page(world["case"], seed.document(world["case"]), 1)
     path = page_image_path(world["case"], page)
     admin.execute("update app.pages set image_path = %s where id = %s", (path, page))
+    version_page(admin, world["case"], page)
     picture = b"\xff\xd8\xff synthetic picture"
     await storage.put(path, await crypto.encrypt(aconn, world["case"], picture, purpose=path))
     seen: list[int] = []

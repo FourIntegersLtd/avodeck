@@ -19,6 +19,7 @@ from app.core.db import Database
 from app.core.http import etag
 from tests.fixtures.stub_facts import load_stub_facts
 from tests.support.packs import LAUNCH
+from tests.support.page_versions import read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -47,7 +48,9 @@ async def world(seed: Seed, aconn: psycopg.AsyncConnection, client_for: Any) -> 
     )
     await load_stub_facts(aconn, case, pages=[118], crypto=CRYPTO)
     w = {"case": case, "aconn": aconn, "old": await client_for(old), "new": await client_for(new), "new_id": new}
-    assert (await w["old"].post(f"/v1/cases/{case}/pages/118/read", json={"dwell_seconds": 20})).status_code == 200
+    assert (
+        await w["old"].post(f"/v1/cases/{case}/pages/118/read", json=read_body(w["case"], 118, 20))
+    ).status_code == 200
     return w
 
 
@@ -73,7 +76,9 @@ async def test_reassigned_after_the_named_expert_changed(world: dict[str, Any]) 
     await world["aconn"].execute("update app.cases set named_expert_id = %s where id = %s", (world["new_id"], case))
     blind = await world["new"].get(f"/v1/cases/{case}/pages/118/facts")
     assert blind.status_code == 423
-    assert (await world["new"].post(f"/v1/cases/{case}/pages/118/read", json={"dwell_seconds": 20})).status_code == 200
+    assert (
+        await world["new"].post(f"/v1/cases/{case}/pages/118/read", json=read_body(case, 118, 20))
+    ).status_code == 200
     out = await page_facts(world["new"], case)
     assert out["reassigned"] is True
     assert all(f["status"] == "suggested" for f in out["facts"])
@@ -88,7 +93,7 @@ async def test_not_reassigned_once_the_new_expert_checked_the_reset_facts(world:
         headers={"if-match": etag(fact["version"])},
     )
     await world["aconn"].execute("update app.cases set named_expert_id = %s where id = %s", (world["new_id"], case))
-    await world["new"].post(f"/v1/cases/{case}/pages/118/read", json={"dwell_seconds": 20})
+    await world["new"].post(f"/v1/cases/{case}/pages/118/read", json=read_body(case, 118, 20))
     out = await page_facts(world["new"], case)
     for f in out["facts"]:
         if f["status"] == "suggested" and f["value"] and f["word_ids"]:
