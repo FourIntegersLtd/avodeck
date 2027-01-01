@@ -89,7 +89,9 @@ class StrictCounts:
 
     @property
     def within_limits(self) -> bool:
-        return self.union_parameters <= MAX_UNION_PARAMETERS and self.optional_parameters <= MAX_OPTIONAL_PARAMETERS
+        return (
+            self.union_parameters <= MAX_UNION_PARAMETERS and self.optional_parameters <= MAX_OPTIONAL_PARAMETERS
+        )
 
 
 def strict_limits(schema: Mapping[str, Any]) -> StrictCounts:
