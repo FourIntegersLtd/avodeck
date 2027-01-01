@@ -148,8 +148,11 @@ async def _copy(
     is there with a parent already, or has ended, and one that has ended cannot stand for this one.
 
     Two on a split page that differ only by the words they were judged on are equal on a half, and a row takes one
-    transfer. The second is given a row of its own there, under a made-up entry id derived from it, so that it can
-    leave the split page."""
+    transfer. The second is given a row of its own there, under a made-up entry id derived from it and the half, so that
+    it can leave the split page. A half that has a copy of `old` on any of its pictures has it already: its own new
+    pictures carry it on."""
+    if kind == "carried_to_split" and await _copied_to_page(conn, old.id, page_id):
+        return False
     fields = {
         "case_id": case_id,
         "page_id": page_id,
@@ -188,14 +191,18 @@ async def _copy(
         return True
     if kind != "carried_to_split":
         return False
-    cur = await conn.execute(
-        "select 1 from app.page_review_obligation_transfers where from_obligation_id = %s and to_obligation_id = %s",
-        (old.id, made),
-    )
-    if await cur.fetchone() is not None:
-        return False  # carried by an earlier run
-    own = replace(old, entry_id=uuid.uuid5(old.id, str(version_id)))
+    own = replace(old, entry_id=uuid.uuid5(old.id, str(page_id)))
     return await _copy(conn, case_id, own, page_id, version_id, kind, text_version_id=text_version_id)
+
+
+async def _copied_to_page(conn: AsyncConnection, from_id: uuid.UUID, page_id: uuid.UUID) -> bool:
+    cur = await conn.execute(
+        "select 1 from app.page_review_obligation_transfers t"
+        " join app.page_review_obligations o on o.id = t.to_obligation_id"
+        " where t.from_obligation_id = %s and o.page_id = %s limit 1",
+        (from_id, page_id),
+    )
+    return await cur.fetchone() is not None
 
 
 async def _dispose(conn: AsyncConnection, case_id: uuid.UUID, obligation_id: uuid.UUID) -> None:
