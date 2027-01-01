@@ -1045,7 +1045,7 @@ describe("with every issue taken out", () => {
     const { user } = renderAt(PATH);
     expect(await screen.findByText("We unticked 2 suggested words that had been ticked for you, on issues you have since taken out. Confirm to clear this.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Confirm issues" }));
-    expect(await screen.findByText("This is confirmed with no issues. You will still need to read the records in \"Must read in full\".")).toBeInTheDocument();
+    expect(await screen.findByText("This is confirmed with no issues. You will still need to read the records in \"To read\".")).toBeInTheDocument();
     expect(sent).toBe(1);
     expect(screen.queryByText(/We unticked/)).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Continue" })).toBeInTheDocument();
@@ -1054,7 +1054,7 @@ describe("with every issue taken out", () => {
   test("it says that this waits for a confirm", async () => {
     shown("launch", { issues: OUT, version: 1, pending_changes: true });
     renderAt(PATH);
-    expect(await screen.findByText("You have taken out every issue. Confirm so this is used. You will still need to read the records in \"Must read in full\".")).toBeInTheDocument();
+    expect(await screen.findByText("You have taken out every issue. Confirm so this is used. You will still need to read the records in \"To read\".")).toBeInTheDocument();
   });
 
   test("without the dates to read in full, Confirm asks for them", async () => {

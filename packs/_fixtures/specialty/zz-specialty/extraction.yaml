@@ -1,0 +1,76 @@
+# Made-up words for the fixture specialty.
+identity_fields:
+  session: [duration_minutes]
+  measurement: [name, value, unit]
+mandatory_fields:
+  session: [duration_minutes]
+  measurement: [name]
+value_is_not_a_span: []
+span_shapes: {session.duration_minutes: has_number, measurement.value: has_number, measurement.name: words}
+high_stakes:
+- {kind: measurement, sample_rate: 0.5}
+action_kinds: [session]
+clause_splitters: [zz-and, '|']
+sweep:
+  terms:
+    drug: [zzdrug, zz drug phrase]
+    dose_unit: [zzdoseunit, zz dose unit phrase]
+    frequency: [zzfrequency, zz frequency phrase]
+    investigation: [zzinvestigation, zz investigation phrase]
+    procedure: [zzprocedure, zz procedure phrase]
+    result_unit: [zzresultunit, zz result unit phrase]
+    result_flag: [zzresultflag, zz result flag phrase]
+    action: [zzaction, zz action phrase]
+    referral: [zzreferral, zz referral phrase]
+    alert: [zzalert, zz alert phrase]
+    symptom: [zzsymptom, zz symptom phrase]
+    diagnosis: [zzdiagnosis, zz diagnosis phrase]
+    examination: [zzexamination, zz examination phrase]
+    history: [zzhistory, zz history phrase]
+    treatment_decision: [zztreatmentdecision, zz treatment decision phrase]
+    safety_netting: [zzsafetynetting, zz safety netting phrase]
+    consent: [zzconsent, zz consent phrase]
+    hospital_event: [zzhospitalevent, zz hospital event phrase]
+    conclusion: [zzconclusion, zz conclusion phrase]
+    follow_up: [zzfollowup, zz follow up phrase]
+  kinds:
+    drug: [session]
+    dose_unit: [measurement]
+    frequency: [session]
+    investigation: [measurement]
+    procedure: [session]
+    result_unit: [measurement]
+    result_flag: [session]
+    action: [measurement]
+    referral: [session]
+    alert: [measurement]
+    symptom: [session]
+    diagnosis: [measurement]
+    examination: [session]
+    history: [measurement]
+    treatment_decision: [session]
+    safety_netting: [measurement]
+    consent: [session]
+    hospital_event: [measurement]
+    conclusion: [session]
+    follow_up: [measurement]
+  not_a_fact:
+    administrative: [zzadministrative]
+    allergy_list: [zzallergylist]
+    past_medication_list: [zzpastmedicationlist]
+    furniture: [zzfurniture]
+context:
+  polarity:
+    negated: [zznegated]
+  temporality:
+    historical: [zzhistorical]
+    planned: [zzplanned]
+  attribution:
+    relative: [zzrelative]
+    third_party: [zzthirdparty]
+  action_status:
+    requested: [zzrequested]
+    done: [zzdone]
+    declined: [zzdeclined]
+    considered: [zzconsidered]
+    not_indicated: [zznotindicated]

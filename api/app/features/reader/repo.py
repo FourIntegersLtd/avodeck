@@ -6,17 +6,20 @@ Every function runs on the request's or job's connection, so row-level security 
 from __future__ import annotations
 
 import json
+import os
 import re
 import uuid
 from array import array
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
+from itertools import groupby
 from typing import Any, NamedTuple
 
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from app.core.ai import provenance
+from app.core.config import env_bool, pipeline_progressive_ready
 from app.core.contracts.document_words import (
     Correction,
     apply_corrections,
@@ -584,6 +587,28 @@ async def save_correction(
     return correction_id
 
 
+def shows_unchanged(value: str, word_ids: Sequence[str], words: Mapping[str, str]) -> bool:
+    """Rule 2 for a value nobody is changing: one unbroken run of the cited words shows it, or, with v4 on
+    (`PIPELINE_LANES` or `PIPELINE_PROGRESSIVE_READY`), it is all the cited words in page order with nothing left
+    over (the reading job keeps a fact whose words are apart on the page, `pipeline/point.py`). Each run is read on
+    its own, so a sign never joins a number elsewhere. `words` is the page's, in page order. A value the expert
+    types needs the run."""
+    if provenance.supported(value, word_ids, words):
+        return True
+    if not (env_bool(os.environ, "PIPELINE_LANES") or pipeline_progressive_ready()):
+        return False
+    if provenance.has_hidden_characters(value) or any(w not in words for w in word_ids):
+        return False
+    cited, shown = set(word_ids), list[str]()
+    for is_cited, run in groupby(words, key=cited.__contains__):
+        if is_cited:
+            read = provenance.atoms(" ".join(words[w] for w in run))
+            if not read:
+                return False
+            shown += read
+    return bool(shown) and provenance.atoms(value) == shown
+
+
 async def flag_unsupported(
     conn: AsyncConnection,
     crypto: CaseCrypto,
@@ -608,9 +633,7 @@ async def flag_unsupported(
     words, corrections = await page_reading(conn, crypto, case_id, page_id)
     for fact_id, cited, plain, sealed in rows:
         value = await open_value(conn, crypto, case_id, fact_id, plain, sealed)
-        if value is not None and not provenance.supported(
-            value, cited, apply_corrections(words, corrections, cited=cited)
-        ):
+        if value is not None and not shows_unchanged(value, cited, apply_corrections(words, corrections, cited=cited)):
             await set_flag(conn, case_id, fact_id, RECHECK, person_id, on=True)
 
 

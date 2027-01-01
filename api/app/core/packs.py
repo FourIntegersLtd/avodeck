@@ -35,7 +35,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import jsonschema_rs
 import yaml
 
-from app.core import focus_rules
+from app.core import focus_rules, pack_extraction
 
 log = logging.getLogger(__name__)
 REPO = Path(__file__).resolve().parents[3]
@@ -58,12 +58,12 @@ OPTIONAL: dict[str, frozenset[str]] = {
     "specialty": frozenset(
         {"checks.yaml", "final_checks.yaml", "vocabulary.yaml"}
         | {"entries.yaml", "specialties.yaml", "result_groups.yaml", "reading_prompts.yaml", "transcript.yaml"}
-        | {"focus_topics.yaml"}
+        | {"focus_topics.yaml", "extraction.yaml"}
     ),
     "overlay": frozenset(
         {"records.yaml", "guidelines.yaml", "vocabulary.yaml", "speech_phrases.yaml", "drug_monitoring.yaml"}
         | {"checks.yaml", "lanes.yaml", "sources.yaml", "final_checks.yaml", "facts.yaml"}
-        | {"focus_codes.yaml"}
+        | {"focus_codes.yaml", "extraction.yaml"}
     ),
 }
 # Lists whose items carry a `key`: unioned by key across layers (3.2).
@@ -338,6 +338,8 @@ def _read_pack(root: Path, layer: str, code: str, folder: Path) -> Pack:
         sources[path.name] = rel
         if path.suffix == ".yaml":
             files[path.name] = _normalise(_yaml(text, rel), rel)
+            if path.name == pack_extraction.FILE and (twice := pack_extraction.listed_twice(files[path.name])):
+                raise PackError(f"{rel}: high_stakes: listed twice: {', '.join(twice)}")
         elif path.suffix == ".md":
             files[path.name] = _front_matter(text, rel)
         else:
@@ -455,7 +457,8 @@ class MergedPack:
         files: dict[str, Any] = {}
         for pack in layers:
             for name, content in pack.files.items():
-                files[name] = _merge(files[name], content) if name in files else copy.deepcopy(content)
+                merge = pack_extraction.merge if name == pack_extraction.FILE else _merge
+                files[name] = merge(files[name], content) if name in files else copy.deepcopy(content)
         self.vocabulary: dict[str, Any] = files.pop("vocabulary.yaml", {})
         for kind in ("party_roles", "instructing_party_types"):
             labels = self.vocabulary.get(kind, {})
@@ -489,10 +492,26 @@ class MergedPack:
                 self.vocabulary[key] = _fill(word, values, f"{label}: vocabulary {key}")
         self._files = {name: _fill(content, values, f"{label}: {name}") for name, content in files.items()}
         self._check_kinds(label)
+        self._extraction = self._build_extraction(label)
         known_parts = {p["key"] for q in self.question_types() for p in q.get("parts", [])}
         for key in self._sp.get("outside_expertise_parts", []):
             if key not in known_parts:
                 raise PackError(f"{label}: outside_expertise_parts '{key}' is not a part of any question type")
+
+    def _build_extraction(self, label: str) -> pack_extraction.ExtractionRules | None:
+        data = self._files.get(pack_extraction.FILE)
+        if data is None:
+            return None
+        rules, faults = pack_extraction.build(label, data, self.fact_kinds())
+        if faults:
+            raise PackError("; ".join(faults))
+        return rules
+
+    def extraction_rules(self) -> pack_extraction.ExtractionRules:
+        """The slots of `extraction.yaml` (decision 0049). `PackError` for a specialty without the file."""
+        if self._extraction is None:
+            raise PackError(f"specialty '{self.codes[2]}' has no {pack_extraction.FILE}")
+        return self._extraction
 
     # settings
     @property
@@ -811,6 +830,13 @@ class MergedPack:
             "source_types": list(data.get("source_types", [])),
             "days_around_index": int(data.get("days_around_index", 0)),
         }
+
+    def focus_priority_levels(self) -> tuple[tuple[dict[str, str], ...], ...]:
+        """The levels an entry is ordered by before its page is read, the first first (`priority_levels` in
+        `focus_topics.yaml`): each lists the evidence (`route`, `strength`, `grade`) that puts an entry on it.
+        () when the pack names none."""
+        levels = self._files.get("focus_topics.yaml", {}).get("priority_levels", [])
+        return tuple(tuple(dict(matcher) for matcher in level) for level in levels)
 
     def focus_unreadable(self) -> dict[str, Any]:
         """The OCR confidence below which a page is always shown, whatever the focus."""

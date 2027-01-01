@@ -48,6 +48,11 @@ def system_text(system: str) -> str:
     return f"{system}\n\n{DATA_RULE}"
 
 
+def answer_rule(tool: str) -> str:
+    """Added to the system prompt when a model thinks: it may not be forced to call a tool then."""
+    return f"Give your answer by calling the {tool} tool, and in no other way."
+
+
 def context_block(context: Mapping[str, Any]) -> str:
     return CONTEXT_HEADER + json.dumps(dict(context), sort_keys=True)
 

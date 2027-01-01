@@ -11,8 +11,9 @@ beforeEach(stubPagePictures);
 
 test("a word kept under two issues is named once, and another word is still named", async () => {
   const id = (n: number) => `${n}1111111-1111-4111-8111-111111111111`;
-  const terms = [{ id: id(1), term: "weight loss" }, { id: id(2), term: "Weight loss" }, { id: id(3), term: "tiredness" }];
-  mockReader(launchPack, { alreadyRead: true, flags: { focus_filter: true }, terms });
-  renderAt(`/cases/${CASE_ID}/read/118?match=p118w1a&term_id=${id(1)},${id(2)},${id(3)}`);
+  const matched = ["weight loss", "Weight loss", "tiredness"].map((term, i) => ({ term_id: id(i + 1), term, page_no: 118, word_ids: ["p118w1a"] }));
+  const entry = "00000000-0000-4000-8000-000000000001";
+  mockReader(launchPack, { alreadyRead: true, flags: { focus_filter: true }, entries: [{ id: entry, first_page: 118, read: true, matched }] });
+  renderAt(`/cases/${CASE_ID}/read/118?entry=${entry}&match=p118w1a&term_id=${id(1)},${id(2)},${id(3)}`);
   expect(await screen.findByText("Marked on this page: words that match \"weight loss, tiredness\"")).toBeVisible();
 });

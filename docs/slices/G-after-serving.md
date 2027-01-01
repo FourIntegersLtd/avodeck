@@ -95,6 +95,7 @@ These came out of the behaviour audit and are in scope. Each bullet is an accept
 - Job kinds `find_dependents` and `build_supplementary` need `opinion.write` (`job_kind_actions` rows in migration 0701).
 
 - Before the report is served (N-046): written questions, new records, the other expert's report and changes answer 409 `not_served`, and their screens say so and offer no action. Court orders, hearings, holding and withdrawing stay open, because directions come before serving. Report versions made here take the report build lock (R-14).
+- A case processed progressively (ADR 0050, flag `PIPELINE_PROGRESSIVE_READY`): neither a supplementary report nor a set of answers is signed unless every cited page is `checked`, has no part left undecided and has nothing still open on it (conflict, possible duplicate, incomplete fact, late facts not acknowledged) (`signing.citations_stand`, 409 `not_signable` with `open: [{code, count, pages}]`, as the first report's signing items). S20 and S21b say which pages and what to do. A cited fact that no longer stands is still 409 `citation_problems`.
 
 ## Out of scope
 Expert meetings and joint statements (I), trial bundles (I), Gmail/Outlook sending (separate Phase 2 item in slice A).

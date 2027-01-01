@@ -145,16 +145,6 @@ def test_config_refuses_a_bad_model_id_for_either_role_and_never_echoes_it(role_
     assert ai_settings(cell_env()).models["sonnet"] == SONNET  # control: the cell's own config loads
 
 
-@pytest.mark.parametrize("bad", [v for v in BAD_IDS.values() if v and v.strip() == v])
-def test_config_refuses_a_bad_overflow_id_even_beside_a_good_one(bad: str) -> None:
-    good = "anthropic.claude-overflow-test-v1:0"
-    with pytest.raises(ConfigError, match="BEDROCK_OVERFLOW_MODEL_IDS"):
-        ai_settings(cell_env(BEDROCK_OVERFLOW_MODEL_IDS=f"{good},{bad}"))
-    settings = ai_settings(cell_env(BEDROCK_OVERFLOW_MODEL_IDS=good))  # control
-    assert settings.overflow_models == (good,)
-    assert check_model(settings, good) == good
-
-
 @pytest.mark.parametrize("model_id", sorted(BAD_IDS.values()))
 def test_check_model_refuses_every_bad_id_and_any_id_the_cell_did_not_configure(model_id: str) -> None:
     with pytest.raises(ModelNotAllowed):
@@ -592,9 +582,8 @@ class CountingModel:
 
 
 async def test_worst_case_provider_calls_for_one_run_when_the_model_is_always_busy() -> None:
-    """Recorded: Bedrock only, default `retries=4`: 5 calls and 30 s of back-off, then `ProcessingPaused`. Each
-    overflow model adds one call. With the direct provider first (`direct_retries=3`): 4 direct calls, then the
-    same 5 on Bedrock, 9 in all."""
+    """Recorded: Bedrock only, default `retries=4`: 5 calls and 30 s of back-off, then `ProcessingPaused`. With the
+    direct provider first (`direct_retries=3`): 4 direct calls, then the same 5 on Bedrock, 9 in all."""
     sleeps = Sleeps()
     bedrock = CountingModel(ServiceBusy())
     kit = AiKit(cell(), bedrock, sleep=sleeps)
@@ -603,14 +592,6 @@ async def test_worst_case_provider_calls_for_one_run_when_the_model_is_always_bu
     assert caught.value.reason == "service_busy"
     assert bedrock.calls == kit.retries + 1 == 5
     assert sum(sleeps.seconds) == sum(backoff_delays(kit.retries, kit.base_delay)) <= 2 * 60 * 60
-
-    overflow = ["anthropic.claude-overflow-a-v1:0", "anthropic.claude-overflow-b-v1:0"]
-    settings = cell(BEDROCK_OVERFLOW_MODEL_IDS=",".join(overflow))
-    wide = CountingModel(ServiceBusy())
-    with pytest.raises(ProcessingPaused):
-        await AiKit(settings, wide, sleep=no_sleep).run(FakeConn(), task(), pack=PACK, text="x")
-    assert wide.calls == 5 + len(overflow)
-    assert {r.model_id for r in wide.requests} == {SONNET, *overflow}
 
     direct = CountingModel(ServiceBusy(), endpoint="https://api.anthropic.com")
     both = CountingModel(ServiceBusy())
@@ -635,7 +616,7 @@ async def test_worst_case_provider_calls_for_one_run_when_the_model_always_answe
 
 
 async def test_worst_case_when_busy_then_bad_twice_stays_within_the_arithmetic() -> None:
-    """Busy four times then a bad answer, twice over: the largest a single `run` can make with no overflow model is
+    """Busy four times then a bad answer, twice over: the largest a single `run` can make is
     2 x (retries + 1) = 10 Bedrock calls; with the direct provider first it is at most 2 x (4 + 5) = 18."""
     kit_retries = 4
     script: list[Any] = [ServiceBusy()] * kit_retries + [response(INVALID)] + [ServiceBusy()] * kit_retries

@@ -339,7 +339,7 @@
       "versions": {
         "case_type": "zz-case@0.0.5",
         "jurisdiction": "zz-test@0.0.7",
-        "specialty": "zz-specialty@0.0.3"
+        "specialty": "zz-specialty@0.0.4"
       },
       "vocabulary": {
         "as_seen_title": "What the therapist had in hand",
@@ -1405,8 +1405,8 @@
       "versions": {
         "case_type": "clin-neg-breach@2026.10.5",
         "jurisdiction": "gb-eaw@2026.10.8",
-        "overlay": "gb-eaw/general-practice@2026.12.1",
-        "specialty": "general-practice@2026.12.1"
+        "overlay": "gb-eaw/general-practice@2027.1.0",
+        "specialty": "general-practice@2027.1.1"
       },
       "vocabulary": {
         "as_seen_title": "As the GP saw it",

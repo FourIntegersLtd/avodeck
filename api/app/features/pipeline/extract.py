@@ -61,6 +61,7 @@ BATCH_MAX_TOKENS = 16000
 # whose answer hits BATCH_MAX_TOKENS is cut off, is invalid JSON and is asked again, so the whole
 # batch fails. 10 pages leaves ~1.5x headroom; the configured size can only lower it.
 MAX_PAGES_PER_CALL = 10
+PAGE_OUTPUT_TOKENS = 1000  # what one page's answer averages
 
 
 def pages_per_call(configured: int, limit: int | None = None) -> int:

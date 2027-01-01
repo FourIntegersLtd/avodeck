@@ -47,6 +47,7 @@ from tests.support.seed import Seed
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("focus_on", "ai_read_on")]
 RECORDED = Path(__file__).parents[1] / "fixtures" / "t07d"
 ENTRY = re.compile(r"=== ENTRY (e\d+) ===\n((?:.+\n?)*)")
+ISSUE = re.compile(r"^- i\d+: ", re.MULTILINE)
 PERSON = "Zzname Zzsurname"
 
 
@@ -57,24 +58,37 @@ class Reader:
     endpoint = CELL_ENV["BEDROCK_ENDPOINT"]
 
     def __init__(self) -> None:
-        self.script: list[dict[str, Any] | Exception] = []
+        self.script: list[dict[str, Any] | Exception | ModelResponse] = []
         self.requests: list[ModelRequest] = []
 
     async def invoke(self, request: ModelRequest) -> ModelResponse:
         assert request.task_id == "T-07d"
         self.requests.append(request)
-        step = self.script.pop(0) if self.script else {"entries": [self.about(*m) for m in ENTRY.findall(request.text)]}
+        issues = len(ISSUE.findall(request.text))
+        step = (
+            self.script.pop(0)
+            if self.script
+            else {"results": [self.about(label, lines, issues) for label, lines in ENTRY.findall(request.text)]}
+        )
         if isinstance(step, Exception):
             raise step
+        if isinstance(step, ModelResponse):
+            return step
         return ModelResponse(output=step, input_tokens=10, output_tokens=5)
 
     @staticmethod
-    def about(label: str, lines: str) -> dict[str, Any]:
+    def about(label: str, lines: str, issues: int = 1) -> dict[str, Any]:
+        """`zzclear` and `zzmay` link the entry to the first issue of the request; `zzcannot` cannot be assessed."""
+        results: list[dict[str, Any]] = [{"issue": f"i{n}", "grade": "none"} for n in range(1, issues + 1)]
         for line in lines.splitlines():
             word_id, _, text = line.partition(" ")
+            if text == "zzcannot":
+                results[0]["grade"] = "cannot_assess"
             if text in ("zzclear", "zzmay"):
-                return {"entry": label, "grade": text[2:], "reason": "zz_visit", "word_ids": [word_id]}
-        return {"entry": label, "grade": "none", "reason": None, "word_ids": []}
+                span = {"from": word_id, "to": word_id}
+                results[0] = {"issue": "i1", "grade": text[2:], "reason": "zz_visit", "spans": [span]}
+                break
+        return {"entry": label, "issue_results": results}
 
     def asked(self) -> list[int]:
         """How many entries each call was about."""
@@ -282,16 +296,18 @@ async def test_identifiers_never_reach_the_model_and_no_word_reaches_a_log(
     assert [r.word_ids for r in await raised(h, "ai_read")] == [("w4",)], "each word keeps its own id"
 
 
-@pytest.mark.parametrize("name", ["wrong_word_ids", "missing_entry"])
-async def test_a_bad_answer_is_asked_for_once_more_then_counted_as_not_covered(
+@pytest.mark.parametrize("name", ["wrong_word_ids", "unknown_reason", "free_text"])
+async def test_a_bad_entry_is_asked_about_once_more_then_counted_as_not_covered(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader, name: str
 ) -> None:
+    """The other entry of the batch is stored from the first answer. A missing entry is another matter: the answer is
+    broken as a whole (`test_pipeline_focus_issue_job.py`)."""
     rows = Dated(admin, seed, h)
     bad, _ = await rows.entry("zz zz zz")
     good, _ = await rows.entry("zz zz")
     freeze(admin, h)
-    again = [e for e in recorded(name)["entries"] if e["entry"] == "e1"]
-    reader.script = [recorded(name), {"entries": again}]
+    again = [e for e in recorded(name)["results"] if e["entry"] == "e1"]
+    reader.script = [recorded(name), {"results": again}]
     await run(h)
     assert reader.asked() == [2, 1]
     assert reads(admin, h) == {bad: ("not_read", None), good: ("read", "none")}
@@ -300,19 +316,29 @@ async def test_a_bad_answer_is_asked_for_once_more_then_counted_as_not_covered(
     assert await raised(h, "ai_read") == []
 
 
-@pytest.mark.parametrize("name", ["unknown_reason", "free_text"])
-async def test_an_answer_outside_the_schema_is_never_stored(
-    h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader, name: str
+async def test_an_entry_without_a_usable_answer_is_asked_about_in_two_sorts_and_stays_not_covered(
+    h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
 ) -> None:
+    """A call that may have been paid for and gave nothing: the entry keeps one try for the next sort."""
     rows = Dated(admin, seed, h)
-    await rows.entry("zz zz zz")
-    await rows.entry("zz zz")
+    bad, _ = await rows.entry("zz zz zz")
+    good, _ = await rows.entry("zz zz")
     freeze(admin, h)
-    reader.script = [recorded(name), recorded(name)]
+    reader.script = [RuntimeError("zz")] * 10
+    for calls in ([2], [2, 2]):
+        await run(h)
+        assert reader.asked() == calls
+    for _ in range(3):  # as each decision about a page does
+        await run(h)
+    assert reader.asked() == [2, 2], "the entries were paid for again"
+    assert jobs_of(admin, h) == ["done", "done"], "no job is queued to ask nothing"
+    assert reads(admin, h) == {bad: ("not_read", None), good: ("not_read", None)}
+    assert (await run_numbers(h))["ai_read"] == ("failed", 0, 0, 2), "it is never taken for no link"
+    assert await ready(h) == "ready"
+    reader.script = []
+    freeze(admin, h, number=2)
     await run(h)
-    assert reader.asked() == [2, 2], "asked once more and no further"
-    assert (await run_numbers(h))["ai_read"] == ("failed", 0, 0, 2)
-    assert {status for status, _ in reads(admin, h).values()} == {"not_read"}
+    assert (await run_numbers(h))["ai_read"] == ("ran", 2, 0, 0), "a new version asks again"
 
 
 async def test_a_model_that_is_not_there_is_a_failed_search_with_its_count_and_the_sort_still_opens(
@@ -332,30 +358,6 @@ async def test_a_model_that_is_not_there_is_a_failed_search_with_its_count_and_t
     assert (await run_numbers(h))["ai_read"] == ("ran", 3, 3, 0)
 
 
-async def test_an_entry_without_a_usable_answer_is_asked_about_in_two_sorts_and_stays_not_covered(
-    h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
-) -> None:
-    rows = Dated(admin, seed, h)
-    bad, _ = await rows.entry("zz zz zz")
-    good, _ = await rows.entry("zz zz")
-    freeze(admin, h)
-    reader.script = [recorded("unknown_reason")] * 10
-    for calls in ([2, 2], [2, 2, 2, 2]):
-        await run(h)
-        assert reader.asked() == calls
-    for _ in range(3):  # as each decision about a page does
-        await run(h)
-    assert reader.asked() == [2, 2, 2, 2], "the entries were paid for again"
-    assert jobs_of(admin, h) == ["done", "done"], "no job is queued to ask nothing"
-    assert reads(admin, h) == {bad: ("not_read", None), good: ("not_read", None)}
-    assert (await run_numbers(h))["ai_read"] == ("failed", 0, 0, 2), "it is never taken for no link"
-    assert await ready(h) == "ready"
-    reader.script = []
-    freeze(admin, h, number=2)
-    await run(h)
-    assert (await run_numbers(h))["ai_read"] == ("ran", 2, 0, 0), "a new version asks again"
-
-
 async def test_a_sort_that_found_no_model_there_uses_up_no_try(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
 ) -> None:
@@ -372,7 +374,7 @@ async def test_a_sort_that_found_no_model_there_uses_up_no_try(
 async def test_a_job_that_died_carries_on_where_it_stopped(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(focus_read, "MAX_ENTRIES", 2)
+    monkeypatch.setenv("FOCUS_BATCH_MAX_ENTRIES", "2")
     monkeypatch.setattr(focus_read_job, "AT_ONCE", 1)
     rows = Dated(admin, seed, h)
     for _ in range(4):
@@ -396,7 +398,7 @@ async def test_a_job_that_died_carries_on_where_it_stopped(
 
 def dies_after(monkeypatch: pytest.MonkeyPatch, batches: int) -> None:
     """Every try of the job dies once `batches` batches are stored."""
-    monkeypatch.setattr(focus_read, "MAX_ENTRIES", 2)
+    monkeypatch.setenv("FOCUS_BATCH_MAX_ENTRIES", "2")
     monkeypatch.setattr(focus_read_job, "AT_ONCE", 1)
     keep, kept = focus_read_repo.store_batch, 0
 
@@ -523,8 +525,9 @@ async def test_with_nothing_left_to_ask_about_the_search_ran(
 
 
 async def test_a_large_case_is_read_a_batch_at_a_time(
-    h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
+    h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("FOCUS_BATCH_MAX_ENTRIES", "10")
     rows = Dated(admin, seed, h)
     for _ in range(12):
         await rows.entry("zz zz")

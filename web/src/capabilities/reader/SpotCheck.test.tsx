@@ -11,7 +11,7 @@ import { mockReader } from "./testing";
 import "./index";
 
 const C = `/v1/cases/${CASE_ID}`;
-const AT = `/cases/${CASE_ID}/read/reading-order?group=none`;
+const AT = `/cases/${CASE_ID}/read/reading-order?group=check`;
 const eid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 type Answer = "relevant" | "not_relevant" | null;
 
@@ -46,7 +46,7 @@ function mock({ total = 45, answers = [], drawn = true, waiting = [], mayAnswer 
     http.get(C, () => json(theCase({ allowed_actions: [...EXPERT_ACTIONS, ...(mayAnswer ? ["focus.spot_check"] : [])] }))),
     http.get(`${C}/entries`, () => {
       log.lists += 1;
-      return json({ status: "ready", focus_version: 1, counts: { none: total }, terms: [], entries: [], next_cursor: null });
+      return json({ status: "ready", focus_version: 1, counts: { to_read: 0, other: total }, entries: [], next_cursor: null });
     }),
     http.get(`${C}/focus/spot-check`, ({ request }) => json(view(request.url))),
     http.post(`${C}/focus/spot-check`, ({ request }) => {
@@ -103,7 +103,7 @@ describe("The spot check of a hundred", () => {
     await user.click(screen.getByRole("link", { name: "Next entries" }));
     await on(21);
     expect(screen.queryByLabelText("Entry on page 1")).toBeNull();
-    expect(router.state.location.search).toBe("?group=none&from=20");
+    expect(router.state.location.search).toBe("?group=check&from=20");
     expect(log.views.at(-1)).toBe("cursor=20&limit=20");
     await user.click(screen.getByRole("link", { name: "Next entries" }));
     await on(45);

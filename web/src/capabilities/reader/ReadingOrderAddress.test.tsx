@@ -12,8 +12,8 @@ const READ = `/cases/${CASE_ID}/read`;
 
 test.each([
   ["piles", "reading-order"],
-  ["piles?pile=possible", "reading-order?group=possible"],
-  ["piles?pile=none&from=20", "reading-order?group=none&from=20"],
+  ["piles?pile=other", "reading-order?group=other"],
+  ["piles?pile=check&from=20", "reading-order?group=check&from=20"],
 ])("the old address %s opens %s", async (old, now) => {
   mockOrder([orderEntry(3)]);
   const { router } = renderAt(`${READ}/${old}`);
@@ -22,12 +22,12 @@ test.each([
   expect(router.state.historyAction).toBe("REPLACE"); // "Back" leaves the screen, it does not come round again
 });
 
-test("the groups and the check are linked to by the new address", async () => {
-  mockOrder([orderEntry(3), orderEntry(5, { band: "none" })]);
-  renderAt(`${READ}/reading-order?group=match`);
-  expect(await screen.findByRole("link", { name: /^Read next/ })).toHaveAttribute("href", `${READ}/reading-order?group=possible`);
-  expect(screen.getByRole("link", { name: /^Must read in full/ })).toHaveAttribute("href", `${READ}/reading-order?group=core`);
-  expect(screen.getByRole("link", { name: "Check the entries with no link found" })).toHaveAttribute("href", `${READ}/reading-order?group=none`);
+test("the lists and the check are linked to by the new address", async () => {
+  mockOrder([orderEntry(3), orderEntry(5)]);
+  renderAt(`${READ}/reading-order?group=other`);
+  expect(await screen.findByRole("link", { name: /^Other pages/ })).toHaveAttribute("href", `${READ}/reading-order?group=other`);
+  expect(screen.getByRole("link", { name: /^To read/ })).toHaveAttribute("href", `${READ}/reading-order?group=to_read`);
+  expect(screen.getByRole("link", { name: "Check the entries with no link found" })).toHaveAttribute("href", `${READ}/reading-order?group=check`);
 });
 
 test("other screens are given the new address", () => {
