@@ -9514,6 +9514,16 @@ export interface components {
         /** IssueTermOut */
         IssueTermOut: {
             /**
+             * Auto
+             * @description The pack marks the word as searched without a tick. Nothing acts on it yet.
+             */
+            auto: boolean;
+            /**
+             * Enabled By Expert
+             * @description The expert typed or ticked the word.
+             */
+            enabled_by_expert: boolean;
+            /**
              * Id
              * Format: uuid
              */
@@ -9525,6 +9535,11 @@ export interface components {
             origin: string;
             /** Status */
             status: string;
+            /**
+             * Strength
+             * @description How much the word counts on its own, as its pack topic says.
+             */
+            strength: string;
             /** Term */
             term: string;
             /**
