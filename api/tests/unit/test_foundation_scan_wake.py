@@ -108,7 +108,7 @@ async def test_the_wake_log_line_has_only_an_outcome_and_milliseconds(caplog: py
     lines = [r for r in caplog.records if r.name == "app.core.scan" and "wake" in r.getMessage()]
     assert len(lines) == 1
     assert lines[0].args is not None and len(lines[0].args) == 2
-    label, millis = lines[0].args  # type: ignore[misc]
+    label, millis = lines[0].args
     assert label == "ready" and isinstance(millis, int) and millis >= 0
     assert lines[0].getMessage() == f"scanner wake: ready in {millis} ms"
 
