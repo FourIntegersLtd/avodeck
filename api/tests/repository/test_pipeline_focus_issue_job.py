@@ -1,6 +1,7 @@
 """Slice A, P2c: the `read_focus_entries` job answers every confirmed issue for every entry, and no failure is taken for
 "no link" (ninth review 6.4, 6.5 and 7.4 (y); seventh review D.4). The model is the stand-in of the read-job tests."""
 
+# ruff: noqa: F811  (the fixtures imported by name are asked for by name)
 from __future__ import annotations
 
 import logging
@@ -17,15 +18,13 @@ from tests.repository.test_pipeline_focus_read_job import (  # noqa: F401  (fixt
     Reader,
     ai_read_on,
     h,
-    raised,
     reader,
     reads,
     recorded,
-    run_numbers,
     storage,
 )
 from tests.support.focus import add_focus_version
-from tests.support.focus_job import frozen
+from tests.support.focus_job import frozen, raised, run_numbers
 from tests.support.packs import FIXTURE
 from tests.support.seed import Seed
 
@@ -132,9 +131,7 @@ async def test_a_structural_failure_fails_the_batch_after_one_retry(
     )
 
 
-async def test_a_cut_off_batch_is_split_in_two(
-    h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
-) -> None:
+async def test_a_cut_off_batch_is_split_in_two(h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader) -> None:
     rows = Dated(admin, seed, h)
     for _ in range(4):
         await rows.entry("zz zz")
@@ -203,6 +200,7 @@ def core_marked(admin: psycopg.Connection, h: Any) -> bool:
 async def core_and_other(admin: psycopg.Connection, seed: Seed, h: Any) -> uuid.UUID:
     rows = Dated(admin, seed, h)
     core, page = await rows.entry("zz zz")
+    assert isinstance(page, uuid.UUID)
     other, _ = await rows.entry("zz zz")
     admin.execute("update app.record_entries set event_date = '2020-02-02' where id = %s", (core,))
     freeze(admin, h, period_start="2020-01-01", period_end="2020-12-31")

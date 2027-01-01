@@ -16,7 +16,7 @@ import pytest
 from app.core.ai.bedrock import ModelRequest, ModelResponse, ServiceBusy
 from app.core.ai.kit import AiKit
 from app.core.jobs import JobContext
-from app.features.pipeline import focus_read, focus_read_job, focus_read_repo
+from app.features.pipeline import focus_read_job, focus_read_repo
 from tests.repository.test_pipeline_focus_job import focus_on, run  # noqa: F401  (fixture)
 from tests.repository.test_pipeline_focus_read_job import (  # noqa: F401  (fixtures)
     Dated,
@@ -44,7 +44,7 @@ def screened_at(admin: psycopg.Connection, h: Any) -> list[Any]:
 
 
 def one_by_one(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(focus_read, "MAX_ENTRIES", 1)
+    monkeypatch.setenv("FOCUS_BATCH_MAX_ENTRIES", "1")
     monkeypatch.setattr(focus_read_job, "AT_ONCE", 1)
 
 

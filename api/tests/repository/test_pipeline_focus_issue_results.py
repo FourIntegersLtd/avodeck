@@ -34,7 +34,7 @@ def w(admin: psycopg.Connection, seed: Seed, worker_dsn: str) -> World:
 
 
 def read(entry_id: uuid.UUID, *issues: IssueRead) -> Read:
-    strongest = next((i for g in ("clear", "may", "cannot_assess", "none") for i in issues if i.grade == g))
+    strongest = next(i for g in ("clear", "may", "cannot_assess", "none") for i in issues if i.grade == g)
     return Read(entry_id, strongest.grade, strongest.reason_key, strongest.word_ids, issues, WORDS)
 
 
@@ -128,9 +128,7 @@ async def test_two_workers_storing_the_same_answer_write_one_obligation(w: World
     focus, _, entry = await ready(w)
     job, claim, rows = await claimed(w, focus)
     answer = [read(entry, CLEAR, NONE)]
-    await asyncio.gather(
-        store(w, focus, job, claim, rows, answer), store(w, focus, job, claim, rows, answer)
-    )
+    await asyncio.gather(store(w, focus, job, claim, rows, answer), store(w, focus, job, claim, rows, answer))
     assert len(obligations(w)) == 1
 
 

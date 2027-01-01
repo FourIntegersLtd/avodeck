@@ -68,7 +68,7 @@ class Reader:
         step = (
             self.script.pop(0)
             if self.script
-            else {"results": [self.about(*m, issues) for m in ENTRY.findall(request.text)]}
+            else {"results": [self.about(label, lines, issues) for label, lines in ENTRY.findall(request.text)]}
         )
         if isinstance(step, Exception):
             raise step
@@ -374,7 +374,7 @@ async def test_a_sort_that_found_no_model_there_uses_up_no_try(
 async def test_a_job_that_died_carries_on_where_it_stopped(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(focus_read, "MAX_ENTRIES", 2)
+    monkeypatch.setenv("FOCUS_BATCH_MAX_ENTRIES", "2")
     monkeypatch.setattr(focus_read_job, "AT_ONCE", 1)
     rows = Dated(admin, seed, h)
     for _ in range(4):
@@ -398,7 +398,7 @@ async def test_a_job_that_died_carries_on_where_it_stopped(
 
 def dies_after(monkeypatch: pytest.MonkeyPatch, batches: int) -> None:
     """Every try of the job dies once `batches` batches are stored."""
-    monkeypatch.setattr(focus_read, "MAX_ENTRIES", 2)
+    monkeypatch.setenv("FOCUS_BATCH_MAX_ENTRIES", "2")
     monkeypatch.setattr(focus_read_job, "AT_ONCE", 1)
     keep, kept = focus_read_repo.store_batch, 0
 
@@ -525,8 +525,9 @@ async def test_with_nothing_left_to_ask_about_the_search_ran(
 
 
 async def test_a_large_case_is_read_a_batch_at_a_time(
-    h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
+    h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("FOCUS_BATCH_MAX_ENTRIES", "10")
     rows = Dated(admin, seed, h)
     for _ in range(12):
         await rows.entry("zz zz")
