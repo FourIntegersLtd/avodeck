@@ -62,6 +62,28 @@ async def screening(conn: AsyncConnection, case_id: uuid.UUID) -> Screening:
     )
 
 
+@dataclass(frozen=True)
+class SignOff:
+    """What the sign-off screen says about the screening: numbers only, never an issue or a page's grade beyond the
+    count of `may` pages not opened. The share's two counts are given only when it is over the pack's limit."""
+
+    may_pages: list[int]
+    share: tuple[int, int] | None
+
+
+async def sign_off(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    pack: MergedPack,
+    *,
+    page_nos: Mapping[uuid.UUID, int],
+    seen: Collection[uuid.UUID],
+) -> SignOff:
+    found = await screening(conn, case_id)
+    share = (found.clear, found.screened) if found.above(pack.ai_screening().clear_share_warning) else None
+    return SignOff(sorted(page_nos[p] for p in found.may - set(seen) if p in page_nos), share)
+
+
 async def appendix_lines(
     conn: AsyncConnection,
     case_id: uuid.UUID,

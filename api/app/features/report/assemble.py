@@ -44,7 +44,7 @@ from app.features.report import method_help
 from app.features.report.provenance import Completeness, completeness, page_states, usable_pages
 from app.features.report.scope_facts import current_spot_check, fact_lines, gone_words, pile_in_sight, scope_facts
 from app.features.report.scope_unread import software_unread, unread_lines
-from app.features.report.screening_appendix import appendix_lines
+from app.features.report.screening_appendix import SignOff, appendix_lines, sign_off
 from app.features.report.words import by_number, counted, page_ranges, section_label, word, wording
 
 OPINION = "opinion"
@@ -722,14 +722,35 @@ async def served_screening_appendix(
     files say and nothing later changes it. None when there is no such appendix."""
     if not focus_obligations_on() or await review_scope_active(conn, case_id) is None:
         return None
+    page_nos, seen = await _numbers_and_seen(conn, case_id, reads, opened_pages)
+    return await appendix_lines(conn, case_id, pack, page_nos=page_nos, seen=seen, by_issue=True)
+
+
+async def sign_off_screening(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    reads: PageReadLog | None,
+    pack: MergedPack,
+    opened_pages: OpenedPages = served_page_ids,
+) -> SignOff | None:
+    """What the sign-off screen says about the screening; None while there is no screening appendix."""
+    if not focus_obligations_on() or await review_scope_active(conn, case_id) is None:
+        return None
+    page_nos, seen = await _numbers_and_seen(conn, case_id, reads, opened_pages)
+    return await sign_off(conn, case_id, pack, page_nos=page_nos, seen=seen)
+
+
+async def _numbers_and_seen(
+    conn: AsyncConnection, case_id: uuid.UUID, reads: PageReadLog | None, opened_pages: OpenedPages
+) -> tuple[dict[uuid.UUID, int], set[uuid.UUID]]:
+    """Every page's number, and the pages the named expert read or opened."""
     states = await page_states(conn, case_id)
     cur = await conn.execute("select named_expert_id from app.cases where id = %s", (case_id,))
     row = await cur.fetchone()
     seen: set[uuid.UUID] = set()
     if reads is not None and row is not None:
         seen = await reads.read_page_ids(conn, case_id, row[0]) | await opened_pages(conn, case_id, row[0])
-    page_nos = {pid: s.no for pid, s in states.items()}
-    return await appendix_lines(conn, case_id, pack, page_nos=page_nos, seen=seen, by_issue=True)
+    return {pid: s.no for pid, s in states.items()}, seen
 
 
 async def _spot_check_line(conn: AsyncConnection, case_id: uuid.UUID, language: str, gone: str) -> str:

@@ -6882,6 +6882,16 @@
             "title": "Results",
             "type": "array"
           },
+          "screening": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreeningFacts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "spot_check_sample_size": {
             "default": 100,
             "title": "Spot Check Sample Size",
@@ -19056,6 +19066,45 @@
           "version"
         ],
         "title": "RowOut",
+        "type": "object"
+      },
+      "ScreeningFacts": {
+        "description": "The AI screening, as the sign-off screen states it: the pages it marked `may` that are not opened, by number,\nand, only when over the pack's limit, how many of the screened entries it marked `clear`.",
+        "properties": {
+          "may_pages": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "May Pages",
+            "type": "array"
+          },
+          "share_clear": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Clear"
+          },
+          "share_screened": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Screened"
+          }
+        },
+        "required": [
+          "may_pages"
+        ],
+        "title": "ScreeningFacts",
         "type": "object"
       },
       "SearchIn": {
