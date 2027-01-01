@@ -3,7 +3,7 @@
 The single source of truth for building the review-obligation model agreed in `docs/focus-filter-ninth-review.md` (the corrected PR 1 plan) and the later stages agreed in the fifth to seventh rounds (`docs/focus-filter-fifth-review.md` section E, `docs/focus-filter-sixth-review.md` sections A, B and D, `docs/focus-filter-seventh-review.md` sections B to E). Update it after every merge. If you have lost the context, read this file and carry on from the status lines.
 
 - The parent session (Opus 5.6, on the founder's laptop) plans, dispatches, reviews, fixes small findings and merges. It writes no slice code.
-- Each package is one cloud session on Sonnet 5.6 (`claude-sonnet-5-6`; the parent checks the model the session reports) on its own branch, created from the build branch `build/focus-obligations`. At most four at once.
+- Each package is one cloud session on Sonnet 5.6 (`claude-sonnet-5-6`; the parent checks the model the session reports) on its own branch, created from the build branch `build/focus-obligations`. Five to seven at once (founder, 2027-01-01). Each PR gets its own review parent, a cloud session on Opus 5.6 that follows `focus-obligations-briefs/REVIEW.md`; only the main parent edits this file.
 - Packages merge into `build/focus-obligations` with merge commits. Full CI runs once, on the final PR from the build branch to `main`.
 - Everything new sits behind `FOCUS_OBLIGATIONS` (cell config, default off) until stage 6 removes the old path.
 - Full briefs are in `docs/plans/focus-obligations-briefs/`. A later package's brief is written by the parent when the package is unblocked, because it depends on what was merged before it.
@@ -26,9 +26,14 @@ The single source of truth for building the review-obligation model agreed in `d
 4. **Served receipt is in the request transaction** (ninth review 3.1): no receipt, no read (409). `POST .../read` needs `source_version_id` (422 if not this page's).
 5. **The AI writes no obligation in stage 1.** The `ai_positive` writer arrives in stage 2 with the per-issue contract and run identity. Stale results (claim text version differs from current) are `stale`, not `read`, and re-queued (ninth review 5).
 6. **No cap on issues per case.** Issues are screened in groups of at most ten (ninth review 6.4). Batch sizes are token-counted, never a constant (6.1, 6.2). Production limiter and cap values are set after the benchmark, not before.
-7. **Migration numbers.** Pipeline `0168`, `0169`, `0170`; reader `0244`; foundation purge order `9024` (`9023` is taken). Report and setup take the next free number in their range. Check `ls supabase/migrations` before writing one.
+7. **Migration numbers** (changed 2027-01-01: `build/pipeline-v4` holds `0168` to `0174`, `0244`, `0245`, `0623` and `9024` to `9027`). P1a `0180`, `0181`, `0182`; P2a `0183`; P2b `0184`; P2c `0185`; P1e `0186`; P1b `0250`; P1c `9030`. Report takes `0630` if it needs one. P3a keeps `0386`: setup's range is full above `0399`, and it runs after every migration that shaped `focus_terms`. P1a and P2a were written with the old numbers and are renumbered in review. Where a section below gives an older number, this list wins. Check `ls supabase/migrations` and the v4 branch before writing one.
 8. **Foundation paths.** `api/app/core/**` (contracts, config, crypto, ai), `packs/**`, `evals/**`, `scripts/**`, `90??` migrations and `api/tests/{guards,fixtures,support}/**` belong to foundation-owner. A slice package that needs a foundation file lists that file by name in its brief and acts as foundation-owner for that file only.
 9. **Pre-read neutrality** (seventh review C.1). Before the named expert's read the API returns, and the screen shows, only the band ("to read" or "other pages") and the page number: never the issue, origin or grade. Every string uses an i18n key; copy follows `docs/spec/glossary.md`.
+
+10. **P3a keeps the snapshot to one entry per distinct word per issue** (parent decision, 2027-01-01). `focus_terms` rows are per topic; `focus_versions.snapshot.terms` still lists each ticked word once per issue, taking the row first in pack order with its attributes, so the word search and every raise are unchanged. Per-row raises come with P3b and P5b.
+11. **Stacking and splits** (parent decisions, 2027-01-01). P1b and P2b start from P1a's branch before it merges. P4a is split: P4a is the request shape and limiter, P4b the pure batch sizer; P2c wires both. P5a is split: P5a is the pack settings, P5b the appendix rows.
+12. **When the build branch moves** (parent decision, 2027-01-01). It moves every few minutes, and a full rerun each time never ends. A builder runs the full checks once on its finished work and opens its PR at once. After a later merge of the build branch, rerun only lint, types, `make check-spec`, and the tests of files both sides changed. A commit that touches only `docs/plans/` needs no rerun. CI runs the whole suite on every PR, in six parallel jobs, and a PR merges only when CI is green on its last commit, so nothing goes in unchecked. Use CI as the full run on the merged result.
+12. **`ai_screening` defaults** (parent decision, 2027-01-01). A pack without the block gets the defaults; a block that is present and wrong fails to load with a clear error. This replaces "a pack without the settings fails" in P5a below.
 
 ## Stages and packages
 
@@ -36,22 +41,27 @@ Statuses: not started, running, in review, merged, blocked.
 
 | Package | Branch | Owner | Needs | Status |
 |---|---|---|---|---|
-| P1a page versions and obligation tables | `slice/a-page-versions` | pipeline-owner, foundation-owner for the named files | none | not started |
-| P2a screening measurement | `slice/a-focus-marks` | pipeline-owner | none (migration `0171` if needed) | not started |
-| P1b version-bound reads | `slice/b-version-reads` | reader-owner | P1a | not started |
-| P1c obligations contract and blind-read gate | `slice/0-obligations-contract` | foundation-owner | P1b | not started |
-| P1d report check behind the flag | `slice/f-obligations-check` | report-owner | P1c | not started |
-| P2b run identity | `slice/a-focus-runs` | pipeline-owner | P1a | not started |
-| P2c per-issue contract and `ai_positive` writer | `slice/a-issue-contract` | pipeline-owner | P1c, P2a, P2b | not started |
-| P3a term model | `slice/c-term-model` | setup-owner, foundation-owner for packs | none | not started |
-| P3b status model and pre-read bands | `slice/0-status-bands` | foundation-owner (contract), reader-owner (screen) | P1d, P3a | not started |
-| P4a request shape, limiter and batch sizer | `slice/0-batch-sizer` | foundation-owner (`core/ai`), pipeline-owner (batches) | P2a, P2c | not started |
-| P5a pack settings and appendix rows | `slice/0-screening-pack` | foundation-owner (packs), report-owner (appendix) | P2c, P3b | not started |
-| P6a remove the old coverage path and flag | `slice/f-remove-coverage` | report-owner, foundation-owner for the flag | P1d, P3b, P5a | not started |
-| P7a spot check on recorded answers | `slice/0-spot-check` | foundation-owner | P2c | not started |
-| Benchmark (founder gate) | none | parent | P4a | not started |
+| P1a page versions and obligation tables | `slice/a-page-versions` | pipeline-owner, foundation-owner for the named files | none | merged (PR #510, `ca965e34`) |
+| P2a screening measurement | `slice/a-focus-marks` | pipeline-owner | none | merged (PR #504, `21875331`) |
+| P1b version-bound reads | `slice/b-version-reads` | reader-owner | P1a (stacked) | merged (PR #512, `7d48ecb5`) |
+| P1c obligations contract and blind-read gate | `slice/0-obligations-contract` | foundation-owner | P1b | merged (PR #515, with #521) |
+| P1e read again after the upgrade | `slice/b-read-after-upgrade` | reader-owner, pipeline-owner for reconciling cases on hold | P1b, P1c | merged (PR #523, with #521) |
+| P1d report check behind the flag | `slice/f-obligations-check` | report-owner | P1c | merged (PR #518, with #521) |
+| P2b run identity | `slice/a-focus-runs` | pipeline-owner | P1a (stacked) | merged (PR #507, `b0ea1464`) |
+| P2c per-issue contract and `ai_positive` writer | `slice/a-issue-contract` | pipeline-owner | P1c, P2a, P2b, P4a, P4b | merged (PR #514, with #521) |
+| P3a term model | `slice/c-term-model` | setup-owner, foundation-owner for packs | none | merged (PR #505, `fd4f15b0`) |
+| P3b status model and pre-read bands | `slice/0-status-bands` | foundation-owner (contract), reader-owner (screen) | P1d, P3a | merged (PR #520, with #521) |
+| P4a request shape and limiter | `slice/0-request-shape` | foundation-owner | none | merged (PR #508, 2027-01-01) |
+| P4b batch sizer | `slice/a-batch-sizer` | pipeline-owner | none | merged (PR #513, `a227f455`) |
+| P5a pack settings | `slice/0-screening-pack` | foundation-owner | none | merged (PR #506) |
+| P5b appendix rows | `slice/f-screening-appendix` | report-owner | P2c, P3b, P5a | merged (PR #519, with #521) |
+| P6a remove the old coverage path and flag | `slice/f-remove-coverage` | report-owner, foundation-owner for the flag | P1d, P3b, P5b | in review; merges last, after the new check is seen live |
+| P7a spot check on recorded answers | `slice/0-spot-check` | foundation-owner | P2c | merged (PR #517, with #521) |
+| P8 benchmark command | `slice/a-focus-benchmark` | pipeline-owner, foundation-owner for the named files | P2c, P4a, P4b to finish | blocked: its review found faults to fix before it may spend money, and the permission check refused the fix. Not merged |
+| P9 upgrade rehearsal and go-live steps | `slice/0-focus-go-live` | foundation-owner | P1a, P1b, P1c, P2b to finish | merged (PR #522, with #521) |
+| Benchmark (founder gate) | none | parent | P8 | approved, not run: waits for P8. Limits stay at their cautious defaults |
 
-P1a and P2a start first and in parallel. P3a is independent and may start as a third session. P1b to P1d run one after another because each changes a table or contract the next reads.
+P1c and P1d follow P1b in order, because each changes a table or contract the next reads; each may be stacked on the one before once its code is pushed.
 
 ### Stage 1: obligations foundation (ninth review, sections 1 to 5 and 7)
 
@@ -95,7 +105,7 @@ P1a and P2a start first and in parallel. P3a is independent and may start as a t
 ### Stage 3: terms and status (fifth review E rows 4 and 5, seventh review C)
 
 #### P3a. Term model
-- **Files:** one `03??` migration; `api/app/features/setup/routes_focus.py` and its repo; `packs/**` schema and fixture packs (foundation-owner); setup tests; `web/src/capabilities/setup/**`.
+- **Files:** migration `0386_setup_focus_term_model.sql`; `api/app/features/setup/routes_focus.py` and its repo; `packs/**` schema and fixture packs (foundation-owner); setup tests; `web/src/capabilities/setup/**`.
 - **Tests first:** per-issue per-topic term rows with `auto`, `enabled_by_expert`, `strength`, `strength_conditions`, `guards`; ticking a weak term leaves it weak; union across topics is rejected; the fixture packs validate; no matching behaviour changes in this package.
 - **Acceptance:** rule 11: no term, topic or strength hard-coded; packs carry them.
 
@@ -145,6 +155,7 @@ P1a and P2a start first and in parallel. P3a is independent and may start as a t
 - **Benchmark:** one paid live run on the synthetic bundle, Sonnet then Haiku, N = 1, 3, 5, 10, measuring latency, output tokens with thinking configured, the accepted output cap, the in-region token-count call and 429 behaviour. Needs an explicit yes. Only the production limiter values and the cap depend on it.
 - **Production limiter and cap values** after the benchmark.
 - **Switching `FOCUS_OBLIGATIONS` on** in a cell, and the stage 6 removal PR.
+- **All approved by the founder on 2027-01-01** ("i approve the spend … benchmark everything, build everything, merge everything, and make everything live"): the one benchmark run above, the production limiter and cap values that follow from it, the final PR to main, switching `FOCUS_OBLIGATIONS` on, and merging P6a. The main parent does each of them, and no cloud session does. Order: final PR to main, checks on the live cell, flag on, every case reconciled, then P6a. P6a deletes the way back, so it waits until the new check is seen working.
 
 Decisions already taken by the founder and not to be reopened: no cap on issues per case; straightening is a new picture; `clear_share_warning` and `may` are never shown before the read.
 
@@ -166,4 +177,13 @@ Your job, from .claude/CLAUDE.md and that plan: dispatch, review, fix small find
 
 ## Merge log
 
-None yet.
+- 2027-01-01, P3a, PR #505, `fd4f15b0`. Review fixed: a word two topics share showed twice and unticking one left it searched; a reword could drop a ticked shared word; a spot-check word typed elsewhere at once failed; a moved word kept its old topic's guards; the backfill had no test. Left for P3b: `ApplyWords.tsx` lists a shared word twice.
+- 2027-01-01, P2a, PR #504, `21875331`. Renumbered to `0183`. Review fixed: `screened_at` was set too early, or never after a restart; the input estimate was counted per ask and not per billed answer; the cost row was written before the paid answer and could wait on a lock without limit; `first_ai_answer_at` was set for an answer that could not be stored. Left for P2c: `core_graded_at` has no writer, and `failure-modes.md` has no row for a failed measurement write. `rate_limited` counts every busy answer, so it is an upper bound on 429s. Also on this branch, `3cb99275`: a P3a test sorted two rows by the same timestamp; it now sorts by topic and is as strict.
+- 2027-01-01, P5a, PR #506, `51a2076a`. Review fixed: a case type that extends another lost its parent's `ai_screening` keys when it stated only one of its own, so `may` pages could stop blocking sign-off; they now merge key by key, as architecture 3.2 says. Nothing left over.
+- 2027-01-01, P4a, PR #508, `32a1bc38`. Review fixed: a two-digit version was read as a known family; `xhigh` was accepted for the 4.6 models; a call not sent lost its reason; a negative token count made room in the limiter. It also corrected `test_pipeline_error_in_flight.py`, a race that failed CI without this PR too: it now takes its snapshot at the first call of any kind after the error and checks the attempt had ended, so it is stricter. Left for P2c: the limiter's caller duties, in its brief. Left for the founder: Sonnet 5 would still be sent temperature 0, which matters only on a move to it; `test_pipeline_split_memory.py` depends on which files share its worker.
+- 2027-01-01, P1a, PR #510, `ca965e34`. Migrations `0180` to `0182` and `9030`. Review fixed: a run's own finish marked its case's ledger out of date, so it now records `reconciled_job_id`; the read policies named `case.view`, which is not a case action, and now name `case.view_content`; a failed reconciliation now empties the ledger and is queued again. One P2a test expected an entry with no words to be `not_read`; it now expects `not_eligible`, as the brief has it, and is as strict. Left for P1c: `9030` with P2b's tables added.
+- 2027-01-01, P4b, PR #513, `a227f455`. Review fixed: the plan depended on the order entries arrived in, so a retried job could pay again; an entry ceiling under the input limit was accepted. Left for P2c: the caller duties listed in the PR, chiefly to send the sizer's output cap as `max_tokens`, pass each issue once in a stable order, and record every entry reported `too_long`.
+- 2027-01-01, P2b, PR #507, `b0ea1464`. Migration `0184`. Review fixed: a batch about an entry its run had already answered, and the late answer of a stalled try, were silently dropped; a run could finish while another of its jobs was still queued; the read policies named `case.view`. The run tables are now purged in `9030`. Left: a run abandoned because the configuration changed stays `abandoned`.
+- 2027-01-01, P1b, PR #512, `7d48ecb5`. Migration `0250`. Merged with one red check, a storage memory test this PR does not touch, 0.06% over its limit; the reason is on the PR.
+- 2027-01-01, P1c, P1d, P2c, P3b, P5b, P7a and P9, together in PR #521 with `main` (pipeline v4). Settled there: failure-mode numbers, the two ways of shaping a request, one stale race test. Found there: with v4's streamed intake a page had no picture version until its case was compared, so its picture answered 503; it now gets one as soon as it is stored. Seven `feat` commits are excused in `scripts/check_red_green.py`, each with its reason: packages were built side by side, and some tests needed one merged later.
+- 2027-01-01, P1e, PR #523, in #521. Migration `0186`. Review fixed: its number was taken; a read made before its reader became the named expert hid an owed page; the entry and transcript routes accepted the old read; a paused job stopped a case being reconciled when put on hold again. Left: the page list and the progress count still show an owed page as read; a failed `reconcile_review` is queued again only by the runbook's repair; a page whose words are replaced in the instant it is reconciled waits for the next run.

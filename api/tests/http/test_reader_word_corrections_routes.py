@@ -27,6 +27,7 @@ from app.core.http import etag
 from tests.fixtures.stub_facts import load_stub_facts
 from tests.support.fact_values import log_as_read
 from tests.support.packs import LAUNCH
+from tests.support.page_versions import read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -71,7 +72,7 @@ def base(w: dict[str, Any]) -> str:
 
 
 async def read(client: httpx.AsyncClient, w: dict[str, Any]) -> None:
-    assert (await client.post(f"{base(w)}/pages/118/read", json={"dwell_seconds": 20})).status_code == 200
+    assert (await client.post(f"{base(w)}/pages/118/read", json=read_body(w["case"], 118, 20))).status_code == 200
 
 
 async def facts(client: httpx.AsyncClient, w: dict[str, Any]) -> list[dict[str, Any]]:

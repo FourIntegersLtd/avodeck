@@ -27,7 +27,7 @@ from app.core.contracts.fact_dates import case_anchor
 from app.core.contracts.fact_flags import POINTS, RECHECK
 from app.core.contracts.pipeline import EntryPointMissing, extract_page_text, process_pages
 from app.core.contracts.questions import confirmed_questions
-from app.core.contracts.reading import blind_read, require_page_read
+from app.core.contracts.reading import PageReads, blind_read, require_page_read
 from app.core.crypto import CaseCrypto
 from app.core.errors import ApiError
 from app.core.http import CurrentScope, DbConn, IfMatch, etag, release_connection, stale
@@ -229,6 +229,9 @@ async def page_image(
     path = r["image_path"]
     key = await crypto.key(conn, case_id)
     page_id = r["id"]
+    # Taken before the picture is fetched: if the picture changes in between, the receipt names the older version, and
+    # the read it allows then says the page has changed.
+    version = None if size == "small" else await repo.picture_version(conn, case_id, page_id)
     await release_connection(request)  # the Storage get below can take a while: no connection meanwhile
     headers = {"cache-control": "private, no-store"}
     try:
@@ -241,17 +244,26 @@ async def page_image(
         picture = await _stored(storage, crypto, key, case_id, path)
     except StorageError:  # not there (a page lost to the parser, or a file moved) or storage failed: not available
         raise _not_found() from None
-    if size == "small":
+    if size == "small":  # a thumbnail is not the page seen: no receipt
         picture = await asyncio.to_thread(_small, picture)  # off the event loop
-    else:  # The page is opened: noted whether focused review is on or off, because it may be switched on later and the
-        # report then says which pages were opened. A thumbnail is not the page seen.
-        try:  # A note that could not be written must not cost the expert the picture. It is then missing until the
-            # browser asks for the page again, which it does not do while the page is among the few it keeps.
-            async with request.app.state.database.request(scope) as fresh:
-                await repo.record_served(fresh, page_id, scope.person_id)
-        except Exception as error:  # noqa: BLE001
-            log.warning("served note not written (%s)", type(error).__name__)
+        return Response(picture, media_type="image/jpeg", headers=headers)
+    # The receipt is committed before the picture leaves: no receipt, no picture (focused review on or off).
+    if version is None:
+        log.warning("page picture not sent: the page has no version")
+        raise _no_receipt()
+    try:
+        async with request.app.state.database.request(scope) as fresh:
+            await repo.record_served(fresh, version.case_id, page_id, scope.person_id, version.id)
+    except Exception as error:  # noqa: BLE001
+        log.warning("receipt not written (%s)", type(error).__name__)
+        raise _no_receipt() from None
+    headers["etag"] = f'"{version.id}"'
+    headers["x-avodeck-page-version"] = str(version.id)
     return Response(picture, media_type="image/jpeg", headers=headers)
+
+
+def _no_receipt() -> ApiError:
+    return ApiError("unavailable", "We couldn't open this page just now. Please try again.", 503)
 
 
 @router.post("/pages/{page_no}/read", response_model=ReadOut)
@@ -266,9 +278,14 @@ async def mark_read(
     r = await _page(conn, case_id, page_no, scope)
     if r["unreadable"] and r["image_path"] is None:  # lost to the parser: no picture, so it cannot have been seen
         raise ApiError("conflict", "This page has no picture to read yet.", 409)
-    await repo.record_read(conn, case_id, r["id"], scope.person_id, body.dwell_seconds)
+    version = await repo.picture_version(conn, case_id, r["id"], body.source_version_id)
+    if version is None:
+        raise ApiError("invalid", "That is not a version of this page.", 422)
+    if not await repo.was_served(conn, r["id"], scope.person_id, version.id):
+        raise ApiError("not_shown", "This page has not been shown to you yet.", 409)
+    await repo.record_read(conn, case_id, r["id"], scope.person_id, body.dwell_seconds, version=version.id)
     after = await _page(conn, case_id, page_no, scope)
-    return ReadOut(page_no=page_no, read=True, first_read_at=after["first_read_at"])
+    return ReadOut(page_no=page_no, read=True, first_read_at=after["first_read_at"], page_changed=not version.current)
 
 
 def _dealt_with(f: dict[str, Any]) -> bool:
@@ -335,7 +352,8 @@ async def save_transcription(
     r = await _page(conn, case_id, page_no, scope)
     await repo.save_transcription(conn, _crypto(request), case_id, r["id"], body.text, body.relevance)
     await audit.record(conn, action="page.transcription_saved", target=f"page:{r['id']}", case_id=case_id)
-    await repo.record_read(conn, case_id, r["id"], scope.person_id, 0)
+    shown = await repo.version_shown(conn, case_id, r["id"], scope.person_id)
+    await repo.record_read(conn, case_id, r["id"], scope.person_id, 0, version=shown)
     try:
         job_id = await extract_page_text(conn, case_id, r["id"])
     except EntryPointMissing:
@@ -423,7 +441,7 @@ async def _checkable(
     found = await repo.fact(conn, case_id, fact_id, _crypto(request))
     if found is None:
         raise _fact_not_found()
-    if not await repo.has_read(conn, case_id, found["page_no"], scope.person_id):
+    if not await PageReads().has_read(conn, case_id, found["page_no"], scope.person_id):
         raise blind_read()
     if found["version"] != version:
         raise stale()
@@ -537,7 +555,7 @@ async def check_set(
     """ "These are all right" (decision 0041): every named suggestion, each checked as if pressed one by one.
 
     Anything wrong with any one of them raises, so the request's transaction keeps none of it."""
-    if not await repo.has_read(conn, case_id, page_no, scope.person_id):
+    if not await PageReads().has_read(conn, case_id, page_no, scope.person_id):
         raise blind_read()
     if len({item.id for item in body.facts}) != len(body.facts):
         raise _invalid()
@@ -754,7 +772,7 @@ async def move_fact(
     target = await repo.page_id_by_no(conn, case_id, body.to_page_no)
     if target is None:
         raise _not_found()
-    if not await repo.has_read(conn, case_id, body.to_page_no, scope.person_id):
+    if not await PageReads().has_read(conn, case_id, body.to_page_no, scope.person_id):
         raise blind_read()
     if before["superseded_by_page_id"] != target:
         raise ApiError("conflict", "A fact moves only to the clearer copy of its page.", 409)

@@ -248,6 +248,53 @@ def pipeline_batch_settings(env: Mapping[str, str] | None = None) -> PipelineBat
 
 
 @dataclass(frozen=True)
+class FocusBatchSettings:
+    """How the screening calls are sized (ninth review 6). The defaults are as built; production values wait for the
+    benchmark. An entry's answer is bounded by `output_base_tokens` + `output_tokens_per_issue` for each issue in the
+    call, and a call's answers by `output_cap` less `output_margin_percent`. A call also holds at most `max_entries`
+    entries and `input_limit` tokens of entries; one entry larger than that goes alone, up to `entry_ceiling`.
+    Issues are asked in groups of at most `group_size`."""
+
+    output_base_tokens: int = 14
+    output_tokens_per_issue: int = 80
+    output_margin_percent: int = 15
+    max_entries: int = 60
+    input_limit: int = 12_000
+    entry_ceiling: int = 40_000
+    group_size: int = 10
+    output_cap: int = 8192
+
+
+def focus_batch_settings(env: Mapping[str, str] | None = None) -> FocusBatchSettings:
+    """`FOCUS_BATCH_OUTPUT_BASE_TOKENS`, `_OUTPUT_TOKENS_PER_ISSUE`, `_OUTPUT_MARGIN_PERCENT` (under 100),
+    `_MAX_ENTRIES`, `_INPUT_TOKENS`, `_ENTRY_CEILING_TOKENS` (at least the input tokens), `_ISSUE_GROUP_SIZE` and
+    `_OUTPUT_CAP_TOKENS`. Whether they leave room for one entry is checked where the calls are planned."""
+    source = os.environ if env is None else env
+    defaults = FocusBatchSettings()
+
+    def number(name: str, default: int, minimum: int = 1) -> int:
+        return env_int(source, f"FOCUS_BATCH_{name}", default, minimum=minimum)
+
+    margin = number("OUTPUT_MARGIN_PERCENT", defaults.output_margin_percent, 0)
+    if margin >= 100:
+        raise ConfigError("FOCUS_BATCH_OUTPUT_MARGIN_PERCENT must be under 100")
+    input_limit = number("INPUT_TOKENS", defaults.input_limit)
+    entry_ceiling = number("ENTRY_CEILING_TOKENS", defaults.entry_ceiling)
+    if entry_ceiling < input_limit:
+        raise ConfigError("FOCUS_BATCH_ENTRY_CEILING_TOKENS must be at least FOCUS_BATCH_INPUT_TOKENS")
+    return FocusBatchSettings(
+        output_base_tokens=number("OUTPUT_BASE_TOKENS", defaults.output_base_tokens, 0),
+        output_tokens_per_issue=number("OUTPUT_TOKENS_PER_ISSUE", defaults.output_tokens_per_issue),
+        output_margin_percent=margin,
+        max_entries=number("MAX_ENTRIES", defaults.max_entries),
+        input_limit=input_limit,
+        entry_ceiling=entry_ceiling,
+        group_size=number("ISSUE_GROUP_SIZE", defaults.group_size),
+        output_cap=number("OUTPUT_CAP_TOKENS", defaults.output_cap),
+    )
+
+
+@dataclass(frozen=True)
 class DocumentLimits:
     """What one document may cost to process (audit 13). Page caps: `MAX_DOCUMENT_PAGES` per document,
     `MAX_BUNDLE_PAGES` per bundle (4,000, non-functional requirement C1). Images: `MAX_IMAGE_PIXELS` per frame,
@@ -395,6 +442,12 @@ def reader_search_cache_settings(env: Mapping[str, str] | None = None) -> Reader
         ttl_seconds=env_float(source, "READER_SEARCH_CACHE_TTL_SECONDS", 600.0, minimum=1.0),
         max_words=env_int(source, "READER_SEARCH_CACHE_MAX_WORDS", 3_000_000, minimum=1),
     )
+
+
+def focus_obligations_on(env: Mapping[str, str] | None = None) -> bool:
+    """`FOCUS_OBLIGATIONS` (default off): whether the report check is built on the review obligations. The obligation
+    tables are filled whether it is on or not."""
+    return env_bool(os.environ if env is None else env, "FOCUS_OBLIGATIONS")
 
 
 @dataclass(frozen=True)
@@ -761,6 +814,12 @@ class AiSettings:
     # Direct API only: send the strict schema with "" for an absent value, so it fits the union-type limit
     # (env AI_STRICT_FLAT_NULLS, `core/ai/strict.py`). Off: the request is as before.
     strict_flat_nulls: bool = False
+    # The token-aware limiter (`core/ai/limiter.py`): tokens a minute (env AI_LIMITER_TPM; unset: no token limit)
+    # and what an output token counts for against it (env AI_OUTPUT_TOKEN_WEIGHT).
+    limiter_tpm: int | None = None
+    output_token_weight: int = 10
+    # The model family of an ID that does not say it (env AI_MODEL_FAMILIES, `core/ai/request_shape.py`).
+    model_families: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     # The model lanes (decision 0049); off by default.
     lanes: LaneSettings = field(default_factory=LaneSettings)
 
@@ -905,6 +964,13 @@ def ai_settings(env: Mapping[str, str] | None = None) -> AiSettings:
     if source.get("BEDROCK_OVERFLOW_MODEL_IDS", "").strip():
         warn_retired_overflow()
 
+    families: dict[str, str] = {}
+    for item in env_csv(source, "AI_MODEL_FAMILIES"):
+        model_id, _, family = (part.strip() for part in item.partition("="))
+        if not in_region_model_id(model_id) or not family:
+            raise ConfigError("AI_MODEL_FAMILIES must be <in-region model ID>=<family>, comma-separated")
+        families[model_id] = family
+
     direct = provider == "anthropic"
     return AiSettings(
         region=values["REGION"],
@@ -928,6 +994,9 @@ def ai_settings(env: Mapping[str, str] | None = None) -> AiSettings:
         direct_lane_models=MappingProxyType(dict(ANTHROPIC_DIRECT_LANE_MODELS) if direct else {}),
         anthropic_endpoint=ANTHROPIC_ENDPOINT if direct else "",
         strict_flat_nulls=env_bool(source, "AI_STRICT_FLAT_NULLS"),
+        limiter_tpm=number("AI_LIMITER_TPM", 0) if source.get("AI_LIMITER_TPM", "").strip() else None,
+        output_token_weight=number("AI_OUTPUT_TOKEN_WEIGHT", AiSettings.output_token_weight),
+        model_families=MappingProxyType(families),
         lanes=lane_settings(source),
     )
 

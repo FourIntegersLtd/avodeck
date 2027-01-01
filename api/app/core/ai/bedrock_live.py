@@ -8,7 +8,8 @@ prompt context goes in as reference data next to the already-stripped text (`pii
 
 Throttling and outages raise `ServiceBusy` (the kit backs off; the SDK's own retries are off so the
 two never stack). A missing or withdrawn model raises `ModelUnavailable` (no fallback). Any other
-refusal raises `ModelRequestRefused` naming only its error code. Logs carry token counts, durations
+refusal raises `ModelRequestRefused` naming only its error code. Each model gets the shape its family
+accepts (`request_shape`); a model of no known family is refused before it is sent. Logs carry token counts, durations
 and request IDs; the SDK's debug logging, which prints request bodies, is held at WARNING (rule 6).
 """
 
@@ -41,7 +42,15 @@ from app.core.ai.bedrock import (
     ServiceBusy,
 )
 from app.core.ai.cell import check_endpoint, check_model
-from app.core.ai.prompt import answer_rule, context_block, document_block, system_text
+from app.core.ai.prompt import context_block, document_block, system_text
+from app.core.ai.request_shape import (
+    ANSWER_RULE,
+    RequestShape,
+    ShapeNotSupported,
+    UnknownModel,
+    plain_shape,
+    request_shape,
+)
 from app.core.config import AiSettings
 from app.core.http_retry import parse_retry_after
 
@@ -119,10 +128,15 @@ class LiveBedrock:
 
     async def invoke(self, request: ModelRequest) -> ModelResponse:
         check_model(self.settings, request.model_id)
+        try:
+            shape = request_shape(request.model_id, request, tool=TOOL_NAME, families=self.settings.model_families)
+        except (UnknownModel, ShapeNotSupported) as refused:  # its text is a fixed code
+            logger.warning("model call not sent: %s (task %s)", refused, request.task_id)
+            raise
         started = time.monotonic()
         failure: ModelCallFailure | None = None
         try:
-            reply = await asyncio.to_thread(self.client.converse, **_params(request))
+            reply = await asyncio.to_thread(self.client.converse, **_params(request, shape))
         except ClientError as exc:
             code = str(exc.response.get("Error", {}).get("Code", "unknown"))
             code = code if code in _KNOWN_CODES else "unknown"
@@ -190,26 +204,22 @@ def _limit_kind(message: object) -> str:
     return "other"
 
 
-def _params(request: ModelRequest) -> dict[str, Any]:
+def _params(request: ModelRequest, shape: RequestShape | None = None) -> dict[str, Any]:
+    """The Converse call. Without a shape: as `plain_shape` says."""
     content: list[dict[str, Any]] = [
         {"text": context_block(request.context)},
         {"text": document_block(request.text)},
     ]
     if request.image is not None:
         content.append({"image": {"format": request.image.format, "source": {"bytes": request.image.data}}})
-    thinks = request.thinking != "off"
+    if shape is None:
+        shape = plain_shape(request, tool=TOOL_NAME)
     system = system_text(request.system)
+    if shape.answer_rule:
+        system = f"{system}\n\n{ANSWER_RULE.format(tool=TOOL_NAME)}"
     inference: dict[str, Any] = {"maxTokens": request.max_tokens}
-    extra: dict[str, Any]
-    if thinks:
-        # A thinking model takes no temperature and may not be forced to call a tool, so it is told to.
-        system = f"{system}\n\n{answer_rule(TOOL_NAME)}"
-        extra = {"thinking": {"type": "adaptive"}, "output_config": {"effort": request.thinking}}
-    else:
-        if request.temperature is not None:
-            inference["temperature"] = request.temperature
-        # Sonnet 5 thinks unless told not to, and thinking is billed as output (10x against the token quota).
-        extra = {"thinking": {"type": "disabled"}}
+    if shape.temperature is not None:
+        inference["temperature"] = shape.temperature
     return {
         "modelId": request.model_id,
         "system": [{"text": system}],
@@ -229,10 +239,11 @@ def _params(request: ModelRequest) -> dict[str, Any]:
                     }
                 }
             ],
-            "toolChoice": {"auto": {}} if thinks else {"tool": {"name": TOOL_NAME}},
+            "toolChoice": shape.tool_choice,
         },
         "inferenceConfig": inference,
-        "additionalModelRequestFields": extra,
+        # Models think unless told not to, and thinking is billed as output (10x against the token quota).
+        "additionalModelRequestFields": shape.fields,
     }
 
 

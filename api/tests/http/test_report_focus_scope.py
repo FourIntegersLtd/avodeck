@@ -44,6 +44,7 @@ from tests.support.db import ClientFor
 from tests.support.files import local_storage
 from tests.support.focus import add_focus_version
 from tests.support.packs import BOTH, Combo
+from tests.support.page_versions import version_page
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -1243,6 +1244,7 @@ async def test_a_page_opened_before_focused_review_was_switched_on_is_never_said
     path = page_image_path(world.case, world.pages[2])
     admin.execute("update app.pages set image_path = %s where id = %s", (path, world.pages[2]))
     await storage.put(path, await CRYPTO.encrypt(aconn, world.case, b"a picture", purpose=path))
+    version_page(admin, world.case, world.pages[2])
     assert (await (await client_for(world.expert)).get(world.url("pages/3/image"))).status_code == 200
 
     confirm_focus(admin, world.case, world.expert)  # switches the case on

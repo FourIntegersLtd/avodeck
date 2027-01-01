@@ -11,10 +11,10 @@ import { focusNow, mockReader } from "./testing";
 import "./index";
 
 const C = `/v1/cases/${CASE_ID}`;
-const AT = `/cases/${CASE_ID}/read/reading-order?group=none`;
+const AT = `/cases/${CASE_ID}/read/reading-order?group=check`;
 const USE = { name: "Use these words and sort again" };
 const WAITS = /^Something has changed since you last confirmed your issues\. Using these words also confirms them, as they are here\./;
-const term = (word: string, ticked: boolean) => ({ id: word, term: word, origin: "pack", status: ticked ? "accepted" : "suggested", topic_key: null, ticked, version: 1 });
+const term = (word: string, ticked: boolean) => ({ id: word, term: word, origin: "pack", status: ticked ? "accepted" : "suggested", topic_key: null, ticked, strength: "moderate", auto: false, enabled_by_expert: ticked, version: 1 });
 const issue = (n: number, over: Partial<Schemas["FocusIssueOut"]> = {}): Schemas["FocusIssueOut"] => ({
   id: String(n), number: n, text_verbatim: `Issue text ${n}`, confirmed_text: null, origin: "letter", status: "suggested", version: 1, page: 1, topic_covered: true, terms: [], ...over,
 });
@@ -31,7 +31,7 @@ function mock(focus: Partial<Schemas["FocusOut"]>, pack = launchPack) {
     http.get(C, () => json(theCase({ allowed_actions: [...EXPERT_ACTIONS, "focus.spot_check"] }))),
     http.get(`${C}/entries`, () => {
       now.lists += 1;
-      return json({ status: "ready", focus_version: 1, counts: { none: 1 }, terms: [], entries: [], next_cursor: null, ...(now.unticked ? { unticked_for_you: now.unticked } : {}) });
+      return json({ status: "ready", focus_version: 1, counts: { to_read: 0, other: 1 }, entries: [], next_cursor: null, ...(now.unticked ? { unticked_for_you: now.unticked } : {}) });
     }),
     http.get(`${C}/focus`, () => (now.focusStatus === 200 ? json(now.focus) : apiError(now.focusStatus, "server_error"))),
     http.get(`${C}/focus/spot-check`, () =>
@@ -77,6 +77,12 @@ describe.each([
 });
 
 describe("Using the words", () => {
+  test("a word two topics share is listed once", async () => {
+    mock({ ...WAITING, issues: [issue(1, { terms: [term("tiredness", true), { ...term("Tiredness", true), id: "two" }, term("pallor", true)] })] });
+    renderAt(AT);
+    expect(await screen.findByText("Words used: tiredness, pallor")).toBeVisible();
+  });
+
   test("says there is no date of the event when it was cleared, as the words would confirm that too", async () => {
     mock({ ...WAITING, index_date: null });
     renderAt(AT);

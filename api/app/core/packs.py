@@ -239,6 +239,16 @@ def match_focus_topics(topics: list[dict[str, Any]], text: str) -> list[dict[str
     ]
 
 
+def focus_terms_of(topic: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every term of a focus topic in the object form, with what a bare string leaves unsaid filled in."""
+    found = []
+    for term in topic.get("terms", []):
+        written = copy.deepcopy(term) if isinstance(term, dict) else {"text": str(term)}
+        defaults = {"strength": "moderate", "auto": False, "variants": [], "guards": {}, "strength_conditions": {}}
+        found.append(defaults | written | {"text": " ".join(str(written["text"]).split())})
+    return found
+
+
 def _union(earlier: list[Any], later: list[Any]) -> list[Any]:
     by_key: dict[Any, Any] = {}
     loose: list[Any] = []
@@ -272,6 +282,25 @@ def _merge(earlier: Any, later: Any) -> Any:
 
 def _enabled(items: list[Any]) -> list[dict[str, Any]]:
     return [copy.deepcopy(i) for i in items if isinstance(i, dict) and i.get("enabled", True) is not False]
+
+
+# --- AI screening settings ----------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class AiScreening:
+    """`requires_read`: the screening grades whose pages must be read before sign-off. `clear_share_warning`: the share
+    of entries graded `clear` above which the expert is warned; None means never."""
+
+    requires_read: tuple[str, ...]
+    clear_share_warning: float | None
+
+
+def _ai_screening(case_type: Mapping[str, Any], overlay: Mapping[str, Any]) -> AiScreening:
+    """The case type's `ai_screening` block with the overlay's keys over it, and the defaults for any key left out."""
+    block = {**case_type.get("ai_screening", {}), **overlay.get("ai_screening", {})}
+    share = block.get("clear_share_warning")
+    return AiScreening(tuple(block.get("requires_read", ["clear"])), None if share is None else float(share))
 
 
 # --- one pack -----------------------------------------------------------------------------------------------------
@@ -416,6 +445,7 @@ class MergedPack:
         jurisdiction, case_type, specialty, *rest = layers
         self._j, self._ct, self._sp = jurisdiction.meta, case_type.meta, specialty.meta
         self.codes = (jurisdiction.code, case_type.code, specialty.code)
+        self._ai_screening = _ai_screening(self._ct, rest[0].meta if rest else {})
         label = "+".join(self.codes)
         self.versions = {
             "jurisdiction": f"{jurisdiction.code}@{self._j['version']}",
@@ -671,6 +701,10 @@ class MergedPack:
         """Case roles who may verify a fact."""
         return list(self._ct.get("verification_duties", ["named_expert"]))
 
+    def ai_screening(self) -> AiScreening:
+        """How the screening's grades bear on sign-off. Nothing reads this yet."""
+        return self._ai_screening
+
     def written_question_classifications(self) -> list[str]:
         """How the jurisdiction sorts written questions from the other side (first: within the rules)."""
         return [str(k) for k in self._j.get("written_question_classifications", [])]
@@ -796,6 +830,13 @@ class MergedPack:
             "source_types": list(data.get("source_types", [])),
             "days_around_index": int(data.get("days_around_index", 0)),
         }
+
+    def focus_priority_levels(self) -> tuple[tuple[dict[str, str], ...], ...]:
+        """The levels an entry is ordered by before its page is read, the first first (`priority_levels` in
+        `focus_topics.yaml`): each lists the evidence (`route`, `strength`, `grade`) that puts an entry on it.
+        () when the pack names none."""
+        levels = self._files.get("focus_topics.yaml", {}).get("priority_levels", [])
+        return tuple(tuple(dict(matcher) for matcher in level) for level in levels)
 
     def focus_unreadable(self) -> dict[str, Any]:
         """The OCR confidence below which a page is always shown, whatever the focus."""
@@ -1222,6 +1263,9 @@ class PackLibrary:
         for name, content in pack.files.items():
             files[name] = _merge(files[name], content) if name in files else content
         meta = {**parent.meta, **pack.meta}
+        ours, theirs = pack.meta.get("ai_screening"), parent.meta.get("ai_screening")
+        if isinstance(ours, dict) and isinstance(theirs, dict):  # key by key; a wrong block is left for the schema
+            meta["ai_screening"] = {**theirs, **ours}
         return Pack(layer, code, pack.root, meta, files, {**parent.sources, **pack.sources}, pack.raw_text)
 
     def _check_overlays(self) -> None:

@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from app.core.ai.bedrock import ServiceBusy
 from app.core.ai.kit import AiKit, UsageEvent
 from app.core.errors import ProcessingPaused
 from app.features.pipeline import stage_timings
@@ -341,3 +342,59 @@ def tap_usage(kit: AiKit) -> None:
     hooks = getattr(kit, "usage_hooks", None)  # a test double without the list simply goes uncounted
     if hooks is not None and _count_usage not in hooks:
         hooks.append(_count_usage)
+
+
+@dataclass
+class CallCost:
+    """What the kit's sends cost one batch: time waiting for a request slot or the token quota, and sends that failed as
+    `ServiceBusy`: a 429, a temporary outage, a timeout or a dropped connection."""
+
+    wait_s: float = 0.0
+    rate_limited: int = 0
+
+
+_cost: ContextVar[CallCost | None] = ContextVar("pipeline_call_cost", default=None)
+
+
+@contextlib.contextmanager
+def call_cost() -> Iterator[CallCost]:
+    """Collects the slot waits and busy refusals of the calls made in this task while the block runs."""
+    cost = CallCost()
+    token = _cost.set(cost)
+    try:
+        yield cost
+    finally:
+        _cost.reset(token)
+
+
+def waited(seconds: float) -> None:
+    """Counts a wait for room in the token quota, which is not the kit's, into `call_cost`."""
+    if (cost := _cost.get()) is not None:
+        cost.wait_s += seconds
+
+
+def tap_limiter(kit: AiKit) -> None:
+    """Counts the kit's slot waits and busy refusals into `call_cost`. The kit reports neither, so this wraps its
+    send and its detached slot wait on this one instance; the calls themselves are unchanged. Safe to call again."""
+    inner: Any = kit
+    if getattr(inner, "_focus_tapped", False) or not hasattr(inner, "_send"):
+        return
+    send, slot = inner._send, inner._wait_for_slot_detached
+
+    async def counted(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return await send(*args, **kwargs)
+        except ServiceBusy:
+            if (cost := _cost.get()) is not None:
+                cost.rate_limited += 1
+            raise
+
+    async def timed(*args: Any, **kwargs: Any) -> Any:
+        started = time.monotonic()
+        try:
+            return await slot(*args, **kwargs)
+        finally:
+            if (cost := _cost.get()) is not None:
+                cost.wait_s += time.monotonic() - started
+
+    inner._send, inner._wait_for_slot_detached, inner._focus_tapped = counted, timed, True

@@ -42,6 +42,7 @@ from tests.support.fact_values import log_as_read
 from tests.support.facts_seed import insert_fact
 from tests.support.lock_waits import queued_behind_a_lock
 from tests.support.packs import BOTH, LAUNCH, Combo
+from tests.support.page_versions import read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -85,7 +86,7 @@ def base(w: dict[str, Any]) -> str:
 
 
 async def read(client: httpx.AsyncClient, w: dict[str, Any], n: int = 118) -> None:
-    assert (await client.post(f"{base(w)}/pages/{n}/read", json={"dwell_seconds": 20})).status_code == 200
+    assert (await client.post(f"{base(w)}/pages/{n}/read", json=read_body(w["case"], n, 20))).status_code == 200
 
 
 async def facts(client: httpx.AsyncClient, w: dict[str, Any], n: int = 118) -> list[dict[str, Any]]:

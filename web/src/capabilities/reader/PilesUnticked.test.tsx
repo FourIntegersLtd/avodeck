@@ -18,7 +18,7 @@ function shown(pack: Schemas["CasePack"], unticked: number | undefined, status: 
   mockReader(pack, { flags: { focus_filter: true } });
   server.use(
     http.get(`${C}/entries`, () =>
-      json({ status, focus_version: 1, counts: { match: 0 }, terms: [], entries: [], next_cursor: null, core_total: 0, core_read: 0, ...(unticked === undefined ? {} : { unticked_for_you: unticked }) }),
+      json({ status, focus_version: 1, counts: { to_read: 0, other: 0 }, entries: [], next_cursor: null, ...(unticked === undefined ? {} : { unticked_for_you: unticked }) }),
     ),
     http.get(`${C}/focus/searches`, () => json({ focus_version: 1, searches: [] })),
   );

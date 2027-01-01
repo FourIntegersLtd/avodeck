@@ -70,6 +70,7 @@ from app.core.errors import ProcessingPaused
 from app.core.jobs import RESUMABLE_PAUSES, JobContext, JobParked, checkout_cap
 from app.core.scan import ScanUnavailable
 from app.core.storage import StorageError
+from app.core.words_fingerprint import WordForFingerprint
 from app.features.pipeline import batches as page_batches
 from app.features.pipeline import (
     convert,
@@ -85,12 +86,14 @@ from app.features.pipeline import (
     language,
     masked,
     missing,
+    page_versions,
     parser_calls,
     parsing,
     paths,
     quarantine,
     repo,
     result_rows,
+    review_reconcile,
     steplog,
 )
 from app.features.pipeline.asking import answer_group
@@ -105,6 +108,7 @@ from app.features.pipeline.shared import (
     Altered,
     Stop,
     cut_window,
+    first_version,
     recut,
     seal_all,
     within_upload_budget,
@@ -123,6 +127,7 @@ REPROCESS_CASE = "reprocess_case"  # the expert's opt-in to extract every page a
 RETRY_UNREAD_PAGES = RETRY_UNREAD  # extract again only the pages the model could not read
 EXTRACT_ENTRIES = "extract_entries"  # read entries only, for a case extracted before entries existed (ADR 0028)
 COMPARE_COPIES = "compare_copies"  # compare the pages a lost picture hash left out
+RECONCILE_REVIEW = "reconcile_review"  # only reconciles, so it may run on a case on hold (migration 0186)
 REPAIR_FACT_DATES = "repair_fact_dates"  # fill event_date from printed words when extraction left it null
 READ_PAGE_BATCH = "read_page_batch"  # a page-batch child of a bundle job (ADR 0038); no case lock
 PURGE_QUARANTINED = "purge_quarantined_pages"  # the daily deletion of quarantined pages' images and text
@@ -526,6 +531,7 @@ async def _split_documents(ctx: JobContext, services: PipelineServices) -> None:
             [(page_path, page_pdf), (thumbnail_path, pictures.thumbnail), (image_path, pictures.image)],
         )
         page_hash = hashlib.sha256(page_pdf).hexdigest()  # kept with the page, checked when it is read again
+        picture_hash = hashlib.sha256(pictures.image).digest()
         del page_pdf, pictures
         for path, blob in sealed:  # S3 with no connection held
             await services.storage.put(path, blob)
@@ -533,6 +539,7 @@ async def _split_documents(ctx: JobContext, services: PipelineServices) -> None:
         async with ctx.transaction() as conn:
             await recut(conn, page.id)
             await repo.set_image(conn, page.id, image_path, page_hash)
+            await first_version(conn, ctx, page, picture_hash)
         await source.finished_one(index)
         finished += 1
         if finished % 25 == 0:
@@ -977,8 +984,10 @@ async def _read_words(
                 straightened = turn != 0
             page = sanitised(turned(found, turn))
         reading = assess(page, source)
+        straightened_hash = None
         if straightened and page_pdf is not None:
             pictures = await _pictures(page_pdf, turn)
+            straightened_hash = hashlib.sha256(pictures.image).digest()
             thumbnail_path = paths.thumbnail_path(ctx.case_id, page_id)
             image_path = paths.page_image_path(ctx.case_id, page_id)
             for path, blob in await seal_all(
@@ -1027,6 +1036,29 @@ async def _read_words(
                 size=None if source == "expert" else (page.width, page.height),
                 read_failure=failure,
             )
+            if straightened_hash is not None:
+                await page_versions.new_source_version(
+                    conn,
+                    ctx.case_id,
+                    page_id,
+                    f"straighten:{ctx.job_id}",
+                    straightened_hash,
+                    rotation=turn,
+                    straightened=True,
+                )
+            elif failure == "altered":
+                await _altered_version(conn, ctx, page_id)
+            await page_versions.new_text_version(
+                conn,
+                ctx.case_id,
+                page_id,
+                f"ocr:{ctx.job_id}",
+                [
+                    WordForFingerprint(w.id, n, list(w.polygon), w.text.encode(), w.handwritten, w.struck)
+                    for n, w in enumerate(page.words, start=1)
+                ],
+                services.crypto,
+            )
             await repo.set_language(conn, page_id, language.detect(" ".join(w.text for w in page.words), spoken))
             if before:
                 await _settle(conn, ctx.case_id, page_id, before, page, services.crypto, placed=source != "expert")
@@ -1052,6 +1084,21 @@ async def _read_words(
     if scope is not None:
         return
     await _name_language(ctx, services, spoken)
+
+
+async def _altered_version(conn: AsyncConnection, ctx: JobContext, page_id: uuid.UUID) -> None:
+    """PV-07: the page file is not the one that was cut, so what the expert read of it no longer counts."""
+    current = await page_versions.current_source(conn, ctx.case_id, page_id)
+    await page_versions.new_source_version(
+        conn,
+        ctx.case_id,
+        page_id,
+        f"altered:{ctx.job_id}",
+        None if current is None else current.picture_sha256,
+        rotation=0 if current is None else current.rotation,
+        straightened=False if current is None else current.straightened,
+        force=True,
+    )
 
 
 async def _name_language(ctx: JobContext, services: PipelineServices, spoken: str | None = None) -> None:
@@ -2050,7 +2097,33 @@ async def _finish(ctx: JobContext, services: PipelineServices) -> None:
     await run_step(ctx, services, "embed")
     await _ready(ctx, services)
     await focus_job.queue_scoring(ctx)
+    await _reconcile(ctx)
     await ctx.progress(100, step=STEPS[-1])
+
+
+async def _reconcile(ctx: JobContext) -> None:
+    """Brings the case's page versions and obligations up to what its pages hold now (`review_reconcile`), as the last
+    thing a pipeline run does. A failure here never fails the run: the ledger then says "not reconciled", and
+    housekeeping queues the reconciliation again."""
+    try:
+        services = current()
+        async with ctx.transaction() as conn:
+            pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
+            await review_reconcile.reconcile(
+                conn,
+                ctx.case_id,
+                crypto=services.crypto,
+                pack=pack,
+                event=f"reconcile:{ctx.job_id}",
+                job_id=ctx.job_id,
+            )
+    except Exception as exc:
+        log.warning("could not reconcile the review obligations for case %s: %s", ctx.case_id, type(exc).__name__)
+        try:
+            async with ctx.transaction() as conn:
+                await review_reconcile.failed(conn, ctx.case_id)
+        except Exception as again:  # the ledger is not trusted all the same (`review_reconcile.started`)
+            log.warning("could not mark case %s as not reconciled: %s", ctx.case_id, type(again).__name__)
 
 
 async def process_bundle(ctx: JobContext) -> None:
@@ -2062,6 +2135,7 @@ async def process_bundle(ctx: JobContext) -> None:
     # with the flag off, work the one pass began or was left is still finished by it
     ingest.ONE_PASS.set(not pipeline_progressive_ready() and await ingest.pending(ctx))
     async with ctx.transaction() as conn:
+        await review_reconcile.started(conn, ctx.case_id)
         state = await repo.run_state(conn, ctx.job_id)
     if state is not None:
         cap_checkouts(ctx, services)  # a run exists: this job is a batch-mode parent
@@ -2147,7 +2221,8 @@ async def _batch_mode(ctx: JobContext, services: PipelineServices) -> None:
     while True:
         async with ctx.transaction() as conn:
             verdict = await repo.enter_run(conn, ctx.job_id)
-        if verdict == "end":
+        if verdict == "end":  # the run is over: this job died before its last step, or another run took its place
+            await _reconcile(ctx)
             return
         if verdict == "park":
             raise JobParked
@@ -2174,6 +2249,7 @@ async def _tail(ctx: JobContext, services: PipelineServices) -> None:
     await focus_job.queue_scoring(ctx)
     async with ctx.transaction() as conn:
         await repo.finish_run(conn, ctx.job_id)
+    await _reconcile(ctx)
     await ctx.progress(100, step=STEPS[-1])
 
 
@@ -2220,9 +2296,11 @@ async def reprocess_case(ctx: JobContext) -> None:
     await _hold_for_run(ctx)
     services = current()
     async with ctx.transaction() as conn:
+        await review_reconcile.started(conn, ctx.case_id)
         await repo.reset_for_reprocess(conn, ctx.case_id)
     await ctx.progress(40, step="sort")
     await _sort_again(ctx, services)
+    await _reconcile(ctx)
     await ctx.progress(100, step="sort")
 
 
@@ -2234,11 +2312,13 @@ async def retry_unread_pages(ctx: JobContext) -> None:
     await _hold_for_run(ctx)
     services = current()
     async with ctx.transaction() as conn:
+        await review_reconcile.started(conn, ctx.case_id)
         await repo.reset_unread(conn, ctx.case_id, ctx.job_id)
     await ctx.progress(40, step="sort")
     await _sort_again(ctx, services)
     await ctx.progress(100, step="sort")
     await focus_job.queue_scoring(ctx)  # the entries it added have no pile yet
+    await _reconcile(ctx)
 
 
 async def extract_entries(ctx: JobContext) -> None:
@@ -2248,13 +2328,15 @@ async def extract_entries(ctx: JobContext) -> None:
     await _hold_for_run(ctx)
     services = current()
     async with ctx.transaction() as conn:
+        await review_reconcile.started(conn, ctx.case_id)
         waiting = await repo.pages_to_read_entries(conn, ctx.case_id)
-        if not waiting:
-            await ctx.progress(100, step="entries")
-            return
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
         who = await services.identity(conn, ctx.case_id)
         received = await repo.received_day(conn, ctx.case_id)
+    if not waiting:
+        await _reconcile(ctx)
+        await ctx.progress(100, step="entries")
+        return
     if services.kit is None:
         raise ProcessingPaused("model_unavailable")
     task = extract.task_for(pack)
@@ -2291,15 +2373,44 @@ async def extract_entries(ctx: JobContext) -> None:
     await bounded(waiting, one, stop=_stop(ctx))
     await ctx.progress(100, step="entries", step_done=len(waiting), step_total=len(waiting))
     await focus_job.queue_scoring(ctx)
+    await _reconcile(ctx)
 
 
 async def compare_copies(ctx: JobContext) -> None:
     """Compares the pages that were marked compared though they had no picture hash (PR 395; queued by
-    `app.pipeline_queue_copy_compare`, migration 0167). Code only: stored pictures and words, no model or reading
-    service."""
+    `app.pipeline_queue_copy_compare`, migration 0167), then reconciles the case's page versions and obligations
+    (migration 0182: also queued once for each case that existed then, and after a focus sort). Code only: stored
+    pictures and words, no model or reading service."""
     await _hold_for_run(ctx)
-    await _duplicates(ctx, current())
+    services = current()
+    await _duplicates(ctx, services)
+    await _reconcile_now(ctx, services)
     await ctx.progress(100, step="duplicates")
+
+
+async def _reconcile_now(ctx: JobContext, services: PipelineServices) -> None:
+    async with ctx.transaction() as conn:
+        pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
+        await review_reconcile.reconcile(
+            conn,
+            ctx.case_id,
+            crypto=services.crypto,
+            pack=pack,
+            event=f"reconcile:{ctx.job_id}",
+            job_id=ctx.job_id,
+        )
+
+
+async def reconcile_review(ctx: JobContext) -> None:
+    """Reconciles the case's page versions and obligations and does nothing else (migration 0186), so it runs on a case
+    on hold: it writes this case's review rows only, asks no model or reading service, starts no job and deletes
+    nothing. On a held case no run is reading, so it does not wait for one: a page-batch run the hold stopped would keep
+    it, and the pages, waiting until the hold ends."""
+    async with ctx.transaction() as conn:
+        held = await repo.case_on_hold(conn, ctx.case_id)
+    if not held:  # taken off hold since it was queued: runs may be reading again
+        await _hold_for_run(ctx)
+    await _reconcile_now(ctx, current())
 
 
 async def repair_fact_dates(ctx: JobContext) -> None:

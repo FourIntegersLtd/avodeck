@@ -1406,7 +1406,7 @@
         "case_type": "clin-neg-breach@2026.10.5",
         "jurisdiction": "gb-eaw@2026.10.8",
         "overlay": "gb-eaw/general-practice@2027.1.0",
-        "specialty": "general-practice@2027.1.0"
+        "specialty": "general-practice@2027.1.1"
       },
       "vocabulary": {
         "as_seen_title": "As the GP saw it",

@@ -42,7 +42,8 @@ def test_the_topics_come_from_the_pack_file(library: packs.PackLibrary, combo: C
         for field in ("triggers", "terms", "abbreviations", "fact_kinds"):
             assert isinstance(topic[field], list), field
         assert topic["triggers"] and topic["terms"]
-        assert all(isinstance(w, str) and w.strip() for w in [*topic["triggers"], *topic["terms"]])
+        words = [t["text"] if isinstance(t, dict) else t for t in topic["terms"]]  # a term is a word or an object
+        assert all(isinstance(w, str) and w.strip() for w in [*topic["triggers"], *words])
 
 
 @pytest.mark.parametrize("combo", BOTH, ids=lambda c: c.jurisdiction)

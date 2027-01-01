@@ -23,6 +23,7 @@ from app.core.storage import StorageNotFound
 from app.features.reader import router, second_reading, second_reading_routes
 from app.features.reader.schemas import ReadIn
 from tests.support.db import scope_for
+from tests.support.page_versions import read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -58,7 +59,8 @@ def reads(seed: Seed, page: uuid.UUID) -> int:
 
 async def mark(api_db: Database, w: dict[str, Any]) -> Any:
     async with api_db.request(scope_for(w["expert"])) as conn:
-        return await router.mark_read(w["case"], 1, ReadIn(dwell_seconds=9), None, conn, scope_for(w["expert"]))  # type: ignore[arg-type]
+        body = ReadIn(**read_body(w["case"], 1, 9))
+        return await router.mark_read(w["case"], 1, body, None, conn, scope_for(w["expert"]))  # type: ignore[arg-type]
 
 
 async def test_a_page_with_no_picture_cannot_be_marked_read(api_db: Database, seed: Seed) -> None:

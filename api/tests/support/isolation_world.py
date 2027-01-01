@@ -20,6 +20,7 @@ import psycopg
 
 from tests.support.case_rows import SEEDERS, CaseWorld
 from tests.support.isolation_seal import seal_tenant
+from tests.support.page_versions import version_page
 from tests.support.seed import Seed
 
 ORG_ROLES = ("owner", "admin", "expert", "assistant", "viewer")
@@ -123,6 +124,8 @@ KINDS_SOUGHT: dict[str, str] = {
     "clip": "select id from app.clips where case_id = %(case)s limit 1",
     "region": "select r.id from app.page_regions r join app.pages p on p.id = r.page_id"
     f" where p.bundle_id = {_bundle(uuid.UUID(int=0))} and p.bundle_page_no = 1 limit 1",
+    "source_version": "select v.id from app.page_source_versions v join app.pages p on p.id = v.page_id"
+    " where v.case_id = %(case)s and v.superseded_at is null and p.bundle_page_no = 1",
     "entry": f"select id from app.record_entries where bundle_id = {_bundle(uuid.UUID(int=0))} order by created_at limit 1",  # noqa: E501
 }
 
@@ -183,6 +186,7 @@ def build_tenant(admin: psycopg.Connection, seed: Seed, name: str) -> tuple[Tena
     admin.execute(
         "insert into app.page_regions (page_id, word_ids, reason) values (%s, '{w1}', 'no_fact')", (page_one,)
     )
+    version_page(admin, case, page_one)  # its picture has a version, as the pipeline leaves it
     # Walk the case to `active` as the state machine allows (draft -> processing -> active).
     for step in ("processing", "active"):
         try:

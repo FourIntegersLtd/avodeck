@@ -27,6 +27,9 @@ export function stubPagePictures() {
   Element.prototype.scrollIntoView = vi.fn();
 }
 
+/** The picture version the mock server names on every full-size page picture. */
+export const PAGE_VERSION = "00000000-0000-4000-8000-0000000000e1";
+
 export interface ReaderApi {
   /** Page-state actions sent (ADR 0050): the path after the case, and the body. */
   reviewPosts: Array<{ path: string; body: Record<string, unknown> }>;
@@ -137,7 +140,7 @@ export interface ReaderOpts {
    * `focus_filter` is in `flags` (the case's own choice on), else off. */
   focusChoice?: Partial<Schemas["FocusChoice"]>;
   /** The words the expert chose, as the groups list them (default none). */
-  terms?: Array<{ id: string; term: string }>;
+  entries?: Array<Record<string, unknown>>;
   /** Holds the answer to "I've read this" for an entry until it is called (to test the screen while it waits). */
   holdEntryRead?: Promise<void>;
   /** Holds the full-size picture until it is called (to test the screen before the picture is shown). */
@@ -282,7 +285,7 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
     http.get(`${c}/pages/:n/image`, async ({ request }) => {
       if (new URL(request.url).searchParams.get("size") === "small") api.smallImages += 1;
       else await opts.holdImage;
-      return new HttpResponse(JPEG, { headers: { "Content-Type": "image/jpeg" } });
+      return new HttpResponse(JPEG, { headers: { "Content-Type": "image/jpeg", ETag: `"${PAGE_VERSION}"` } });
     }),
     http.put(`${c}/pages/:n/turn`, async ({ params, request }) => {
       const body = (await request.json()) as Record<string, unknown>;
@@ -328,8 +331,7 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
     }),
     http.get(`${c}/entries`, ({ request }) => {
       api.entryLists.push(new URL(request.url).searchParams.toString());
-      const counts = { match: 0, possible: 0, always: 0, unreadable: 0, none: 0, unsorted: 0 };
-      return json({ status: "ready", focus_version: 1, counts, terms: opts.terms ?? [], entries: [], next_cursor: null });
+      return json({ status: "ready", focus_version: 1, counts: { to_read: 0, other: 0 }, entries: opts.entries ?? [], next_cursor: null });
     }),
     http.get(`${c}/focus`, () => json(focusNow())),
     http.get(`${c}/focus/searches`, () => json({ focus_version: null, searches: [] })),

@@ -162,15 +162,15 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_run_nothing": "{search}: did not run. It had nothing to look for.",
         "scope_run_missing": "{search}: there is no record that it ran.",
         "scope_runs_none": "No record was kept of which searches ran.",
-        # what the software could not read reliably, with the figures and the names the screens show (WRONG-006)
+        # what the software could not read reliably, with the figures of the slices that own them (WRONG-006)
         "scope_software_pages": "Avodeck listed no facts from {total}: it could not read {failed} properly, and it"
         " found nothing to list on {empty}.",
         "scope_software_pages_failed": "Avodeck listed no facts from {pages} because it could not read {them}"
         " properly.",
         "scope_software_pages_empty": "Avodeck listed no facts from {pages} because it found nothing to list on"
         " {them}.",
-        "scope_software_entries": 'Avodeck\'s group "Could not be read reliably" holds {entries}: {each} on a page that'
-        " is handwritten or was hard for Avodeck to read. The searches may have missed words there.",
+        "scope_software_entries": "Avodeck could not read {entries} reliably: {each} on a page that is handwritten or"
+        " was hard for Avodeck to read. The searches may have missed words there.",
         "scope_software_each_one": "it is",
         "scope_software_each_other": "each is",
         "scope_software_about": "These figures are about Avodeck's reading, not mine. They leave out pages set aside"
@@ -205,6 +205,35 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_unopened": "Pages not opened: {pages}",
         "scope_opened_not_read": "Pages opened but not read: {pages}",
         "scope_unreadable": "Pages I have not read, that the computer could not read and nobody has typed in: {pages}",
+        "screening_incomplete": "The list of pages that had to be read was not complete when this was written.",
+        "screening_rows_head": "Pages the review required me to read, and when I read them:",
+        "screening_read": "Page {page}: {why}. Read on {date} at {time}.",
+        "screening_open": "Page {page}: I have not read it yet.",
+        "screening_other_picture": "Page {page}: I have read it, but there is no record that I read the picture it has"
+        " now.",
+        "screening_moved": "Page {page}: what had to be read was moved to page {numbers}.",
+        "screening_new_picture": "Page {page}: the page has a new picture, so the new picture had to be read.",
+        "screening_removed": "Page {page}: closed on {date} because the page was removed.",
+        "screening_why_period": "it is dated in the period I had to read in full",
+        "screening_why_undated": "it has no date",
+        "screening_why_kind": "its type is always read in full",
+        "screening_why_source": "its source is always read in full",
+        "screening_why_no_words": "the computer could not read an entry on it",
+        "screening_why_ocr_failed": "the computer could not read it",
+        "screening_why_extraction_failed": "the computer could not list its entries",
+        "screening_why_too_long": "an entry on it was too long to screen",
+        "screening_why_screening_failed": "the screening gave no answer for an entry on it",
+        "screening_why_screening_cannot_assess": "the screening could not tell whether an entry on it is linked to an"
+        " issue",
+        "screening_why_ai": "the screening marked it as linked to an issue",
+        "screening_why_ai_issue": "the screening marked it as linked to issue {number}",
+        "screening_why_other": "it was listed for reading",
+        "screening_may": "Pages the screening marked as possibly linked to an issue that I did not open ({pages}):"
+        " {numbers}.",
+        "screening_may_issue": "Possibly linked to issue {number}, and not opened: pages {numbers}.",
+        "screening_earlier": "Flagged by an earlier screening, not by the final one: pages {numbers}.",
+        "screening_share": "The screening marked {clear} of the {screened} entries it looked at as clearly linked to an"
+        " issue. That is more than the limit set for this kind of case.",
     },
 }
 

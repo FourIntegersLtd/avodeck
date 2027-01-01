@@ -8,6 +8,7 @@ import psycopg
 import pytest
 
 from tests.support.db import ClientFor
+from tests.support.page_versions import version_page
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -65,8 +66,9 @@ async def test_regions_are_locked_until_the_page_is_read(
     locked = await client.get(url)
     assert locked.status_code == 423 and locked.json()["error"]["code"] == "blind_read"
     admin.execute(
-        "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds) values (%s, %s, %s, 5)",
-        (world["case"], world["one"], world["expert"]),
+        "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds, source_version_id)"
+        " values (%s, %s, %s, 5, %s)",
+        (world["case"], world["one"], world["expert"], version_page(admin, world["case"], world["one"])),
     )
     response = await client.get(url)
     assert response.status_code == 200

@@ -576,6 +576,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | at / dwell_seconds | When, and how long they spent on it |
 | counts_for_citing | Whether it was the named expert's read (only those let a fact be cited) |
 | via | How the page was read: `page` (on its own screen), `transcript` (by reading its entries, 0215) or `entry` ("I've read this" on a group entry, after its picture was shown, 0233) |
+| source_version_id | The version of the page's picture the person had been sent (0250). Empty on reads made before, and on a transcript or typing read of a page whose current picture they were never sent |
 | prev_hash / hash | Links to the previous entry so any tampering is obvious |
 
 ### second_readings
@@ -747,17 +748,38 @@ A joint expert is one with two or more current instructing parties; no separate 
 |---|---|
 | entry_id | The record entry the AI was asked about: one that no other search had found |
 | focus_version_id | Which confirmed list of issues it was asked with |
-| status | asking (a job is asking about it now, or died while it did), read (it was answered) or not_read (there was no usable answer). Only a read entry counts as covered |
-| grade | clear (it bears on an issue), may (it could) or none. The first two add a find to `entry_focus_raises`; "none" is kept as a record, never shown, and lowers nothing. Empty when not read |
+| status | asking (a job is asking about it now, or died while it did), read (it was answered), not_read (there was no usable answer), not_eligible (it cannot be asked about) or stale (the page's words changed while it was asked). Only a read entry counts as covered |
+| not_eligible_reason | Why it cannot be asked about: no words, or too long |
+| page_id / text_version_id | The page, and the version of its words the question was asked about |
+| grade | The strongest of the issue grades: clear (it bears on an issue), may (it could), cannot_assess (the AI could not tell for an issue) or none. The first two add a find to `entry_focus_raises`; "none" is kept as a record, never shown, and lowers nothing. Empty when not read |
+| issue_results | One item for each confirmed issue: its id, grade, reason key and the ids of the words the answer rests on (ids only, never text). Empty when not read |
+| assessed_word_ids | The ids of every word the entry was asked about with |
 | reason_key | A short key from the pack's closed list saying why; empty for none and when not read |
 | word_ids | The ids of the entry's own words the answer rests on (ids only, never text) |
 | model_id / prompt_version | The model that answered, and its instructions' version |
 | times_asked | How many sorts of the version asked the AI about the entry. Counted just before the AI is asked, so an answer that was lost or could not be used counts; taken off again only when the question cannot have reached the AI (it was not there, or the cost limit was reached). A busy service or a refusal counts. After two without a usable answer it is not asked again for that version |
 | batch_id / job_id | Which batch and which job the answer came from, or is asking now. Only the run that wrote the batch may end its question |
 
-### stage_timings
+### focus_job_marks
 | Field | In plain words |
 |---|---|
+| job_id | The AI read job the times belong to |
+| sorted_at | When the sort this job follows finished |
+| first_ai_answer_at | When this job stored its first answer; empty if it stored none |
+| screened_at | When this job ended with every entry it is for answered, out of tries or with no words; empty otherwise |
+| core_graded_at | When every must-read entry already owed its page a read, written with `screened_at`; empty otherwise, and when there are none. The AI does not grade these |
+| created_at | When the row was written |
+
+### focus_batch_usage
+| Field | In plain words |
+|---|---|
+| job_id / batch_id | Which job asked, and which batch |
+| entries / issues / calls | How many entries were in the batch, how many issues they were asked about, and how many answers the model gave |
+| input_tokens / output_tokens / thinking_tokens | What the model counted; empty when there was no answer, and thinking is always empty because no model client reports it |
+| estimated_input_tokens | A rough count (a quarter of the characters) of each request that was answered, to compare with the model's own count; empty when there was no answer |
+| limiter_wait_ms / rate_limited / wall_ms | Time waiting for a request slot or for room in the token quota, how often a send failed because the service was busy or could not be reached, and the time the whole batch took |
+| at | When the row was written |
+### stage_timings
 | job_id / stage / attempt | Which job, which stage of it (split, ocr, sort, duplicates, missing, embed, lane1, lane2, lane3 or sweep) and which try. One row for every run: a stage resumed after a pause has two rows with the same try |
 | pages | How many pages the stage worked on |
 | ms / slowest_page_ms | How long the stage took, and how long its slowest page took (empty when pages are not timed one by one) |
@@ -765,9 +787,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | outcome | ok, paused, cancelled or failed |
 | started_at / finished_at | When the stage began and ended |
 | first_page_ms / last_page_ms | The one pass only (`split` stage, flag on): milliseconds from the start of the stage to the first and the last page stored. Empty otherwise |
-
 Time from upload complete to the end of each stage, for one run (`:job_id` is the bundle job, queued at upload complete; its page-batch children are found through `pipeline_batches`):
-
 ```sql
 select t.stage, max(t.finished_at) - j.created_at as since_upload_complete
 from app.jobs j
@@ -790,10 +810,13 @@ order by max(t.finished_at);
 | started_at / finished_at | When it ran |
 
 ### page_pictures_served
+The receipt: written before a full-size page picture is sent, so a read can only name a picture the person was sent.
+
 | Field | In plain words |
 |---|---|
-| page_id / person_id | Which page, and the person it was sent to (full size; thumbnails do not count) |
-| created_at | When it was first sent, with focused review on or off. Needed before "I've read this" on a group entry is accepted (0233); the report's "What I reviewed" counts these as the pages opened |
+| page_id / person_id / source_version_id | Which page, who it was sent to, and which picture of it (thumbnails do not count). One row for each |
+| case_id | The case that holds the page's versions (cases can share a bundle) |
+| first_served_at / created_at | When it was first sent, with focused review on or off. Needed before a page is marked read; the report's "What I reviewed" counts these as the pages opened |
 
 ### focus_spot_checks
 | Field | In plain words |
@@ -1087,7 +1110,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 ### report_snapshots
 | Field | In plain words |
 |---|---|
-| kind | What was frozen (CV, declaration, signature, template, pack versions…) |
+| kind | What was frozen (CV, declaration, signature, template, pack versions…). `screening_appendix`: the appendix's lines about the AI screening, with unopened `may` pages by issue, shown once served |
 | content_ref / sha256 | The frozen copy and its fingerprint |
 | (supplementary report, written-question answers) | Signing also freezes the declarations, the expert, and the pack and guideline versions it was signed with (PV-19a); its Word file's snapshot is its only file |
 
@@ -1595,7 +1618,12 @@ Decision 0039, flags `focus_filter` and `focus_ai_terms`.
 | issue_id | The issue this word helps find records for |
 | term | A word or short phrase to search for (never a fact about the patient) |
 | origin | `pack` (the specialty's own list), `ai` (suggested by the model, short words only) or `expert` |
-| topic_key | The pack topic it came from, if any |
+| topic_key | The pack topic it came from, if any. One row for each issue, topic and word: a word two topics share is two rows |
+| auto | The pack marks the word as searched without a tick (migration 0386; nothing acts on it yet). Never changes after insert |
+| strength | `strong`, `moderate` or `weak`, as the row's own pack topic says; the meaning is the pack's, and none is computed across topics. The expert's own words are `weak`. Never changes after insert |
+| strength_conditions | What the pack says lifts the word's strength (words nearby, kinds of entry); empty for the expert's own words. Nothing acts on it yet. Never changes after insert |
+| guards | What the pack says stops a match (words before or after, exact only); empty for the expert's own words. Nothing acts on it yet. Never changes after insert |
+| enabled_by_expert | True while the expert's tick is on (read from `status`; cannot be written) |
 | status | `suggested`, `accepted` or `removed`; only accepted words are used, and a word is accepted only when the expert typed it or ticked it |
 | retired | True when a pack word is unticked because the expert reworded the issue (not because they unticked it); rewording back offers such a word again, unticked. Cleared by any tick or untick |
 | chosen | How the expert chose the word when they last did: `typed` or `ticked`; empty while it is not chosen, and for a word chosen before this was kept (then `expert` words count as typed, the others as ticked) |
@@ -1608,7 +1636,7 @@ Decision 0039, flag `focus_filter`.
 | version_no | 1, 2, 3 in order; a change to an issue or a word makes the next one |
 | issue_ids[] / term_ids[] | The issues and words in force in this version, as they were |
 | confirmed_by / confirmed_at | The named expert and when they confirmed it |
-| snapshot | The issues, the words (each with where it came from, `origin`: `pack`, `ai` or `expert`, and what the expert did with it, `chosen`: `typed` or `ticked`; a snapshot written before `chosen` was kept has none, because words were then ticked without being shown) and, if one was given, `index_date`, as confirmed. A snapshot written before origins were kept has none; that alone never counts as a change |
+| snapshot | The issues, the words (each ticked word once for each issue, taken from its row first in pack order, with that row's topic, `strength`, `auto`, `guards` and `strength_conditions` since migration 0386; each with where it came from, `origin`: `pack`, `ai` or `expert`, and what the expert did with it, `chosen`: `typed` or `ticked`; a snapshot written before `chosen` was kept has none, because words were then ticked without being shown) and, if one was given, `index_date`, as confirmed. A snapshot written before origins were kept has none; that alone never counts as a change |
 | snapshot, decision 0048 | What the version froze: `period_start` and `period_end` (the days the expert reads in full), `pack_versions` (each pack layer and its version), `rule_set` (the number of the sorting rules), `routes` (the searches that were on: the words and the meaning search always, `codes`, `rules` and `ai_read` only with the flags `focus_codes`, `focus_rules` and `focus_ai_read`, all beneath `focus_filter`) and `meaning_by_entry` (true when the flag `focus_meaning` was on, so the meaning search compared each entry and not each whole page; left out otherwise). A version without them is read as rule set 1, with the period taken as the pack's days either side of `index_date`, or no period when there is no index date |
 
 ### focus_settings
@@ -1628,3 +1656,82 @@ Decision 0039 (amended), flag `focus_filter`. One row per case, made with the ca
 | set_by | The named expert, in whose name the choice stands: carried over from their account setting, or made with the case's own switch (that leaves an audit row, `focus.choice_changed`) |
 | created_at / set_at | When the row was made and when it last changed |
 Switching it off deletes nothing: confirmed focus versions, scores and spot checks stay, and a served report stays locked. The staff flag is still the kill switch: with it off for the named expert, focused review is off whatever is chosen here.
+
+### page_source_versions
+| Field | In plain words |
+|---|---|
+| page_id | The page |
+| picture_sha256 | A fingerprint of the picture file the expert is shown; empty for pages that existed before versions |
+| rotation / straightened | How the picture is turned, and whether Avodeck turned it |
+| source_event | What made this version (for example the upload, or straightening) |
+| legacy | Made for a page that existed before versions |
+| from_at / superseded_at | From when until when it was the current picture |
+
+### page_text_versions
+| Field | In plain words |
+|---|---|
+| source_version_id | The picture the words were read from |
+| words_fingerprint | A keyed fingerprint of the words, so two copies with the same words can be told apart from different ones. Never logged |
+| word_count | How many words |
+| source_event / from_at / superseded_at | What made it, and from when until when it was current |
+
+### page_review_obligations
+| Field | In plain words |
+|---|---|
+| page_id / source_version_id | The picture that has to be read |
+| origin | core, processing_exception or ai_positive (a grade of the AI screening that needs a read) |
+| label_key | A short key saying why |
+| issue_id / run_id | The issue, for ai_positive, and the screening run that wrote it; empty otherwise |
+| entry_id, entry_kind, entry_first_n, entry_last_n | What the record entry was at the time; the entry itself may be gone |
+| text_version_id | The words it was judged on, where any |
+| created_at | When it was written |
+
+### page_review_obligation_transfers
+| Field | In plain words |
+|---|---|
+| from_obligation_id / to_obligation_id | The old one and the copy |
+| kind | carried to a new version, to a split half, or to a duplicate |
+| at | When |
+
+### page_review_dispositions
+| Field | In plain words |
+|---|---|
+| obligation_id | The obligation that ended |
+| kind | transferred or page_removed |
+| by_person_id / at | Who removed the page, and when |
+
+### case_review_ledgers
+| Field | In plain words |
+|---|---|
+| initialised_at | When every page first had a picture version |
+| reconciled_at | When the obligations were last complete; empty means not. A run empties it as it starts |
+| reconciled_job_id | The job that completed them, if any. That job ends just after, and its own end does not put the ledger in doubt; the end of any other run does. Empty while the case is not reconciled |
+| pages_total / pages_versioned / pages_reconciled | How many pages, and how many are done |
+| updated_at | When this last changed |
+
+### focus_runs
+| Field | In plain words |
+|---|---|
+| focus_version_id | Which confirmed issues were asked about |
+| model_id / prompt_version / prompt_hash | Which model was asked, and with which instructions and answer shape |
+| pack_versions / code_version | Which packs, and which release of the software asked (not the one that queued the job) |
+| max_output_tokens / batch_settings | How large an answer could be, and how many entries and pages went in one request |
+| config_hash | One value for all of the above: a different one is a new run |
+| started_at | When it began |
+
+### focus_run_events
+| Field | In plain words |
+|---|---|
+| kind | A job joined or left, a batch was sent or answered, an entry's state changed, or the run finished |
+| job_id / batch_id / entry_id | Which background job, which request, which entry |
+| state / entries | The entry's state (waiting, asking, read, not_read, not_eligible, stale), or how many entries |
+
+### focus_run_results
+| Field | In plain words |
+|---|---|
+| run_id / entry_id / page_id | Which run got this answer, and about what |
+| text_version_id | Which reading of the page's words the answer was about; empty when the page had none yet |
+| status / grade / reason_key / word_ids / issue_results / assessed_word_ids | The answer, as in `focus_ai_reads`. Content |
+| batch_id / model_id | Which request got the answer, and which model gave it |
+| supersedes_id | The earlier answer about the same entry that this one takes over from; that one is not changed. Reading a page again gives its entries new ids, so an answer about earlier words is also superseded when its `text_version_id` is (`page_text_versions.superseded_at`) |
+

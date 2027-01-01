@@ -60,6 +60,7 @@ from tests.support.fact_values import log_as_read
 from tests.support.files import build_app, local_storage
 from tests.support.identity import NAME, leaked, record_identity
 from tests.support.packs import LAUNCH
+from tests.support.page_versions import read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -857,7 +858,7 @@ def base(w: dict[str, Any]) -> str:
 
 
 async def read_page(client: httpx.AsyncClient, w: dict[str, Any], n: int = 118) -> None:
-    assert (await client.post(f"{base(w)}/pages/{n}/read", json={"dwell_seconds": 20})).status_code == 200
+    assert (await client.post(f"{base(w)}/pages/{n}/read", json=read_body(w["case"], n, 20))).status_code == 200
 
 
 async def page_facts(client: httpx.AsyncClient, w: dict[str, Any], n: int = 118) -> list[dict[str, Any]]:
@@ -947,7 +948,9 @@ async def test_r_i_4_only_the_named_expert_verifies(
     for who in ("assistant", "viewer", "co_expert", "supervisor"):
         other = await client_for(fworld[who])
         if who in ("assistant", "co_expert", "supervisor"):
-            await other.post(f"{base(fworld)}/pages/118/read", json={"dwell_seconds": 20})  # past the blind read
+            await other.post(
+                f"{base(fworld)}/pages/118/read", json=read_body(fworld["case"], 118, 20)
+            )  # past the blind read
         for action in ("correct", "not_right", "edit"):
             denied = await act(other, fworld, fact, action=action, new_value=fact["value"] + " ")
             assert denied.status_code == 403, (who, action, denied.status_code)

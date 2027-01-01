@@ -11,6 +11,9 @@ import { w } from "./words";
 type Focus = Schemas["FocusOut"];
 type Locale = string | null | undefined;
 
+/** A word two topics share has a row for each; to the expert it is one word. */
+const once = (words: string[]) => words.filter((word, i) => words.findIndex((other) => other.toLowerCase() === word.toLowerCase()) === i);
+
 const waits = (focus: Focus) => focus.pending_changes || focus.packs_updated || focus.unticked_for_you > 0;
 
 function Waiting({ caseId, focus, locale }: { caseId: string; focus: Focus; locale: Locale }) {
@@ -23,7 +26,7 @@ function Waiting({ caseId, focus, locale }: { caseId: string; focus: Focus; loca
         {focus.issues.map((i) => (
           <li key={i.id}>
             <span>{w("piles.confirms_issue", { number: i.number, text: i.confirmed_text ?? i.text_verbatim })}</span>
-            <span className="rd-spot__confirms-words">{i.status === "removed" ? w("piles.confirms_removed") : used(i.terms.filter((x) => x.ticked).map((x) => x.term))}</span>
+            <span className="rd-spot__confirms-words">{i.status === "removed" ? w("piles.confirms_removed") : used(once(i.terms.filter((x) => x.ticked).map((x) => x.term)))}</span>
           </li>
         ))}
         <li>{focus.index_date ? w("piles.confirms_event", { date: formatDay(focus.index_date, locale) }) : w("piles.confirms_no_event")}</li>

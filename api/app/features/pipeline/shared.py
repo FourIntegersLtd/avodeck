@@ -15,7 +15,7 @@ from app.core import sandbox
 from app.core.contracts.page_states import advance_page
 from app.core.errors import ProcessingPaused
 from app.core.jobs import JobContext
-from app.features.pipeline import convert, parser_calls, parsing, repo, steplog
+from app.features.pipeline import convert, page_versions, parser_calls, parsing, repo, review_obligations, steplog
 from app.features.pipeline.batches import BatchRunClosed
 from app.features.pipeline.wiring import PipelineServices
 
@@ -108,6 +108,16 @@ async def recut(conn: AsyncConnection, page_id: uuid.UUID) -> None:
     cur = await conn.execute("select 1 from app.pages where id = %s and state = 'failed'", (page_id,))
     if await cur.fetchone() is not None:
         await advance_page(conn, page_id, "cut")
+
+
+async def first_version(conn: AsyncConnection, ctx: JobContext, page: repo.PageRow, picture_hash: bytes) -> None:
+    """The new picture's source version. A half of a split page takes on what was still to read on that page, once
+    every half has its version."""
+    family = await repo.split_family(conn, page.document_id)
+    event = f"{'split' if family else 'ingest'}:{ctx.job_id}"
+    await page_versions.new_source_version(conn, ctx.case_id, page.id, event, picture_hash, rotation=page.rotation)
+    if family:
+        await review_obligations.carry_to_split(conn, ctx.case_id, *family)
 
 
 async def bounded[T](
