@@ -117,7 +117,7 @@ async def test_an_entry_with_no_words_does_not_hold_the_mark_back_when_the_job_s
     monkeypatch.setattr(focus_read_repo, "store_batch", dies_once)
     await run(h)
     row = admin.execute("select status, times_asked from app.focus_ai_reads where entry_id = %s", (empty,)).fetchone()
-    assert row == ("not_read", 0) and calls == 3, "the job started again after the entry with no words was stored"
+    assert row == ("not_eligible", 0) and calls == 3, "the job started again after the entry with no words was stored"
     assert screened_at(admin, h) != [None]
 
 
