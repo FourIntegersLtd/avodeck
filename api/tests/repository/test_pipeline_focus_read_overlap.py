@@ -133,7 +133,7 @@ async def test_two_reads_at_once_never_ask_the_same_entry_together_nor_past_two_
     monkeypatch: pytest.MonkeyPatch,
     tries_before: int,
 ) -> None:
-    monkeypatch.setattr(focus_read, "MAX_ENTRIES", 2)
+    monkeypatch.setenv("FOCUS_BATCH_MAX_ENTRIES", "2")
     monkeypatch.setattr(focus_read_job, "AT_ONCE", 1)
     entries = await named_entries(Dated(admin, seed, h), "abcd")
     freeze(admin, h)

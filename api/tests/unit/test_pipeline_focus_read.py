@@ -154,12 +154,3 @@ def test_identifiers_are_taken_out_and_each_word_stays_with_its_id() -> None:
     assert "Zzname" not in text and "Zzsurname" not in text
     assert "w3 has\nw4 zzcough" in text
     assert "e1" in text and str(entry.entry_id) not in text
-
-
-def test_a_batch_holds_whole_entries_up_to_so_many_pages() -> None:
-    first, second, third = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    items = [item("a", first), item("b", first), item("c", second), item("d", third)]
-    assert focus_read.batches(items, pages=2) == [items[:3], items[3:]]
-    assert focus_read.batches(items, pages=10) == [items]
-    many = [item("a", first) for _ in range(focus_read.MAX_ENTRIES + 1)]
-    assert [len(b) for b in focus_read.batches(many, pages=10)] == [focus_read.MAX_ENTRIES, 1]

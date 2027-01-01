@@ -44,7 +44,7 @@ def screened_at(admin: psycopg.Connection, h: Any) -> list[Any]:
 
 
 def one_by_one(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(focus_read, "MAX_ENTRIES", 1)
+    monkeypatch.setenv("FOCUS_BATCH_MAX_ENTRIES", "1")
     monkeypatch.setattr(focus_read_job, "AT_ONCE", 1)
 
 
