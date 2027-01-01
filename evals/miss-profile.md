@@ -2,6 +2,8 @@
 
 **Read this first.** The recorded answers are written by `evals/generator/recordings.py` from the expected facts; no model wrote them. Causes and signals here show how those recordings meet our pipeline and the score, not what a live model misses: what the recordings cannot show is marked *not measurable on recordings*, not entered as zero. Run 1's misses must be profiled again before run 3.
 
+**Measured against the earlier answer key** (4,272 facts). The key now holds 5,893, and recorded recall on all 900 pages is 94%. The figures below have not been measured again.
+
 ## Total
 
 - Pages processed: 900
