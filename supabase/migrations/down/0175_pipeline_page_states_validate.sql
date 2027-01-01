@@ -1,0 +1,1 @@
+-- Down 0175. Nothing to undo: a validated check stays; down/0170 and down/0169 drop the columns.

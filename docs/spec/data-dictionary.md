@@ -849,7 +849,7 @@ order by max(t.finished_at);
 | fact_id / other_fact_id | Two facts that may be the same record |
 | resolved_at | When you said whether they are |
 
-### pages and facts (added by 0169 and 0170)
+### pages and facts (added by 0169 and 0170, checks validated by 0175)
 | Field | In plain words |
 |---|---|
 | pages.state | How far the computer has got with the page: cut, words found, facts found, checked over, or could not be processed |
