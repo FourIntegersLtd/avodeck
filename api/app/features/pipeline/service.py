@@ -778,10 +778,10 @@ def _moved_words(
         earliest: list[tuple[int, int]] = []
         for options in choices:
             after = earliest[-1][1] if earliest else -1
-            here = min((o for o in options if o[0] > after), key=lambda o: o[1], default=None)
-            if here is None:
+            nearest = min((o for o in options if o[0] > after), key=lambda o: o[1], default=None)
+            if nearest is None:
                 return None
-            earliest.append(here)
+            earliest.append(nearest)
         latest: list[tuple[int, int]] = []
         for options in reversed(choices):
             before = latest[-1][0] if latest else len(new)
