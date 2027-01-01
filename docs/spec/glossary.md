@@ -8,6 +8,8 @@ Use these words in the interface. Users are GPs aged roughly 50–60 who are not
 | Pages we couldn't read | OCR failures, low-confidence pages |
 | Pages you need to read | Obligations, open obligations, mandatory queue |
 | Still checking the pages | Not reconciled, ledger, reconciliation |
+| Pages that may be linked to an issue | May grade, unopened may pages |
+| Flagged by an earlier screening, not by the final one | Superseded run, dropped clear |
 | We couldn't get your transcript ready / Try again | Entries job failed, retry |
 | Your reading order / To read, Other pages | Pile, band, queue, relevance score, bucket |
 | How the searches went / This search ran, This search ran on part of the records, This search did not run, This search had nothing to look for, This search is switched off, Still running, This search did not finish | Route run status, recall route |

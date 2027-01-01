@@ -76,6 +76,30 @@ function AlertIcon() {
   );
 }
 
+/** What the AI screening left: the pages it marked as possibly linked to an issue that are not opened, by number
+ * only, and the warning when the share it marked clearly linked is over the pack's limit. Neither stops signing. */
+function Screening({ caseId, facts }: { caseId: string; facts: Schemas["ScreeningFacts"] }) {
+  const pages = facts.may_pages;
+  return (
+    <>
+      {facts.share_clear != null && facts.share_screened != null && (
+        <Notice tone="amber"><p>{w("check.share", { clear: facts.share_clear, screened: facts.share_screened })}</p></Notice>
+      )}
+      {pages.length > 0 && (
+        <section className="rp-warned" aria-labelledby="may-title">
+          <h3 id="may-title">{w("check.may.title")}</h3>
+          <p className="av-muted">{w("check.may.body", { count: pages.length, total: pages.length })}</p>
+          <ul className="rp-passed" aria-label={w("check.may.pages_label")}>
+            {pages.map((n) => (
+              <li key={n}><Link className="av-text-link" to={fixPath({ screen: "S09", item: String(n) }, caseId) ?? ""}>{w("check.page", { page: n })}</Link></li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+}
+
 /** `signing` is the sign address: the same screen, saying what still stops the report being signed. */
 export function FinalCheck({ signing = false }: { signing?: boolean }) {
   const { caseId = "" } = useParams();
@@ -234,6 +258,8 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
       {check && check.warnings.length > 0 && <Warnings caseId={caseId} warnings={check.warnings} />}
       {check?.warnings_status === "pending" && <p className="av-muted">{w("check.warnings_pending")}</p>}
       {check?.warnings_status === "not_run" && <p className="av-muted">{w("check.warnings_not_run")}</p>}
+
+      {check?.screening && <Screening caseId={caseId} facts={check.screening} />}
 
       {ready && version && <SignPanel signing={signing} caseId={caseId} version={version} declarations={declarations} onDone={() => { setRefused(null); report.reload(); }} onCheckAgain={() => void checkAgain()} onRefused={(message) => { setRefused(message); found.reload(); }} />}
 

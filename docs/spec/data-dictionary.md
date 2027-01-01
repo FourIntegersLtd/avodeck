@@ -1110,7 +1110,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 ### report_snapshots
 | Field | In plain words |
 |---|---|
-| kind | What was frozen (CV, declaration, signature, template, pack versions…) |
+| kind | What was frozen (CV, declaration, signature, template, pack versions…). `screening_appendix`: the appendix's lines about the AI screening, with unopened `may` pages by issue, shown once served |
 | content_ref / sha256 | The frozen copy and its fingerprint |
 | (supplementary report, written-question answers) | Signing also freezes the declarations, the expert, and the pack and guideline versions it was signed with (PV-19a); its Word file's snapshot is its only file |
 

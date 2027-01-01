@@ -24,7 +24,7 @@ from app.core.errors import ApiError
 from app.core.http import DbConn
 from app.core.jobs import registry
 from app.features.report import manifest as manifests
-from app.features.report.assemble import PARAGRAPH_PURPOSE, opened_page_ids
+from app.features.report.assemble import PARAGRAPH_PURPOSE, opened_page_ids, sign_off_screening
 from app.features.report.checks import (
     checks_moved_on,
     declaration_version,
@@ -84,6 +84,23 @@ class SigningState(BaseModel):
     open: list[manifests.SigningItem]
 
 
+class ScreeningFacts(BaseModel):
+    """The AI screening, as the sign-off screen states it: the pages it marked `may` that are not opened, by number,
+    and, only when over the pack's limit, how many of the screened entries it marked `clear`."""
+
+    may_pages: list[int]
+    share_clear: int | None = None
+    share_screened: int | None = None
+
+    @model_serializer(mode="wrap")
+    def _without_no_share(self, handler):  # type: ignore[no-untyped-def]
+        data = handler(self)
+        if data.get("share_clear") is None:
+            data.pop("share_clear", None)
+            data.pop("share_screened", None)
+        return data
+
+
 class FinalCheckOut(BaseModel):
     id: uuid.UUID
     report_version_id: uuid.UUID
@@ -107,6 +124,14 @@ class FinalCheckOut(BaseModel):
     spot_check_sample_size: int = SPOT_CHECK_SAMPLE_SIZE
     # None while `PIPELINE_PROGRESSIVE_READY` is off, for a case not processed progressively and for a signed version.
     processing: SigningState | None = None
+    screening: ScreeningFacts | None = None  # left out while there is no screening to speak of
+
+    @model_serializer(mode="wrap")
+    def _without_no_screening(self, handler):  # type: ignore[no-untyped-def]
+        data = handler(self)
+        if data.get("screening") is None:
+            data.pop("screening", None)
+        return data
 
 
 class Acknowledged(BaseModel):
@@ -227,8 +252,16 @@ async def latest_final_check(
         if current and access.case_role == "named_expert":
             current = (revision, digest) == (manifest.revision, manifest.hash)
             current = current and not await statement_moved_on(conn, case_id, pack, crypto, reads, version_id, manifest)
+    said = None
+    if access.case_role == "named_expert":  # nobody else can see which pages the expert opened
+        said = await sign_off_screening(conn, case_id, reads, pack, opened_page_ids)
+    screening = None
+    if said is not None:
+        clear, screened = said.share or (None, None)
+        screening = ScreeningFacts(may_pages=said.may_pages, share_clear=clear, share_screened=screened)
     return FinalCheckOut(
         processing=processing,
+        screening=screening,
         id=run_id,
         report_version_id=version_id,
         new_draft_no=made,

@@ -16,6 +16,7 @@ reads them here.
 - `ledger_state(conn, case_id)`: whether the case's obligations can be trusted to be complete. An empty list of open
   obligations means "nothing to read" only when it is True. Ask it before `open_obligations`: asked after, a run that
   ends in between could vouch for a list read before it.
+- `obligation_history(conn, case_id)`: every obligation with the read that satisfied it, or what became of it.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 
 from psycopg import AsyncConnection
 
@@ -130,3 +132,40 @@ async def sign_off_counts(conn: AsyncConnection, case_id: uuid.UUID) -> SignOffC
     still = {page_id: page_no for page_id, page_no, _, _, is_open in rows if is_open}
     read = {(origin, page_id) for page_id, _, origin, stands, _ in rows if stands and page_id not in still}
     return SignOffCounts({k: sum(origin == k for origin, _ in read) for k in ORIGINS}, tuple(sorted(still.values())))
+
+
+@dataclass(frozen=True)
+class ObligationRecord:
+    """One obligation and what became of it. `read_at` is the named expert's first counting read of its picture;
+    `disposition` is `transferred` or `page_removed`; `moved_to` the pages its copies are on."""
+
+    id: uuid.UUID
+    page_id: uuid.UUID
+    origin: str
+    label_key: str
+    issue_id: uuid.UUID | None
+    read_at: datetime | None
+    disposition: str | None
+    disposed_at: datetime | None
+    moved_to: tuple[uuid.UUID, ...]
+
+
+async def obligation_history(conn: AsyncConnection, case_id: uuid.UUID) -> list[ObligationRecord]:
+    """Every obligation of the case, oldest first. The read that satisfied it is the one `OPEN` looks for."""
+    cur = await conn.execute(
+        "select o.id, o.page_id, o.origin, o.label_key, o.issue_id,"
+        " (select min(r.at) from app.page_reads r join app.cases c on c.id = r.case_id"
+        " and c.named_expert_id = r.person_id where r.case_id = o.case_id and r.page_id = o.page_id"
+        " and r.counts_for_citing and r.source_version_id = o.source_version_id),"
+        " d.kind, d.at,"
+        " array(select n.page_id from app.page_review_obligation_transfers t"
+        " join app.page_review_obligations n on n.id = t.to_obligation_id where t.from_obligation_id = o.id)"
+        " from app.page_review_obligations o"
+        " left join app.page_review_dispositions d on d.obligation_id = o.id"
+        " where o.case_id = %s order by o.created_at, o.id",
+        (case_id,),
+    )
+    return [
+        ObligationRecord(i, page, origin, label, issue, read_at, kind, at, tuple(moved))
+        for i, page, origin, label, issue, read_at, kind, at, moved in await cur.fetchall()
+    ]

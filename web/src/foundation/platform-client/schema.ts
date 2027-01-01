@@ -8563,6 +8563,7 @@ export interface components {
             report_version_id: string;
             /** Results */
             results: components["schemas"]["CheckResult"][];
+            screening?: components["schemas"]["ScreeningFacts"] | null;
             /**
              * Spot Check Sample Size
              * @default 100
@@ -13229,6 +13230,19 @@ export interface components {
             trial_page_no: number | null;
             /** Version */
             version: number;
+        };
+        /**
+         * ScreeningFacts
+         * @description The AI screening, as the sign-off screen states it: the pages it marked `may` that are not opened, by number,
+         *     and, only when over the pack's limit, how many of the screened entries it marked `clear`.
+         */
+        ScreeningFacts: {
+            /** May Pages */
+            may_pages: number[];
+            /** Share Clear */
+            share_clear?: number | null;
+            /** Share Screened */
+            share_screened?: number | null;
         };
         /**
          * SearchIn
