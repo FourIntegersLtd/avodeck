@@ -347,7 +347,7 @@ def _lanes(
 
 def _pages(state: Mapping[str, Any]) -> list[Figure]:
     pages = state.get("pages") or {}
-    copies = _unread_copies(pages)
+    copies = _unread_copies(state)
     failed = [p for n, p in pages.items() if p.get("failed") and n not in copies]
     out = [
         figure("pages_failed", len(failed), len(pages), of="pages"),
@@ -367,19 +367,25 @@ def _pages(state: Mapping[str, Any]) -> list[Figure]:
     return out
 
 
-def _unread_copies(pages: Mapping[str, Any]) -> dict[str, int]:
-    """Each copy the job never sent to a model, and the page it copies."""
-    return {n: int(p["copy_of"]) for n, p in pages.items() if p.get("copy_of") is not None and p.get("failed")}
+def _unread_copies(state: Mapping[str, Any]) -> dict[str, int]:
+    """Each copy the job never sent to a model, and the page it copies. A page with a report was sent."""
+    sent = {int(r["page"]) for r in state.get("reports") or []}
+    return {
+        n: int(p["copy_of"])
+        for n, p in (state.get("pages") or {}).items()
+        if p.get("copy_of") is not None and p.get("failed") and int(n) not in sent
+    }
 
 
 def _expected_on_originals(state: Mapping[str, Any], truth: Mapping[str, Any]) -> Mapping[str, Any]:
     """The truth with each fact of an unread copy on the page it copies, once."""
-    copies = _unread_copies(state.get("pages") or {})
+    copies = _unread_copies(state)
     if not copies:
         return truth
 
     def same(fact: Mapping[str, Any], page: int) -> tuple[Any, ...]:
-        return page, fact["kind"], fact["value"], repr(sorted((fact.get("fields") or {}).items()))
+        fields = repr(sorted((fact.get("fields") or {}).items()))
+        return page, fact["kind"], fact["value"], fact.get("event_date"), fields
 
     facts = [f for f in truth.get("facts") or [] if str(f["page"]) not in copies]
     already = {same(f, int(f["page"])) for f in facts}
@@ -421,7 +427,7 @@ def figures(
     spent_over, waiting = _spent_over(state), len(state.get("not_finished") or ())
     state, truth = _only(state, _expected_on_originals(state, truth))
     return [
-        figure("pages_read", len(state.get("pages") or {}), every, of="pages"),
+        figure("pages_read", len(state.get("pages") or {}) - len(_unread_copies(state)), every, of="pages"),
         figure("pages_not_finished", waiting, every, of="pages"),
         *_accuracy(state, truth),
         *_router(state, truth),
