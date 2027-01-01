@@ -1,11 +1,12 @@
--- 0185 pipeline: a case on hold is reconciled all the same (ninth review 3.3). The blind-read gate (9033) needs a
+-- 0186 pipeline: a case on hold is reconciled all the same (ninth review 3.3). The blind-read gate (9033) needs a
 -- page's words version, and only the reconciliation makes one for a page that had none, so a held case's read pages
 -- would stay shut until the hold ends.
 --
 -- * `reconcile_review` is a job that only reconciles, and runs on a held case. `compare_copies` also compares copies,
 --   so it still waits for the hold.
 -- * `app.pipeline_queue_review_reconcile` (0182) queues `reconcile_review` for a case on hold. A `compare_copies`
---   already waiting for that hold does not stand in for it.
+--   already waiting for that hold does not stand in for it, nor does a `reconcile_review` paused while the case was off
+--   hold: nothing hands it back until the hold ends.
 
 set role app_migrator;
 set lock_timeout = '3s';
@@ -28,7 +29,8 @@ begin
      where (l.initialised_at is null and not exists (
              select 1 from app.jobs j
               where j.case_id = l.case_id
-                and (j.kind = 'reconcile_review' or j.kind = 'compare_copies' and not c.on_hold)
+                and (j.kind = 'reconcile_review' and not (c.on_hold and j.status = 'paused')
+                     or j.kind = 'compare_copies' and not c.on_hold)
                 and j.created_at >= l.updated_at))
         or exists (
              select 1 from app.jobs s
@@ -39,7 +41,8 @@ begin
                 and s.finished_at > l.updated_at and not exists (
                   select 1 from app.jobs j
                    where j.case_id = l.case_id
-                     and (j.kind = 'reconcile_review' or j.kind = 'compare_copies' and not c.on_hold)
+                     and (j.kind = 'reconcile_review' and not (c.on_hold and j.status = 'paused')
+                     or j.kind = 'compare_copies' and not c.on_hold)
                      and j.created_at >= s.finished_at))
      for update of l skip locked
   loop

@@ -71,16 +71,18 @@ async def record_read_once(
     version: uuid.UUID | None = None,
 ) -> bool:
     """Append a read only when this person has none for this version of the page in this case (cases can share a bundle,
-    ADR 0034), also when two requests race: the second waits for the first to commit, then finds its row. True when a
-    row was added."""
+    ADR 0034), also when two requests race: the second waits for the first to commit, then finds its row. The named
+    expert's read from before they were that does not count, so it is made again. True when a row was added."""
     await conn.execute("select pg_advisory_xact_lock(%s, hashtext(%s))", (_READ_ONCE_LOCK, f"{page_id}:{person_id}"))
     cur = await conn.execute(
         "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds, via, source_version_id)"
         " select %s, %s, %s, %s, %s, %s"
         " where not exists (select 1 from app.page_reads where case_id = %s and page_id = %s and person_id = %s"
-        " and source_version_id is not distinct from %s)"
+        " and source_version_id is not distinct from %s and (counts_for_citing or not exists"
+        " (select 1 from app.cases where id = %s and named_expert_id = %s)))"
         " returning 1",
-        (case_id, page_id, person_id, dwell_seconds, via, version, case_id, page_id, person_id, version),
+        (case_id, page_id, person_id, dwell_seconds, via, version)
+        + (case_id, page_id, person_id, version, case_id, person_id),
     )
     return await cur.fetchone() is not None
 
@@ -144,7 +146,8 @@ async def has_read_before(
     version: PictureVersion | None,
 ) -> bool:
     """Whether an earlier read stands for a page whose present picture (`version`) this person has not been sent: one
-    that names no picture, while the page still has the picture it had when versions began, or has no version."""
+    that names no picture, while the page still has the picture it had when versions began, or has no version. Never
+    while the named expert owes that picture a read."""
     if version is not None and not version.legacy:
         return False
     cur = await conn.execute(
@@ -153,7 +156,9 @@ async def has_read_before(
         (case_id, page_id, person_id),
     )
     row = await cur.fetchone()
-    return bool(row and row[0])
+    if not (row and row[0]):
+        return False
+    return version is None or not await owed(conn, case_id, person_id, version.id)
 
 
 async def unsorted_entries(conn: AsyncConnection, case_id: uuid.UUID, focus_version_id: uuid.UUID) -> list[uuid.UUID]:
@@ -268,30 +273,40 @@ async def page(conn: AsyncConnection, case_id: uuid.UUID, page_no: int, person_i
 
 async def _read_now(conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID, person_id: uuid.UUID) -> bool:
     """Whether a read of this page (there is one) is of its present picture. One that names no picture is, while the
-    picture is the one the page had when versions began, unless the named expert still owes that picture a read
-    (`_owed`); any read is, of a page with no version."""
+    picture is the one the page had when versions began; any read is, of a page with no version. Neither is while the
+    named expert still owes that picture a read (`owed`)."""
     version = await picture_version(conn, case_id, page_id)
     if version is None:
         return True
     cur = await conn.execute(
-        "select coalesce(bool_or(source_version_id = %s), false), coalesce(bool_or(source_version_id is null), false)"
-        " from app.page_reads where case_id = %s and page_id = %s and person_id = %s",
-        (version.id, case_id, page_id, person_id),
+        "select coalesce(bool_or(source_version_id = %(version)s and counts_for_citing), false),"
+        " coalesce(bool_or(source_version_id = %(version)s), false),"
+        " coalesce(bool_or(source_version_id is null), false)"
+        " from app.page_reads where case_id = %(case)s and page_id = %(page)s and person_id = %(person)s",
+        {"version": version.id, "case": case_id, "page": page_id, "person": person_id},
     )
     row = await cur.fetchone()
-    of_this_picture, names_no_picture = row if row else (False, False)
-    if of_this_picture:
+    counts, of_this_picture, names_no_picture = row if row else (False, False, False)
+    if counts:
         return True
-    return names_no_picture and version.legacy and not await _owed(conn, case_id, person_id, version.id)
+    if not (of_this_picture or names_no_picture and version.legacy):
+        return False
+    return not await owed(conn, case_id, person_id, version.id)
 
 
-async def _owed(conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID, version_id: uuid.UUID) -> bool:
+async def is_named_expert(conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID) -> bool:
+    """Only their read ends an obligation."""
+    cur = await conn.execute("select 1 from app.cases where id = %s and named_expert_id = %s", (case_id, person_id))
+    return await cur.fetchone() is not None
+
+
+async def owed(conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID, version_id: uuid.UUID) -> bool:
     """With `FOCUS_OBLIGATIONS` on: whether this person is the named expert and that picture has an open obligation.
-    A read naming no picture never ends one, so the page must offer "I've read this page" again."""
+    A read that names no picture, or was made before they became the named expert, never ends one, so the page must be
+    read again."""
     if not focus_obligations_on():
         return False
-    cur = await conn.execute("select 1 from app.cases where id = %s and named_expert_id = %s", (case_id, person_id))
-    if await cur.fetchone() is None:
+    if not await is_named_expert(conn, case_id, person_id):
         return False
     return any(o.source_version_id == version_id for o in await open_obligations(conn, case_id))
 

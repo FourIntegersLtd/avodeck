@@ -1,4 +1,4 @@
--- Down for 0185: the 0182 function again, and the job kind goes. Jobs of that kind keep their rows.
+-- Down for 0186: the 0182 function again, and the job kind goes. Jobs of that kind keep their rows.
 set role app_migrator;
 
 delete from app.job_kind_actions where kind = 'reconcile_review';
