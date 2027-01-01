@@ -28,25 +28,28 @@ Statuses: not started, running, in review, merged, blocked.
 
 | Package | Branch | Owner | Needs | Status |
 |---|---|---|---|---|
-| P0a miss profile | `slice/0-miss-profile` | foundation-owner | none | running |
-| P0b stage timings | `slice/a-stage-timings` | pipeline-owner, foundation-owner for the named files | none | findings to fix (PR 481; the founder's delegation covers the corrected test) |
+| P0a miss profile | `slice/0-miss-profile` | foundation-owner | none | findings being fixed (PR 485) |
+| P0b stage timings | `slice/a-stage-timings` | pipeline-owner, foundation-owner for the named files | none | merged into build/pipeline-v4 (PR 481) |
 | P0c recall gate | `slice/0-recall-gate` | foundation-owner | none | merged into build/pipeline-v4 (PR 482) |
 | P0d scanner wake and worker sandbox | `slice/0-scan-wake` | foundation-owner | none | merged into build/pipeline-v4 (PR 484) |
-| P1e pack additions | `slice/0-lane-packs` | foundation-owner | none | running |
-| P1a point, don't write | `slice/a-point-schema` | pipeline-owner | P1e's slot names | running |
-| P1b recall sweep | `slice/a-recall-sweep` | pipeline-owner | P1e's slot names | running |
-| P1c merge, never replace | `slice/a-merge-rules` | pipeline-owner | P1e's slot names | in review (PR 486) |
-| P1d lane router | `slice/a-lane-router` | pipeline-owner, foundation-owner for config | P1e's slot names | running |
-| P1f wiring | `slice/a-lane-wiring` | pipeline-owner, foundation-owner for named files | P1a to P1e, P2s | not started |
-| P2s storage and page-state contract | `slice/a-page-state-contract` | pipeline-owner, foundation-owner for named files | none | running |
-| P2a streaming | `slice/a-streaming` | pipeline-owner | P1f | not started |
-| P2b reader states | `slice/b-page-states` | reader-owner | P2s | not started |
+| P1e pack additions | `slice/0-lane-packs` | foundation-owner | none | merged into build/pipeline-v4 (PR 490) |
+| P1a point, don't write | `slice/a-point-schema` | pipeline-owner | P1e's slot names | merged into build/pipeline-v4 (PR 489) |
+| P1b recall sweep | `slice/a-recall-sweep` | pipeline-owner | P1e's slot names | merged into build/pipeline-v4 (PR 488) |
+| P1c merge, never replace | `slice/a-merge-rules` | pipeline-owner | P1e's slot names | merged into build/pipeline-v4 (PR 486) |
+| P1d lane router | `slice/a-lane-router` | pipeline-owner, foundation-owner for config | P1e's slot names | merged into build/pipeline-v4 (PR 487) |
+| P1g lane calls in the AI kit | `slice/0-lane-calls` | foundation-owner | P1d | running |
+| P1f wiring | `slice/a-lane-wiring` | pipeline-owner, foundation-owner for named files | P1a to P1e, P2s | running |
+| P1h the paid run's command | `slice/0-lane-run` | foundation-owner | P1f, P1g | not started |
+| P2s storage and page-state contract | `slice/a-page-state-contract` | pipeline-owner, foundation-owner for named files | none | findings being fixed (adds migration 0175) |
+| P2a one pass from scan to page files | `slice/a-streaming` | pipeline-owner, foundation-owner for named files | P2s | running |
+| P2e pages read and extracted as they arrive | `slice/a-page-events` | pipeline-owner | P1f, P2a | not started |
+| P2b reader states | `slice/b-page-states` | reader-owner | P2s | running |
 | P2c report manifest | `slice/f-page-manifest` | report-owner | P2s, and step 1 of P2b | not started |
-| P2d capacity simulation | `slice/0-capacity-sim` | foundation-owner | none | running |
+| P2d capacity simulation | `slice/0-capacity-sim` | foundation-owner | none | findings being fixed (PR 491) |
 
 P1a to P1d are pure modules that touch no shared file, so they run at the same time, coded against the slot names in P1e's brief. P2s owns every database change. P1f then connects them in `service.py` behind `PIPELINE_LANES`. Where the file lists below differ from a brief, the brief is right.
 
-Migration numbers: P0b 0168 and 9024; P2s 0169, 0170 and 9025; P1f 0171; P2a 0172; P2b 0244, 0245 and 9026; P2c 0623, 0624 and 9027.
+Migration numbers: P0b 0168 and 9024; P2s 0169, 0170 and 9025; P1f 0171; P2a 0172; P2e 0174; P2b 0244, 0245 and 9026; P2c 0623, 0624 and 9027.
 
 ### P0a. Miss profile
 - **Files:** `api/app/evals/miss_profile.py`, `api/app/evals/recorded_run.py`, `api/tests/unit/test_foundation_miss_profile*.py`, `evals/miss-profile.md`.
@@ -88,15 +91,13 @@ Migration numbers: P0b 0168 and 9024; P2s 0169, 0170 and 9025; P1f 0171; P2a 017
 - **Tests first:** lane model IDs go through the existing in-region check; each threshold at and either side of its limit; the risk list reads page words; the sample rate is configurable; reserved quota is returned when a call fails; lane 3 is absent unless configured and takes only a `MaskedImage`.
 - **Acceptance (B9):** router recall at or above 0.95 (measured at run 3); identifiers sent to AI, zero.
 
+### P1g, P1f, P1h, P2a and P2e
+Written after their inputs merged; their briefs are the whole description. P1g gives the AI kit lanes and one shared quota; P1f connects the modules; P1h is the paid run's command, proved on recorded answers; P2a is the single pass from scan to page files; P2e moves each page on by itself. P2a was split in two so that its first half need not wait for P1f.
+
 ### P1e. Pack additions
 - **Files:** `packs/**`, `api/app/core/packs.py`, `api/tests/*/test_foundation_pack*.py`.
 - **Tests first:** the launch and fixture packs both validate with identity fields per kind, risk list, sweep vocabularies, context-feature patterns and `value_is_not_a_span`; a pack that lacks one fails with a clear error.
 - **Acceptance:** core guard tests pass under the fixture packs (rule 11).
-
-### P2a. Streaming and page states (0050 sections 1, 2, 5 and Consequences)
-- **Files:** `api/app/features/pipeline/**`, `01??` migrations, `docs/spec/state-machines.md`.
-- **Tests first:** every allowed transition and every refused one; the split emits pages; reading and extraction work from page events; `_plan_sort` is no longer a barrier; the virus scan still is; nothing changes with the flag off.
-- **Acceptance (B9):** pages visible P95 at or under 90 s and all pages checked P95 under 300 s, at 1k and 4k pages (measured after the gate).
 
 ### P2b. Reader states (0050 sections 2 and 4)
 - **Files:** `api/app/features/reader/**`, `web/src/capabilities/reader/**`, `02??` migrations, reader tests, `docs/spec/glossary.md`.
@@ -118,7 +119,7 @@ Migration numbers: P0b 0168 and 9024; P2s 0169, 0170 and 9025; P1f 0171; P2a 017
 1. `reviewer` and `quality-reviewer` read the diff against the package's acceptance check and AGENTS.md.
 2. `make test-slice` for the slice, the guards, `make lint` and `make check-spec`.
 3. The parent fixes small findings on the branch. Structural ones go back to the same session.
-4. Squash-merge when nothing is open, delete the branch, update this file, start the next package.
+4. Merge with a merge commit when nothing is open (the test-first check needs each commit), delete the branch, update this file, start the next package.
 
 ## Phase 3: founder gates
 
@@ -135,4 +136,16 @@ Then tuning (step 7) from the saved results, without new paid calls.
 
 ## Merge log
 
-None yet.
+Into `build/pipeline-v4`, in order. Every finding listed was fixed before the merge.
+
+| PR | Package | What review found |
+|---|---|---|
+| 482 | P0c recall gate | see the PR |
+| 484 | P0d scanner wake, worker sandbox | see the PR; one test commit is in `EXCUSED` |
+| 486 | P1c merge | see the PR |
+| 487 | P1d lane router | 6: split dates and values read as empty pages, unread ink ignored, a lane that could admit nothing passed start-up. One test had its daily limit corrected (assertions unchanged); in `EXCUSED` |
+| 490 | P1e packs | 8: ordinary words matched as clinical terms, correct doses refused, local terms in the country-free layer, two broken packs loaded |
+| 488 | P1b sweep | 4: half-cited regions counted as closed, a label carried into the next section, fields of another kind dropped silently |
+| 489 | P1a point | 8: another record's date accepted, a field spanning two records, a date of birth leaking through a name placeholder, prose read as tables |
+| 481 | P0b stage timings | 10: rows overwritten instead of added, usage miscounted, migrations could queue case writes. One test compared 18 pages with a 60-page world and was corrected; in `EXCUSED` |
+
