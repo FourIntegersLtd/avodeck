@@ -5,6 +5,7 @@ confirm still searches for each word once. Fixture packs, made-up words."""
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from collections.abc import Iterator
@@ -260,3 +261,51 @@ async def test_a_word_the_packs_moved_to_another_topic_is_confirmed_with_that_to
     (term,) = snapshot(admin, world)
     assert (term["id"], term["pack_topic_key"]) == (earlier["id"], BETA)
     assert (term["strength"], term["auto"], term["guards"], term["strength_conditions"]) == ("weak", False, {}, {})
+
+
+async def test_rewording_to_the_other_topic_of_a_ticked_word_keeps_the_word_searched(
+    client_for: ClientFor, world: World, admin: psycopg.Connection, _period: None
+) -> None:
+    """The new wording still brings the word in, so the expert's tick stays with it, on the row of the topic left."""
+    client = await client_for(world["expert"])
+    issue = await issue_of(client, world, ONE)
+    await tick(client, world, named(await terms(client, world), "zzshared")[0])
+    await reword(client, world, issue["id"], "Whether zzbeta was recognised")
+    assert [r[:4] for r in rows(admin, world, "zzshared")] == [
+        (ALPHA, "pack", "removed", "strong"),
+        (BETA, "pack", "accepted", "weak"),
+    ]
+    assert (await confirm(client, world)).status_code == 200
+    (term,) = snapshot(admin, world)
+    assert (term["term"], term["pack_topic_key"], term["chosen"]) == ("zzshared", BETA, "ticked")
+    await reword(client, world, issue["id"], "Whether nothing known was recognised")
+    assert [r[2] for r in rows(admin, world, "zzshared")] == ["removed", "removed"]
+
+
+async def test_a_spot_check_word_typed_at_the_same_moment_elsewhere_is_one_row_and_no_error(
+    client_for: ClientFor, world: World, admin: psycopg.Connection, api_db: Database, _period: None
+) -> None:
+    client = await client_for(world["expert"])
+    issue = await issue_of(client, world)
+    seen = (await client.get(url(world, "focus"))).json()["fingerprint"]
+
+    async def apply() -> None:
+        async with api_db.request(scope_for(world["expert"])) as conn:
+            await add_focus_words(conn, world["case"], world["expert"], ("zzmine",), seen=seen)
+
+    with psycopg.connect(admin.info.dsn, password=admin.info.password) as other:
+        other.execute(
+            "insert into app.focus_terms (case_id, issue_id, term, origin, status, chosen)"
+            " values (%s, %s, 'zzmine', 'expert', 'accepted', 'typed')",
+            (world["case"], issue["id"]),
+        )
+        applying = asyncio.create_task(apply())
+        for _ in range(100):  # until it waits for the other connection's row
+            await asyncio.sleep(0.05)
+            waiting = admin.execute("select 1 from pg_locks where not granted").fetchone()
+            if waiting or applying.done():
+                break
+        assert waiting and not applying.done()
+        other.commit()
+        await applying
+    assert rows(admin, world, "zzmine") == [(None, "expert", "accepted", "weak", False)]

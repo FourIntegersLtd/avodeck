@@ -180,3 +180,17 @@ def test_down_migration_restores_the_old_index_and_drops_the_columns(
         admin.execute(up)
         admin.execute(up)  # safe to run again
         assert COLUMNS <= {r[0] for r in admin.execute(columns, ("focus_terms",)).fetchall()}
+
+
+def test_up_migration_makes_the_experts_earlier_words_weak_without_moving_their_version(
+    admin: psycopg.Connection, case_issue: Any
+) -> None:
+    _, case, issue = case_issue
+    own, theirs = insert(admin, case, issue, "zzmine"), insert(admin, case, issue, "zzword", "zz_one")
+    with admin.transaction(force_rollback=True):
+        admin.execute((MIGRATIONS / "down" / "0386_setup_focus_term_model.sql").read_text())
+        admin.execute((MIGRATIONS / "0386_setup_focus_term_model.sql").read_text())
+        found = admin.execute(
+            "select id, strength, version from app.focus_terms where issue_id = %s", (issue,)
+        ).fetchall()
+        assert set(found) == {(own, "weak", 1), (theirs, "moderate", 1)}
