@@ -305,7 +305,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
         return null; // the open row is worked out at render: the first suggestion, unless findings are checked when cited
       });
     } catch (error) {
-      if (error instanceof ApiError && error.status === 423) { setRead(false); setFacts(null); setCounts({ done: 0, total: 0, highlights: [] }); setReassigned(false); setNeedsCheck(false); }
+      if (error instanceof ApiError && error.status === 423) { setFacts(null); setCounts({ done: 0, total: 0, highlights: [] }); setReassigned(false); setNeedsCheck(false); return "locked"; }
       else setNotice(errorMessage(error));
     }
   }, [caseId, pageNo, factFromUrl]);
@@ -333,7 +333,8 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
       setTurn(detail.data.turn ?? 0);
     }
     setRead(detail.data.read);
-    if (detail.data.read) void loadFacts();
+    // Read before, but its picture has changed since: the facts are locked again, so the page is to be read again.
+    if (detail.data.read) void loadFacts().then((answer) => answer === "locked" && setRead(false));
   }, [detail.data, loadFacts]);
 
   // An error for the form the expert is filling in, shown under its Save button (not at the top of the panel).
