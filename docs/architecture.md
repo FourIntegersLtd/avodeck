@@ -1018,7 +1018,7 @@ Later, once confirmed as London in-region: Claude Haiku 5.5 can replace M3 for s
 ### 6.2 Rules every model call follows
 
 1. **Identifiers out:** M9 runs first; names, the jurisdiction's identifier numbers, addresses and DOBs are replaced with tokens. Dates of events are kept.
-2. **Structured output only:** Claude is called with a JSON schema (tool use), temperature 0. Free text is never accepted where a schema exists.
+2. **Structured output only:** Claude is called with a JSON schema (tool use), temperature 0 where the model takes one. Free text is never accepted where a schema exists. Each model family gets the thinking, temperature and tool-choice fields it accepts (`core/ai/request_shape.py`); a model of no known family is refused before anything is sent. A token-aware limiter (`core/ai/limiter.py`: tokens and requests a minute, calls in flight, output counted at a configured weight, one process only) exists and is not yet wired into any task.
 3. **Provenance enforced in code:** every extracted item must list OCR `word_ids`. The server rejects any value that does not appear in those words (after normalising case, spacing and number format). One retry, then the item is marked "needs human".
 4. **Claude labels, never invents:** where facts already exist (screens 14, 15, 22), Claude receives verified fact IDs and may only sort or link them.
 5. **No opinion generation:** no prompt asks for an opinion, a conclusion or rewritten prose.
