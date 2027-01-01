@@ -21,7 +21,7 @@ def _settings(**changes: int) -> FocusBatchSettings:
 
 def _plan(sizes: Sequence[int], issues: int = 1, settings: FocusBatchSettings | None = None) -> Plan[int, str]:
     """Entries are their positions; `sizes[position]` is what the counting function says of each."""
-    return focus_batches.plan(range(len(sizes)), ISSUES[:issues], sizes.__getitem__, settings or _settings())
+    return focus_batches.plan(range(len(sizes)), ISSUES[:issues], sizes.__getitem__, settings or _settings(), key=int)
 
 
 def _entries(plan: Plan[int, str]) -> list[tuple[int, ...]]:
@@ -70,6 +70,7 @@ def test_each_setting_is_read_from_the_environment(name: str, field: str) -> Non
         {"FOCUS_BATCH_MAX_ENTRIES": "0"},
         {"FOCUS_BATCH_INPUT_TOKENS": "0"},
         {"FOCUS_BATCH_ENTRY_CEILING_TOKENS": "11999"},
+        {"FOCUS_BATCH_ENTRY_CEILING_TOKENS": "", "FOCUS_BATCH_INPUT_TOKENS": "40001"},
         {"FOCUS_BATCH_ISSUE_GROUP_SIZE": "0"},
         {"FOCUS_BATCH_OUTPUT_CAP_TOKENS": "many"},
     ],
@@ -168,6 +169,28 @@ def test_every_entry_is_asked_once_for_each_group_or_is_too_long(seed: int) -> N
             assert len(batch.entries) <= focus_batches.entries_per_call(len(batch.issues), settings)
             assert sum(sizes[n] for n in batch.entries) <= settings.input_limit
     assert _plan(sizes, issues, settings) == plan
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_the_plan_is_the_same_whatever_order_the_entries_arrive_in(seed: int) -> None:
+    rng = random.Random(seed)
+    sizes = [rng.choice((rng.randint(1, 3000), rng.randint(1, 50_000))) for _ in range(80)]
+    arrived = list(range(80))
+    rng.shuffle(arrived)
+    plan = focus_batches.plan(arrived, ISSUES[:11], sizes.__getitem__, _settings(), key=int)
+    assert plan == _plan(sizes, 11)
+
+
+def test_two_entries_with_the_same_key_are_refused_without_naming_them() -> None:
+    # Their order would be the order they arrived in, and one entry given twice would be paid for twice.
+    with pytest.raises(ValueError, match="same key") as caught:
+        focus_batches.plan(["p7w1", "p7w1"], ISSUES[:1], len, _settings(), key=str)
+    assert "p7w1" not in str(caught.value)
+
+
+def test_a_negative_count_is_refused_because_it_would_make_room_in_a_call() -> None:
+    with pytest.raises(ValueError, match="negative"):
+        _plan([12_000, -5000, 5000])
 
 
 def test_a_cut_off_answer_halves_the_call() -> None:
