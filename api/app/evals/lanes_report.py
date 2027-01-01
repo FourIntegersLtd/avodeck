@@ -128,9 +128,12 @@ def _accuracy(state: Mapping[str, Any], truth: Mapping[str, Any]) -> list[Figure
     score = recorded_score.score(found, wanted, by_field=True) if whole else recorded_score.Score()
     by_value = recorded_score.score(found, wanted).matched if whole else 0
     loose = recorded_score.score(found, wanted, by_field=True, strict=False) if whole else recorded_score.Score()
+    listed = {int(f["page"]) for f in wanted}
+    on_listed = sum(int(f["page"]) in listed for f in found) if whole else 0  # a match is always on a listed page
     out = [
         figure("recall.blended", score.matched, whole, gate=0.90),
         figure("precision.blended", score.matched, score.matched + score.extra, gate=0.95),
+        figure("precision.pages_with_expected_facts", score.matched, on_listed),
         figure("recall.blended.whole_value", by_value, whole),
         figure("recall.blended.lenient", loose.matched, whole),
         figure("precision.blended.lenient", loose.matched, loose.matched + loose.extra),

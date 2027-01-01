@@ -388,6 +388,7 @@ class Saved:
     def __init__(self, path: Path, *, resume: bool = False) -> None:
         self.answers: dict[str, list[tuple[Any, Usage, float]]] = collections.defaultdict(list)
         self.asked: collections.Counter[str] = collections.Counter()
+        self._from: dict[str, tuple[str, list[int]]] = {}  # the model that answered a question, and its page
         self.path = path
         for record in read_lines(path):
             # A model's own refusal is its answer. A request it turned away is asked again by a resume; a replay,
@@ -400,13 +401,16 @@ class Saved:
             usage = Usage() if refused else Usage(**record["usage"])  # a refusal's charge stays on its own line
             pages = record.get("pages") or []
             output = {} if refused else record["output"]
+            model = str(record.get("model", ""))
             if not pages:
+                self._from[record["key"]] = (model, [])
                 self.answers[record["key"]].append((output, usage, record.get("seconds", 0.0)))
                 continue
             by_page = {p.get("page_no"): p for p in output.get("pages") or []}
             n = len(pages)
             for place, (page_no, key) in enumerate(pages):
                 own = Usage(**{name: _share(value, n, place) for name, value in asdict(usage).items()})
+                self._from[key] = (model, [page_no])
                 self.answers[key].append((by_page.get(page_no), own, record.get("seconds", 0.0) / n))
 
     def _next(self, key: str, repeat: bool) -> tuple[Any, Usage, float] | None:
@@ -416,6 +420,17 @@ class Saved:
         found = own[min(self.asked[key], len(own) - 1)]
         self.asked[key] += 1
         return found
+
+    def unused_charges(self) -> list[dict[str, Any]]:
+        """What the saved run paid for answers nobody has asked for: {lane, pounds, pages}. A replay that accepts an
+        answer the run refused never asks for the second one."""
+        out = []
+        for key, own in self.answers.items():
+            model, pages = self._from[key]
+            usd = sum(cost_usd(model, usage) for _, usage, _ in own[self.asked[key] :] if usage != Usage())
+            if usd:
+                out.append({"lane": LANE_OF.get(model), "pounds": usd / USD_PER_GBP, "pages": pages})
+        return out
 
     def take(self, request: ModelRequest, *, repeat: bool) -> Served:
         blocks = _blocks(request)
@@ -1207,6 +1222,8 @@ async def execute(
         skipped: set[int] = set()
         waiting: set[int] = set()
         if isinstance(inner, ReplayClient):
+            for charge in inner.saved.unused_charges():
+                client.carry_charge(charge)
             skipped = {numbers[n - 1] for n in inner.never_asked()}
             waiting = {numbers[n - 1] for n in inner.not_finished()}
         if stopped or skipped or waiting:  # only what was read to the end is scored
