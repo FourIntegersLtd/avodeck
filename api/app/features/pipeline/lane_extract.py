@@ -448,12 +448,13 @@ class _Run:
                 asked = tuple(c for c in raised if not _said_empty(page, c))  # what is settled stays settled
                 left = _not_asked(asked)
             elif raised and self.paused:
-                asked, left = raised, _not_asked(raised)
+                asked = tuple(c for c in raised if not _said_empty(page, c))  # what is settled stays settled
+                left = _not_asked(asked)
             elif raised:
                 async with steplog.timed_step(self.ctx, "sweep") as step:
                     step.batch_pages = 1
                     answer, put = await self.ask_regions(lane, page, raised)
-                asked = raised
+                asked = tuple(c for c in raised if c in put or not _said_empty(page, c))
                 held = len(page.facts)
                 if answer.pointed:
                     answer_id, swept = self.read(page, self.pointed_page(page, answer), lane)
@@ -462,7 +463,7 @@ class _Run:
                     self.add(page, swept.facts)
                 recovered = len(page.facts) - held
                 left = sweep_ask.still_open(put, answer, page.words, page.found, page.facts, self.pack, self.rules)
-                left += _not_asked([c for c in raised if c not in put])
+                left += _not_asked([c for c in asked if c not in put])
         else:  # with no answer the page's own words still say what may be on it
             raised = sweep.candidates(page.words, page.found, page.facts, self.pack, self.rules)
         open_regions = [r for r in left if r.reason != "no_fact"]
@@ -561,54 +562,57 @@ class _Run:
 
     # --- storing ------------------------------------------------------------------------------------
 
-    def opening(self, page: _Page) -> tuple[str, bool] | None:
-        """The page's first anchor, and whether it reads as a heading (a date, a colon or capitals)."""
+    def heading(self, page: _Page) -> bool:
+        """Whether the page's first row reads as a heading (a date, a colon or capitals)."""
         if not page.found:
-            return None
+            return False
         first = page.found[0]
         opening = [(w.word_id, w.text) for w in page.words if w.word_id in first.word_ids]
         texts = [t for _, t in opening]
-        heading = bool(
+        return bool(
             dates.find(opening, self.pack) or dates.month_dates(texts, self.pack) or sweep.marked_heading(texts)
         )
-        return first.occurrence_id, heading
 
     async def link(self) -> None:
         """A fact carried over a page break takes that entry's anchor, only when there is one single link. Worked out
-        from the stored rows, in page order, so neither the order pages were read in nor a failure part way makes a
-        difference. A page-batch child links within its own range (the write guard); the links between two batches are
-        made once every batch has finished. Each page has its own transaction, and only suggested facts change."""
+        again from the stored rows each time, in page order, so neither the order pages were read in, a failure part
+        way nor a new reading of the page before makes a difference. A page-batch child links within its own range
+        (the write guard); the links between two batches are made once every batch has finished. Each page has its own
+        transaction, and only suggested facts change."""
         first, last = (None, None) if self.scope is None else (self.scope.first_page_no, self.scope.last_page_no)
         async with self.ctx.transaction() as conn:
             targets = await repo.linkable_pages(conn, self.ctx.case_id, first=first, last=last)
-        for page_id, page_no in targets:
-            if found := self.opening(await self.load(page_id, page_no)):
-                await self.link_page(page_id, *found)
+        for page_id, page_no, held in targets:
+            heading = held and self.heading(await self.load(page_id, page_no))
+            await self.link_page(page_id, heading)
 
-    async def link_page(self, page_id: uuid.UUID, opening: str, heading: bool) -> None:
+    async def link_page(self, page_id: uuid.UUID, heading: bool) -> None:
+        """The facts of the page's opening entry continue the last entry of the page before, or have their own."""
         async with self.ctx.transaction() as conn:
             await page_states.lock_bundle_revisions(conn)
             if self.scope is not None and not await service._may_write(conn, self.scope, page_id):
                 return
             before = await repo.previous_page_facts(conn, self.ctx.case_id, page_id)
-            if not before:
-                return
-            # The page's own last entry: word IDs are each page's own, so where the facts stand on it decides.
-            end = max(before, key=lambda fact: max(map(_position, fact.word_ids), default=0)).entry_anchor or ""
-            previous = [_held_as_pointed(f) for f in before if f.entry_anchor == end]
             top = [
                 (fact_id, fact)
                 for fact_id, fact in await repo.anchored_facts(conn, self.ctx.case_id, page_id)
-                if fact.entry_anchor == opening and opening != end
+                if fact.opening_anchor
             ]
-            links = merge.continues(previous, [replace(_held_as_pointed(f), entry_anchor=end) for _, f in top], heading)
-            single = [
-                fact_id
-                for j, (fact_id, fact) in enumerate(top)
-                if fact.status == "suggested" and sum(1 for _, after in links if after == j) == 1
-            ]
-            if single:
-                await repo.set_entry_anchor(conn, single, end)
+            links: tuple[tuple[int, int], ...] = ()
+            end = ""
+            if before:
+                # The page's own last entry: word IDs are each page's own, so where the facts stand on it decides.
+                end = max(before, key=lambda fact: max(map(_position, fact.word_ids), default=0)).entry_anchor or ""
+                previous = [_held_as_pointed(f) for f in before if f.entry_anchor == end]
+                links = merge.continues(
+                    previous, [replace(_held_as_pointed(f), entry_anchor=end) for _, f in top], heading
+                )
+            anchors: dict[str, list[uuid.UUID]] = {}
+            for j, (fact_id, fact) in enumerate(top):
+                single = sum(1 for _, after in links if after == j) == 1
+                anchors.setdefault(end if single else str(fact.opening_anchor), []).append(fact_id)
+            changed = [await repo.set_entry_anchor(conn, ids, anchor) for anchor, ids in anchors.items()]
+            if any(changed):
                 await page_states.record_revision(conn, self.ctx.case_id)
 
     def already_held(
@@ -623,7 +627,9 @@ class _Run:
             if old.kind != fact.kind:
                 continue
             if not _of_this_reading(old, texts):
-                if n not in matched and _values(old.fields) == _values({k: f.value for k, f in fact.fields.items()}):
+                # Every value the held fact has, and perhaps more: an answer that only adds fields is the same fact.
+                held_as, read_as = _values(old.fields), _values({k: f.value for k, f in fact.fields.items()})
+                if n not in matched and (held_as == read_as or held_as and held_as.items() <= read_as.items()):
                     matched.add(n)
                     return True
                 continue
@@ -636,6 +642,8 @@ class _Run:
                 return True
             if old.status != "suggested":
                 if old.occurrence_id == fact.occurrence_id or cited <= theirs or theirs <= cited:
+                    return True
+                if _same_field_words(old, fact):
                     return True
                 mine, checked = _values({k: f.value for k, f in fact.fields.items()}), _values(old.fields)
                 if all(mine[k] == checked[k] for k in mine.keys() & checked.keys()):
@@ -721,6 +729,9 @@ class _Run:
                 model_id=page.models[fact.answer_ids[0]],
                 occurrence_id=fact.occurrence_id,
                 entry_anchor=fact.entry_anchor,
+                opening_anchor=fact.entry_anchor
+                if page.found and fact.entry_anchor == page.found[0].occurrence_id
+                else None,
                 field_word_ids={name: list(f.word_ids) for name, f in fact.fields.items()},
                 alternate_word_ids={
                     name: [list(ids) for ids in f.alternates] for name, f in fact.fields.items() if f.alternates
@@ -829,15 +840,13 @@ class _Run:
                 return written
             pages = sorted(pages, key=lambda p: p.page_no)
             await self.move(conn, pages)
-            changed: list[uuid.UUID] = []
-            for page in pages:
-                if page.answers and not await repo.has_stage_result(conn, page.page_id, STAGE, STAGE_VERSION):
-                    changed += await repo.replace_regions(conn, page.page_id, self.regions(page))
-            await page_states.record_region_changes(conn, changed)
             unwritten: list[uuid.UUID] = []
             for page in pages:
                 try:
                     async with conn.transaction():
+                        if page.answers and not await repo.has_stage_result(conn, page.page_id, STAGE, STAGE_VERSION):
+                            changed = await repo.replace_regions(conn, page.page_id, self.regions(page))
+                            await page_states.record_region_changes(conn, changed)
                         await self.write(conn, page)
                     written.append(page.page_no)
                 except Exception as exc:  # noqa: BLE001 - raised once the other pages are kept
@@ -977,6 +986,14 @@ def _said_empty(page: _Page, candidate: Candidate) -> bool:
 def _position(word_id: str) -> int:
     """Where a word stands on its page: `p1w12` and `e12` are the twelfth."""
     return int(word_id.rsplit("w", 1)[-1].lstrip("e"))
+
+
+def _same_field_words(old: repo.HeldFact, fact: PointedFact) -> bool:
+    """Whether the new fact shows every field of the held one with the very same words, whatever else it adds."""
+    cited = {name: set(ids) for name, ids in old.field_word_ids.items() if ids}
+    return bool(cited) and all(
+        name in fact.fields and set(fact.fields[name].word_ids) == ids for name, ids in cited.items()
+    )
 
 
 def _values(fields: Mapping[str, Any]) -> dict[str, Any]:

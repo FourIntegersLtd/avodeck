@@ -47,5 +47,11 @@ alter table app.page_stage_results
   drop constraint page_stage_results_page_id_stage_stage_version_key,
   add constraint page_stage_results_page_stage_reading_key unique (page_id, stage, stage_version, reading);
 
+-- The entry a fact was read under, when that is the page's first: linking over a page break moves `entry_anchor`, and
+-- is worked out again from this each time. A word id, like `entry_anchor`.
+alter table app.facts
+  add column opening_anchor text,
+  add constraint facts_opening_anchor_check check (app.is_word_id(opening_anchor)) not valid;
+
 reset lock_timeout;
 reset role;

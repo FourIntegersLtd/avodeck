@@ -863,6 +863,7 @@ What the model readers did with each reading of a page. When a page's words are 
 | pages.reading | How many times the page has been read afresh, counting from 1 (added by 0171) |
 | pages.state_reason / state_changed_at | Why it could not be processed (a code, seen by support), and when the state last changed |
 | cases.processing_state | How far the computer has got with the whole bundle (not the case's status) |
+| facts.opening_anchor | The entry a fact was read under, when it is the first on its page (a word id), so a link over a page break can be worked out again |
 | facts.occurrence_id / entry_anchor | Which line or row, and which entry, a fact came from (ids only) |
 | facts.field_word_ids / alternate_word_ids / conflict_word_ids | For each part of a fact, the words that show it, other words that show the same, and words that show something different (ids only) |
 | facts.answer_ids | Which model answers the fact came from |
