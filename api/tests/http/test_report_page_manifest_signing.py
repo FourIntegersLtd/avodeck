@@ -131,7 +131,12 @@ async def test_a_page_changed_between_check_and_signature_cannot_slip_through(
     async with await psycopg.AsyncConnection.connect(admin_dsn) as other:
         await record_revision(other, checked.case)  # holds the case's revision lock until the commit
         signing = asyncio.create_task(client.post(checked.url("report/sign"), json=SIGN))
-        await asyncio.sleep(0.5)
+        waiting = "select count(*) from pg_locks where locktype = 'advisory' and not granted"
+        for _ in range(500):  # until signing queues for the lock
+            row = admin.execute(waiting).fetchone()
+            if signing.done() or (row and row[0]):
+                break
+            await asyncio.sleep(0.02)
         assert not signing.done()  # it waits for the change rather than sign around it
         await other.commit()
         resp = await signing
@@ -162,7 +167,7 @@ async def test_an_open_item_that_appears_without_a_revision_still_refuses(
 ) -> None:
     needs(admin, checked.plan, "conflict")
     resp = await (await client_for(checked.expert)).post(checked.url("report/sign"), json=SIGN)
-    assert resp.status_code == 409 and code(resp) in {"processing_changed", "not_signable", "citation_problems"}
+    assert resp.status_code == 409 and code(resp) == "processing_changed"
     assert manifest_rows(admin, checked.case) == []
 
 

@@ -211,7 +211,7 @@ async def test_a_failed_page_is_disclosed_and_never_cited(
     assert "could not be processed automatically: 3" in said
 
 
-def test_report_code_reads_no_other_slices_table() -> None:
+def test_the_manifest_module_reads_no_other_slices_table() -> None:
     theirs = (
         "pages facts page_regions processing_revisions page_stage_results fact_possible_duplicates"
         " late_fact_acknowledgements fact_resolutions region_dispositions own_eyes_checks page_reads"
