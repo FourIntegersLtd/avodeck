@@ -189,6 +189,7 @@ Approved 1 January 2027, with leave to correct wrongly built tests from then on 
 
 - **Same-row merge.** The owner corrected the setup of two of its own new tests before the code was written (c97f969b), and a type-only edit to `test_pipeline_lane_fourth_unit.py` (1c6fbe80).
 - **Evaluation tests.** 81d3548d overwrote an existing file, `test_foundation_eval_lanes_fifth.py`. It was restored exactly in 5c5e84b7. A new replay test lacked the spend file every real run has (aabc87a6).
+- **Focus preview.** The stand-in case in `test_foundation_focus_core_preview.py` (from `main`) lacked the `eyed` field this branch gave the real one. Setup only; its checks are unchanged.
 
 ## Merge log
 
