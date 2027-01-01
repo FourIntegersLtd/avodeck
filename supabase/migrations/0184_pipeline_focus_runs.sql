@@ -110,11 +110,11 @@ grant select on app.focus_runs, app.focus_run_events, app.focus_run_results to a
 grant insert on app.focus_runs, app.focus_run_events, app.focus_run_results to app_worker;
 
 create policy focus_runs_view on app.focus_runs for select to app_api
-  using (case_id in (select app.accessible_case_ids('case.view')));
+  using (case_id in (select app.accessible_case_ids('case.view_content')));
 create policy focus_runs_job on app.focus_runs to app_worker
   using (case_id = app.current_job_case_id()) with check (case_id = app.current_job_case_id());
 create policy focus_run_events_view on app.focus_run_events for select to app_api
-  using (case_id in (select app.accessible_case_ids('case.view')));
+  using (case_id in (select app.accessible_case_ids('case.view_content')));
 create policy focus_run_events_job on app.focus_run_events to app_worker
   using (case_id = app.current_job_case_id()) with check (case_id = app.current_job_case_id());
 -- Grades and word ids, as in `focus_ai_reads`: content.
