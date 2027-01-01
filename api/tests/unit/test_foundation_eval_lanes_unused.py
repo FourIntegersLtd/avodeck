@@ -74,6 +74,20 @@ async def test_unused_answers_are_shown_apart_from_failed_calls_and_counted_by_a
     assert (failed["part"], failed["whole"]) == (0, 0)
 
 
+async def test_a_replay_of_a_replay_still_knows_which_answers_were_never_used(tmp_path: Path) -> None:
+    first = paid(tmp_path, "a.jsonl", Pages())
+    for _ in range(3):
+        await first.invoke(pages_request(1))
+    inner = lanes_live.ReplayClient(tmp_path / "a.jsonl")
+    replayed = client(tmp_path, inner, 100)
+    await replayed.invoke(pages_request(1))
+    left = inner.saved.unused_charges()
+    for charge in left:
+        replayed.carry_charge(charge)
+    assert [c.get("unused") for c in lanes_live.failed_charges(tmp_path / "run.jsonl")] == [2]
+    assert [c.get("unused") for c in left] == [2]
+
+
 def test_precision_is_also_given_over_the_pages_that_have_expected_facts() -> None:
     """Some pages of the bundle hold facts nobody listed. They still count against the gate, and are shown apart."""
 

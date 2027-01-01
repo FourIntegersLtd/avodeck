@@ -8,7 +8,6 @@ from __future__ import annotations
 import collections
 import json
 import logging
-import os
 from pathlib import Path
 from typing import Any
 
@@ -16,17 +15,10 @@ import pytest
 
 from app.core.packs import default_library
 from app.evals import lanes_live
-from app.evals.extraction_live import BUNDLE, CODES, Scratch
-from tests.repository.test_pipeline_support import expected, subset_numbers
+from app.evals.extraction_live import CODES, Scratch
+from tests.repository.test_pipeline_support import expected, needs_bundle, subset_numbers
 
-# The bundle is generated (`make eval-data`), never committed. Without it these run in the weekly job, which builds it
-# and sets RUN_SLOW, so there a missing bundle fails.
-pytestmark = [
-    pytest.mark.anyio,
-    pytest.mark.skipif(
-        not os.environ.get("RUN_SLOW") and not (BUNDLE / "records.pdf").exists(), reason="needs `make eval-data`"
-    ),
-]
+pytestmark = [pytest.mark.anyio, needs_bundle]
 
 
 @pytest.fixture
@@ -127,6 +119,8 @@ async def test_a_replay_reports_the_cost_of_a_paid_answer_it_never_asks_for(scra
     lines = (tmp_path / "run.jsonl").read_text().splitlines()
     twice = next(n for n, line in enumerate(lines) if json.loads(line)["type"] == "answer")
     (tmp_path / "twice.jsonl").write_text("\n".join([*lines[: twice + 1], *lines[twice:]]) + "\n")
+    spent = lanes_live.spent_usd(tmp_path / "run.jsonl") + json.loads(lines[twice])["pounds"] * lanes_live.USD_PER_GBP
+    lanes_live.ledger_path(tmp_path / "twice.jsonl").write_text(json.dumps({"carried": spent}) + "\n")
     again = await recorded(scratch, tmp_path / "again.jsonl", replay=tmp_path / "twice.jsonl")
     assert not again["partial"] and again["spent_pounds"] == 0
     before, after = named(result), named(again)
