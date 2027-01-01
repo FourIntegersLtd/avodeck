@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from botocore.exceptions import ClientError, ReadTimeoutError
+from botocore.exceptions import ClientError, ConnectionClosedError, ReadTimeoutError
 
 from app.core.ai import pii
 from app.core.ai.bedrock_live import AwsCredentials, LiveBedrock
@@ -741,3 +741,23 @@ def test_an_arm_with_no_answer_is_named_as_incomplete(stand_in: Callable[..., Bo
     assert found["partial"] is True
     assert found["incomplete"] == "; ".join(f"{role}: no answer at 5, 10 entries" for role in ("sonnet", "haiku"))
     assert found["incomplete"] in out.with_suffix(".md").read_text()
+
+
+def test_a_dropped_connection_is_its_own_class_and_no_latency(stand_in: Callable[..., Boto], tmp_path: Path) -> None:
+    def dropped(n: int, params: dict[str, Any]) -> None:
+        if n == 2:  # the first arm request
+            time.sleep(0.3)
+            raise ConnectionClosedError(endpoint_url="https://example.invalid")
+
+    stand_in(dropped)
+    out = tmp_path / "b.json"
+
+    assert bench(out) == 0
+
+    first, second = rows(out, "arm")[:2]
+    assert first["outcome"] == "dropped" and first["error_class"] == "ConnectionClosedError"
+    assert first["cost_usd"] == first["worst_usd"]  # it may have run
+    arm = next(s for s in report(out)["summary"] if s["role"] == "sonnet" and s["entries"] == 1)
+    assert arm["latency_s"] == {"median": second["latency_s"], "worst": second["latency_s"]}
+    assert arm["dropped"] == 1 and arm["timed_out"] == 0 and arm["busy"] == 0 and arm["errors"] == 0
+    assert "dropped" in out.with_suffix(".md").read_text()
