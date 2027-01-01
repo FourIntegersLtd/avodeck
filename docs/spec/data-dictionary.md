@@ -395,6 +395,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | bundle_version | Which delivery of records it came in (v1, v2…) |
 | unreadable_reason | Why we couldn't open it: password-protected (`locked`), `damaged`, `altered` (the stored file no longer matches the fingerprint or the number of parts that were uploaded, so it was not read), or too long (`too_many_pages`: more pages than one document or the whole bundle may hold). Empty for every file that opened. A file with a reason has no pages; the instructing party is asked for a readable copy |
 | split_of_page_id | If these pages were made by cutting a two-page scan in two, the page that was cut |
+| one_pass | The one pass (ADR 0050) was left to scan and cut this records file, so it finishes that way even if `PIPELINE_PROGRESSIVE_READY` is turned off |
 
 ### document_scans
 | Field | In plain words |

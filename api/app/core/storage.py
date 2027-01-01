@@ -312,8 +312,8 @@ class CaseFileStorage:
         except (ClientError, BotoCoreError, asyncio.CancelledError):
             pass
 
-    async def get(self, path: str, *, version: str | None = None) -> bytes:
-        return (await self.get_pinned(path, version=version))[0]
+    async def get(self, path: str) -> bytes:
+        return (await self.get_pinned(path))[0]
 
     async def get_pinned(self, path: str, *, version: str | None = None) -> tuple[bytes, str | None]:
         """The object and the version it is (None where the bucket keeps no versions). With `version`, that one."""

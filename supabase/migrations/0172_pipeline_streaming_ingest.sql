@@ -19,5 +19,19 @@ alter table app.stage_timings
   add column last_page_ms int,
   add constraint stage_timings_page_times_check check (first_page_ms >= 0 and last_page_ms >= first_page_ms) not valid;
 
+-- A records file the one pass was left to scan and cut: it finishes that way even if the flag is turned off.
+alter table app.documents add column one_pass boolean not null default false;
+
+-- One row for each page of a file, whichever run or path writes it.
+create unique index if not exists pages_document_source_page on app.pages (document_id, source_page_index)
+  where source_page_index is not null;  -- partial, so the planner keeps pages_bundle_document_idx for reads
+
+-- A records file the one pass was left to scan and cut: it finishes that way even if the flag is turned off.
+alter table app.documents add column one_pass boolean not null default false;
+
+-- One row for each page of a file, whichever run or path writes it.
+create unique index if not exists pages_document_source_page on app.pages (document_id, source_page_index)
+  where source_page_index is not null;  -- partial, so the planner keeps pages_bundle_document_idx for reads
+
 reset lock_timeout;
 reset role;

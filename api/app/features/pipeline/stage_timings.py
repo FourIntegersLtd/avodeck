@@ -58,7 +58,7 @@ class Timing:
 
 
 async def _write(ctx: JobContext, t: Timing) -> None:
-    times = () if t.first_page_ms is None else (t.first_page_ms, t.last_page_ms)
+    times = () if t.first_page_ms is None and t.last_page_ms is None else (t.first_page_ms, t.last_page_ms)
     async with ctx.transaction() as conn:
         await conn.execute(
             INSERT_WITH_PAGE_TIMES if times else INSERT,

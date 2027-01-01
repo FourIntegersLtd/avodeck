@@ -602,22 +602,51 @@ async def stop() -> None:
         await pool.stop()
 
 
-@contextlib.contextmanager
-def memory_file(data: bytes) -> Iterator[str]:
-    """A path a parser child can open that holds `data` in memory only: nothing is written to disk. Linux (the
-    production platform) uses an anonymous memory file; elsewhere (a developer's Mac) it is a private scratch file."""
-    if not hasattr(os, "memfd_create"):  # pragma: no cover - not the production platform
-        with case_files.scratch_file(data) as path:
-            yield path
-        return
-    fd = os.memfd_create("parser-input", os.MFD_CLOEXEC)
-    try:
+class MemoryFile:
+    """Bytes held in memory only, written as they arrive and readable by a parser child through `path`: nothing is
+    written to disk. Linux (the production platform) uses an anonymous memory file; elsewhere (a developer's Mac) it
+    is a private scratch file."""
+
+    def __init__(self) -> None:
+        self._scratch: contextlib.AbstractContextManager[str] | None = None
+        self._fd: int | None = None
+        if sys.platform == "linux":
+            self._fd = os.memfd_create("parser-input", os.MFD_CLOEXEC)
+            self.path = f"/proc/{os.getpid()}/fd/{self._fd}"
+        else:  # pragma: no cover - not the production platform
+            self._scratch = case_files.scratch_file()
+            self.path = self._scratch.__enter__()
+            self._fd = os.open(self.path, os.O_WRONLY)
+
+    def write(self, data: bytes) -> None:
+        assert self._fd is not None
         view = memoryview(data)
         while view:
-            view = view[os.write(fd, view) :]
-        yield f"/proc/{os.getpid()}/fd/{fd}"
-    finally:
+            view = view[os.write(self._fd, view) :]
+
+    def read(self, size: int = -1) -> bytes:
+        with open(self.path, "rb") as handle:
+            return handle.read(size)
+
+    def close(self) -> None:
+        """Gives the memory back. Safe to call twice."""
+        fd, self._fd = self._fd, None
+        if fd is None:
+            return
         os.close(fd)
+        if self._scratch is not None:  # pragma: no cover - not the production platform
+            self._scratch.__exit__(None, None, None)
+
+
+@contextlib.contextmanager
+def memory_file(data: bytes) -> Iterator[str]:
+    """A `MemoryFile` holding `data`, as its path."""
+    file = MemoryFile()
+    try:
+        file.write(data)
+        yield file.path
+    finally:
+        file.close()
 
 
 async def run[T](fn: Callable[..., T], *args: Any, timeout: float | None = None) -> T:

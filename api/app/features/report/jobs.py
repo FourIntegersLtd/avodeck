@@ -67,6 +67,7 @@ logger = logging.getLogger("app.report")
 
 TEMPLATE_PURPOSE = "report_template"
 
+
 def file_path(case_id: uuid.UUID, version_id: uuid.UUID, name: str) -> str:
     return f"{case_prefix(case_id)}/report/{version_id}/{name}"
 

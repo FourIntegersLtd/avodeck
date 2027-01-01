@@ -127,6 +127,10 @@ class StepRun:
     def _head(self, event: str) -> str:
         return f"pipeline step={self.step} event={event} job={self.job_id} case={self.case_id}"
 
+    def elapsed_ms(self) -> int:
+        """Since the stage began."""
+        return int((time.perf_counter() - self._started) * 1000)
+
     def add_usage(self, *, calls: int, input_tokens: int, output_tokens: int) -> None:
         self.model_calls += calls
         self.input_tokens += input_tokens
