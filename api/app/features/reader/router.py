@@ -548,7 +548,7 @@ async def check_set(
             raise _fact_not_found()
         if before["version"] != item.version:
             raise stale()
-        await review_routes.before_check(conn, case_id, item.id)
+        await review_routes.before_check(conn, case_id, item.id, before["page_id"])
         found.append(before)
     kinds = await _results_kinds(request, conn, case_id)
     one_set = {(f["kind"], f["event_date"]) for f in found}
@@ -617,7 +617,7 @@ async def verify_fact(
     await repo.hold_facts(conn, [fact_id])  # nor may the sealing of its value run between
     before = await _checkable(request, conn, case_id, fact_id, version, scope)
     if body.action != "not_right":
-        await review_routes.before_check(conn, case_id, fact_id)
+        await review_routes.before_check(conn, case_id, fact_id, before["page_id"])
     status = _CHECKS.get((before["status"], body.action))
     rechecking = before["needs_recheck"] and before["status"] in _CHECKED
     if status is None and rechecking and body.action in ("correct", "edit"):

@@ -879,9 +879,11 @@ order by max(t.finished_at);
 | outcome | Legible, partly legible, illegible, or nothing relevant |
 | fact_ids / region_ids | The facts or parts it refers to |
 | limitation_sealed | Any limitation in their own words (encrypted) |
+
 ### pages and facts (added by 0169 and 0170)
 | Field | In plain words |
 |---|---|
+| facts.result_version | How many times the system (never the expert) has changed what a fact says or what is open on it. An acknowledgement or an answer counts only for the version it was given against (added by 0244) |
 | pages.state | How far the computer has got with the page: cut, words found, facts found, checked over, or could not be processed |
 | pages.state_reason / state_changed_at | Why it could not be processed (a code, seen by support), and when the state last changed |
 | cases.processing_state | How far the computer has got with the whole bundle (not the case's status) |

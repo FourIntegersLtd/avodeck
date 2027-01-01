@@ -189,3 +189,10 @@ Endpoints: `GET /v1/cases/{id}/reading-state`, `GET /v1/cases/{id}/pages/{n}/rev
 - `keep_other` sets the fact to what the chosen words say, under the same checks as a change typed by hand; a
   checked fact becomes `edited` with its log row.
 - `same_record` records the answer; neither fact is changed or removed.
+
+Answering two readings: each answer is an event and changes nothing else. With the last one the note is cleared and
+every other reading kept goes into the fact in one change, its text and its fields both built from the page's words.
+Refused when chosen: `served_use_supplementary`, and `cannot_swap` where the two cannot be made to agree. A checked
+fact with another note open refuses the last answer (`other_note_first`). For a possible pair the answer names the
+`result_version` of the other fact that was seen (409 `changed` if it moved). `complete` is true only when the case is
+`ready`, or was never processed progressively. Until then the screen reloads from the case stream's job progress.

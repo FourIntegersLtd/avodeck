@@ -7,14 +7,18 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.core.contracts.page_reviews import Disposition, Outcome
 from app.core.contracts.page_states import PageStateName, RegionReason
 
 Item = Literal["incomplete", "conflict", "possible_duplicate"]
 Choice = Literal["keep_first", "keep_other", "both_stand", "same_record", "complete_as_is"]
-WordId = str
+_ANSWERS: dict[str, tuple[str, ...]] = {
+    "conflict": ("keep_first", "keep_other"),
+    "possible_duplicate": ("both_stand", "same_record"),
+    "incomplete": ("complete_as_is",),
+}
 
 
 class ReadingStatePage(BaseModel):
@@ -30,19 +34,23 @@ class ReadingState(BaseModel):
     pages_with_facts: int = 0
     complete: bool = True
     pages: list[ReadingStatePage] = Field(default_factory=list)
+    unsorted_pages: list[int] | None = Field(
+        default=None, description="Pages the sorting has not finished with; absent where nothing is to be sorted."
+    )
 
 
 class ConflictOut(BaseModel):
     field: str
-    first_word_ids: list[WordId]
-    other_word_ids: list[list[WordId]]
+    first_word_ids: list[str]
+    other_word_ids: list[list[str]]
 
 
 class DuplicateOut(BaseModel):
-    """The other fact of a possible pair. Both are null while its page is unread (rule 3)."""
+    """The other fact of a possible pair. All null while its page is unread (rule 3)."""
 
     fact_id: uuid.UUID | None
     page_no: int | None
+    result_version: int | None = Field(default=None, description="Send it back: 409 when the fact has changed.")
 
 
 class OpenItem(BaseModel):
@@ -54,9 +62,12 @@ class OpenItem(BaseModel):
 
 class RegionOut(BaseModel):
     id: uuid.UUID
-    word_ids: list[WordId]
+    word_ids: list[str]
     reason: RegionReason
     disposition: Disposition | None
+    checked_by_you: bool | None = Field(
+        default=None, description="You recorded your own look at this part of the picture."
+    )
 
 
 class OwnEyesOut(BaseModel):
@@ -81,16 +92,21 @@ class Seen(BaseModel):
     result_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
-class AcknowledgeIn(Seen):
-    pass
-
-
 class ResolveIn(Seen):
     item: Item
     choice: Choice
     field: str | None = Field(default=None, max_length=40)
-    word_ids: list[WordId] = Field(default_factory=list, max_length=400)
+    word_ids: list[str] = Field(default_factory=list, max_length=400)
     other_fact_id: uuid.UUID | None = None
+    other_result_version: int | None = None
+
+    @model_validator(mode="after")
+    def _answer_fits_the_item(self) -> ResolveIn:
+        if self.choice not in _ANSWERS[self.item] or (self.item == "conflict") != (self.field is not None):
+            raise ValueError("choose one of the answers offered")
+        if self.other_fact_id is not None and (self.item != "possible_duplicate" or self.other_result_version is None):
+            raise ValueError("say which state of the other fact you saw")
+        return self
 
 
 class DispositionIn(Seen):
@@ -106,4 +122,4 @@ class OwnEyesIn(Seen):
 
 
 class Done(BaseModel):
-    new_information: bool
+    """Recorded. The page's review says what is still open."""

@@ -18,7 +18,7 @@ import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-c
 import { Button, LinkButton, LoadError, Loading, Notice } from "../../foundation/ui";
 import { ApplyWords } from "./ApplyWords";
 import { count } from "./data";
-import { useReadingState } from "./progressive";
+import { Unsorted, useReadingState } from "./progressive";
 import { checkLink, fromCheck, nextEntry, NOT_IN_ORDER, orderLink, PAGE_ORDER, pageLink } from "./entryLinks";
 import { GROUPS, isList, listQuery, Why, type ListKey } from "./Why";
 import { w, type WordKey } from "./words";
@@ -491,8 +491,6 @@ export function Piles() {
   };
   useOnCaseChange(on ? caseId : null, reload);
   const states = useReadingState(caseId);
-  // Pages not processed yet have nothing to sort: they sit here, so that nothing is out of reach (ADR 0050).
-  const unsorted = (states.data?.pages ?? []).filter((p) => p.state !== "extracted" && p.state !== "checked");
 
   if (!choice.data) return choice.error ? <Navigate to={`/cases/${caseId}/read`} replace /> : <Loading />;
   if (!on) return <Navigate to={`/cases/${caseId}/read`} replace />;
@@ -602,20 +600,8 @@ export function Piles() {
       )}
       {!notice && startMessage && <Notice tone={startMessage.tone}>{startMessage.text}</Notice>}
       {!notice && <p className="rd-piles__lead">{w("piles.lead")}</p>}
-      {unsorted.length > 0 && (
-        <section className="rd-unsorted" aria-labelledby="rd-unsorted">
-          <h2 id="rd-unsorted">{w("state.unsorted")}</h2>
-          <ul>
-            {unsorted.map((p) => (
-              <li key={p.page_no}>
-                <Link className="av-text-link" to={`/cases/${caseId}/read/${p.page_no}`}>
-                  {w("state.unsorted_page", { page: p.page_no })}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      {/* The server says which pages the sorting has not finished with, so that none is out of reach (ADR 0050). */}
+      <Unsorted caseId={caseId} pages={states.data?.unsorted_pages ?? []} />
       <Unticked caseId={caseId} words={data.unticked_for_you ?? 0 /* left out by the server when there are none */} />
       {notice ? (
         <>

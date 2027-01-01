@@ -6018,11 +6018,6 @@ export interface components {
             /** Deletion Job Ids */
             deletion_job_ids: string[];
         };
-        /** AcknowledgeIn */
-        AcknowledgeIn: {
-            /** Result Hash */
-            result_hash: string;
-        };
         /** Acknowledged */
         Acknowledged: {
             /** Acknowledged */
@@ -8147,11 +8142,11 @@ export interface components {
             /** Document */
             document: string;
         };
-        /** Done */
-        Done: {
-            /** New Information */
-            new_information: boolean;
-        };
+        /**
+         * Done
+         * @description Recorded. The page's review says what is still open.
+         */
+        Done: Record<string, never>;
         /** Download */
         Download: {
             /**
@@ -8212,13 +8207,18 @@ export interface components {
         };
         /**
          * DuplicateOut
-         * @description The other fact of a possible pair. Both are null while its page is unread (rule 3).
+         * @description The other fact of a possible pair. All null while its page is unread (rule 3).
          */
         DuplicateOut: {
             /** Fact Id */
             fact_id: string | null;
             /** Page No */
             page_no: number | null;
+            /**
+             * Result Version
+             * @description Send it back: 409 when the fact has changed.
+             */
+            result_version?: number | null;
         };
         /** DuplicatePage */
         DuplicatePage: {
@@ -12873,6 +12873,11 @@ export interface components {
              * @default 0
              */
             total: number;
+            /**
+             * Unsorted Pages
+             * @description Pages the sorting has not finished with; absent where nothing is to be sorted.
+             */
+            unsorted_pages?: number[] | null;
         };
         /** ReadingStatePage */
         ReadingStatePage: {
@@ -12939,6 +12944,11 @@ export interface components {
         };
         /** RegionOut */
         RegionOut: {
+            /**
+             * Checked By You
+             * @description You recorded your own look at this part of the picture.
+             */
+            checked_by_you?: boolean | null;
             /** Disposition */
             disposition: ("fact_extracted" | "no_fact" | "illegible" | "duplicate_or_struck" | "unresolved_disclosed") | null;
             /**
@@ -13255,6 +13265,8 @@ export interface components {
             item: "incomplete" | "conflict" | "possible_duplicate";
             /** Other Fact Id */
             other_fact_id?: string | null;
+            /** Other Result Version */
+            other_result_version?: number | null;
             /** Result Hash */
             result_hash: string;
             /** Word Ids */
@@ -13610,6 +13622,11 @@ export interface components {
             key: string;
             /** Version */
             version: number;
+        };
+        /** Seen */
+        Seen: {
+            /** Result Hash */
+            result_hash: string;
         };
         /** SeenIn */
         SeenIn: {
@@ -23503,7 +23520,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AcknowledgeIn"];
+                "application/json": components["schemas"]["Seen"];
             };
         };
         responses: {

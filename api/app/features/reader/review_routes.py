@@ -12,11 +12,12 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from typing import Annotated, Any
+from typing import Annotated, Any, NamedTuple
 
 from fastapi import Depends, Request
 
 from app.core import audit
+from app.core.ai import provenance
 from app.core.auth.access import CaseAccess, require_case_access
 from app.core.config import pipeline_progressive_ready
 from app.core.contracts import page_reviews as reviews
@@ -25,11 +26,12 @@ from app.core.contracts.document_words import apply_corrections
 from app.core.contracts.reading import blind_read
 from app.core.errors import ApiError
 from app.core.http import CurrentScope, DbConn, release_connection
+from app.core.packs import PackLibrary
 from app.core.storage import CaseFileStorage, StorageError
+from app.features.reader import fields as fact_fields
 from app.features.reader import repo, review_repo
 from app.features.reader import router as reader
 from app.features.reader.review_schemas import (
-    AcknowledgeIn,
     ConflictOut,
     DispositionIn,
     Done,
@@ -42,6 +44,7 @@ from app.features.reader.review_schemas import (
     ReadingStatePage,
     RegionOut,
     ResolveIn,
+    Seen,
 )
 
 router = reader.router
@@ -51,6 +54,7 @@ Settle = Annotated[CaseAccess, Depends(require_case_access("fact.verify"))]
 Look = Annotated[CaseAccess, Depends(require_case_access("page.read"))]
 
 _DONE_STATES = ("extracted", "checked", "failed")
+_CHECKED = ("verified", "edited")
 
 
 def _on() -> None:
@@ -92,21 +96,23 @@ def new_information(review: reviews.PageReview | None) -> bool:
     return review is not None and bool(review.late_facts or review.acknowledgement_current is False)
 
 
-@router.get("/reading-state", response_model=ReadingState)
+@router.get("/reading-state", response_model=ReadingState, response_model_exclude_none=True)
 async def reading_state(case_id: uuid.UUID, access: View, conn: DbConn, scope: CurrentScope) -> ReadingState:
     if not pipeline_progressive_ready():
         return ReadingState(enabled=False)
     pages = await page_states.page_states(conn, case_id)
     with_facts, processing, mine = await review_repo.counts(conn, case_id, scope.person_id)
     processed = sum(1 for p in pages if p.state in _DONE_STATES)
-    finished = all(p.state in ("checked", "failed") for p in pages)
+    # Only the case says processing is over (ADR 0050 section 4); a case never processed this way has nothing to wait
+    # for. The pages cut so far being finished says nothing about those still to come.
+    complete = processing in (None, "ready")
     return ReadingState(
         enabled=True,
         total=len(pages),
         processed=processed,
         pages_with_facts=with_facts,
-        # A case never processed this way has no state to wait for.
-        complete=processing in (None, "ready") or finished,
+        complete=complete,
+        unsorted_pages=await review_repo.unsorted_pages(conn, case_id, pages, complete),
         pages=[ReadingStatePage(page_no=p.page_no, state=p.state, checked_by_you=p.page_no in mine) for p in pages],
     )
 
@@ -119,16 +125,25 @@ async def page_review(case_id: uuid.UUID, page_no: int, access: View, conn: DbCo
     items = []
     for fact_id, needs, first, others in await review_repo.open_facts(conn, case_id, page_id):
         duplicates = []
+        settled = await review_repo.answered(conn, case_id, fact_id) if "conflict" in needs else {}
         if "possible_duplicate" in needs:
             for other, number in await review_repo.open_pairs(conn, case_id, fact_id):
                 seen = await repo.has_read(conn, case_id, number, scope.person_id)
-                duplicates.append(DuplicateOut(fact_id=other if seen else None, page_no=number if seen else None))
+                duplicates.append(
+                    DuplicateOut(
+                        fact_id=other if seen else None,
+                        page_no=number if seen else None,
+                        result_version=await review_repo.result_version(conn, other) if seen else None,
+                    )
+                )
         items.append(
             OpenItem(
                 fact_id=fact_id,
                 needs=[n for n in needs if n != "late"],
                 conflicts=[
-                    ConflictOut(field=k, first_word_ids=first.get(k, []), other_word_ids=v) for k, v in others.items()
+                    ConflictOut(field=k, first_word_ids=first.get(k, []), other_word_ids=v)
+                    for k, v in others.items()
+                    if k not in settled
                 ]
                 if "conflict" in needs
                 else [],
@@ -136,25 +151,34 @@ async def page_review(case_id: uuid.UUID, page_no: int, access: View, conn: DbCo
             )
         )
     dispositions = {d.region_id: d.disposition for d in review.region_dispositions} if review else {}
+    own_eyes = review.own_eyes if review else []
+    looked_at = {o.region_id for o in own_eyes if o.person_id == scope.person_id}
     return PageReviewOut(
         result_hash=await reviews.page_result_hash(conn, case_id, page_id),
         new_information=new_information(review),
         late_facts=review.late_facts if review else [],
         items=items,
         regions=[
-            RegionOut(id=r.id, word_ids=r.word_ids, reason=r.reason, disposition=dispositions.get(r.id))
+            RegionOut(
+                id=r.id,
+                word_ids=r.word_ids,
+                reason=r.reason,
+                disposition=dispositions.get(r.id),
+                checked_by_you=r.id in looked_at,
+            )
             for r in await page_states.page_regions(conn, page_id)
         ],
-        own_eyes=[
-            OwnEyesOut(**o.model_dump(include=set(OwnEyesOut.model_fields)))
-            for o in (review.own_eyes if review else [])
-        ],
+        own_eyes=[_own_eyes_out(o) for o in own_eyes],
     )
+
+
+def _own_eyes_out(check: reviews.OwnEyesCheck) -> OwnEyesOut:
+    return OwnEyesOut.model_validate(check.model_dump(include=set(OwnEyesOut.model_fields)))
 
 
 @router.post("/pages/{page_no}/late-facts/acknowledge", response_model=Done)
 async def acknowledge_late_facts(
-    case_id: uuid.UUID, page_no: int, body: AcknowledgeIn, access: Settle, conn: DbConn, scope: CurrentScope
+    case_id: uuid.UUID, page_no: int, body: Seen, access: Settle, conn: DbConn, scope: CurrentScope
 ) -> Done:
     _on()
     page_id, _ = await _read_page(conn, case_id, page_no, scope.person_id)
@@ -171,7 +195,7 @@ async def acknowledge_late_facts(
         await page_states.resolve_fact(conn, fact_id, "late")
     await page_states.record_revision(conn, case_id)
     await audit.record(conn, action="page.new_facts_acknowledged", target=f"page:{page_id}", case_id=case_id)
-    return Done(new_information=False)
+    return Done()
 
 
 @router.post("/facts/{fact_id}/resolve", response_model=Done)
@@ -209,43 +233,17 @@ async def resolve(
     open_item = {r[0]: r for r in await review_repo.open_facts(conn, case_id, page_id)}.get(fact_id)
     if before is None or open_item is None or body.item not in open_item[1]:
         raise _changed()
-    _, _, first, others = open_item
-    allowed = {
-        "conflict": ("keep_first", "keep_other"),
-        "possible_duplicate": ("both_stand", "same_record"),
-        "incomplete": ("complete_as_is",),
-    }[body.item]
-    if body.choice not in allowed or (body.item == "conflict") != (body.field is not None):
-        raise ApiError("invalid", "Choose one of the answers offered.", 422)
+    _, needs, first, others = open_item
 
     if body.item == "conflict":
-        field = str(body.field)
-        if field not in others:
-            raise _changed()
-        chosen = first.get(field, [])
-        if body.choice == "keep_other":
-            if body.word_ids not in others[field]:
-                raise ApiError("invalid", "Choose one of the readings shown.", 422)
-            chosen = body.word_ids
-            await _take(request, conn, case_id, before, field, chosen, first.get(field, []), scope.person_id)
-        await review_repo.add_resolution(
-            conn, case_id, scope.person_id, revision, fact_id, body.item, field, body.choice, chosen
-        )
-        settled = await _fields_settled(conn, case_id, fact_id, set(others))
-        if settled:
-            await page_states.resolve_fact(conn, fact_id, "conflict")
+        await _answer_conflict(request, conn, case_id, body, before, needs, first, others, scope.person_id, revision)
     else:
+        if body.other_fact_id in pairs:
+            if await review_repo.result_version(conn, body.other_fact_id) != body.other_result_version:
+                raise _changed()
         for one in ids:
             await review_repo.add_resolution(
-                conn,
-                case_id,
-                scope.person_id,
-                revision,
-                one,
-                body.item,
-                None,
-                body.choice,
-                [],
+                conn, case_id, scope.person_id, revision, one, body.item, None, body.choice, []
             )
         if body.item == "possible_duplicate" and body.other_fact_id in pairs:
             await review_repo.close_pair(conn, case_id, fact_id, body.other_fact_id)
@@ -254,65 +252,132 @@ async def resolve(
                 await page_states.resolve_fact(conn, one, body.item)
     await page_states.record_revision(conn, case_id)
     await audit.record(conn, action="fact.item_settled", target=f"fact:{fact_id}", case_id=case_id)
-    return Done(new_information=new_information(await _review(conn, case_id, page_id)))
+    return Done()
 
 
-async def _fields_settled(conn: DbConn, case_id: uuid.UUID, fact_id: uuid.UUID, fields: set[str]) -> bool:
-    cur = await conn.execute(
-        "select r.field from app.fact_resolutions r join app.facts f on f.id = r.fact_id"
-        " where r.case_id = %s and r.fact_id = %s and r.item = 'conflict' and r.result_version = f.result_version",
-        (case_id, fact_id),
+async def _answer_conflict(
+    request: Request,
+    conn: DbConn,
+    case_id: uuid.UUID,
+    body: ResolveIn,
+    before: dict[str, Any],
+    needs: list[str],
+    first: dict[str, list[str]],
+    others: dict[str, list[list[str]]],
+    person_id: uuid.UUID,
+    revision: int,
+) -> None:
+    """One field's answer is its event and nothing else. With the last one, the note is cleared and every other
+    reading kept goes into the fact in one change, so the database never sees a checked fact change while a note is
+    open. Anything that would stop that change is refused before the answer is recorded."""
+    field, fact_id = str(body.field), before["id"]
+    answers = await review_repo.answered(conn, case_id, fact_id)
+    if field not in others or field in answers:
+        raise _changed()
+    chosen = first.get(field, [])
+    kept = {f: words for f, (choice, words) in answers.items() if choice == "keep_other"}
+    if body.choice == "keep_other":
+        if body.word_ids not in others[field]:
+            raise ApiError("invalid", "Choose one of the readings shown.", 422)
+        chosen = kept[field] = body.word_ids
+    last = set(others) <= {*answers, field}
+    if last and before["status"] in _CHECKED and set(needs) - {"conflict"}:
+        raise ApiError("other_note_first", "Deal with the other note on this finding first, then choose again.", 409)
+    swapped = None
+    if kept and (last or body.choice == "keep_other"):
+        swapped = await _swapped(request, conn, case_id, before, first, kept)
+    await review_repo.add_resolution(
+        conn, case_id, person_id, revision, fact_id, "conflict", field, body.choice, chosen
     )
-    return fields <= {r[0] for r in await cur.fetchall()}
+    if not last:
+        return
+    await page_states.resolve_fact(conn, fact_id, "conflict")
+    if swapped is not None:
+        await _take(request, conn, case_id, fact_id, swapped, person_id)
 
 
-async def _take(
+class _Swapped(NamedTuple):
+    value: str
+    fields: dict[str, Any]
+    word_ids: list[str]
+
+
+async def _swapped(
     request: Request,
     conn: DbConn,
     case_id: uuid.UUID,
     before: dict[str, Any],
-    field: str,
-    chosen: list[str],
-    first: list[str],
-    person_id: uuid.UUID,
-) -> None:
-    """The expert kept the other reading: the fact takes what those words say, built here from the page's words,
-    under the same checks as a change typed by hand (rule 2). A checked fact becomes `edited`, with its log row."""
+    first: dict[str, list[str]],
+    kept: dict[str, list[str]],
+) -> _Swapped:
+    """The fact with the other readings in place of the first ones: its text and its fields both built here from the
+    page's words (rule 2), as the pipeline builds them. 409 for a fact in a served report (rule 8); 422
+    `cannot_swap` where the two cannot be made to agree."""
     if await served.cited_in_served(conn, case_id, before["id"]):
-        raise reader._served()  # rule 8, as a change typed by hand
-    crypto = reader._crypto(request)
-    words, corrections = await repo.page_reading(conn, crypto, case_id, before["page_id"])
-    read_now = apply_corrections(words, corrections, cited=chosen)
-    said = " ".join(read_now[w] for w in words if w in chosen and read_now.get(w))
-    value, fields, new_value = before["value"], dict(before["fields"]), None
-    if field == "value":
-        new_value = value = said
-    elif field in fields:
-        was = fields[field]
+        raise reader._served()
+    words, corrections = await repo.page_reading(conn, reader._crypto(request), case_id, before["page_id"])
+
+    def said(ids: list[str]) -> str:
+        read_now = apply_corrections(words, corrections, cited=ids)
+        return " ".join(read_now[w] for w in words if w in ids and read_now.get(w))
+
+    # A value that is not the text of its words (typed by the expert) cannot be rebuilt from them.
+    if before["value"] and provenance.atoms(before["value"]) != provenance.atoms(said(before["word_ids"])):
+        raise _cannot_swap()
+    staying = {w for name, ids in first.items() if name not in kept for w in ids}
+    dropped: set[str] = set()
+    for name in kept:
+        removed = set(first.get(name, [])) - staying
+        if not removed:
+            raise _cannot_swap()  # its words also show another part, which is not changing
+        dropped |= removed
+    cited = (set(before["word_ids"]) - dropped) | {w for ids in kept.values() for w in ids}
+    word_ids = [w for w in words if w in cited]
+
+    codes = await repo.case_codes(conn, case_id)
+    if codes is None:
+        raise reader._fact_not_found()
+    library: PackLibrary = request.app.state.packs
+    types = fact_fields.kinds(library.for_case(codes).fact_kinds()).get(before["kind"])
+    fields = dict(before["fields"])
+    for name, ids in kept.items():
+        if name not in fields:
+            if name != "value":
+                raise _cannot_swap()
+            continue
+        was, text = fields[name], said(ids)
+        if isinstance(was, bool) or (types or {}).get(name) == "date":
+            raise _cannot_swap()
         try:
-            fields[field] = type(was)(said) if isinstance(was, int | float) and not isinstance(was, bool) else said
+            fields[name] = type(was)(text) if isinstance(was, int | float) else text
         except ValueError:
             raise _cannot_swap() from None
-        await reader._check_fields(request, conn, case_id, before["kind"], fields)
-    else:
+    if not fact_fields.fits(types, fields):
         raise _cannot_swap()
-    dropped = set(first) if field == "value" else set()
-    word_ids = [w for w in before["word_ids"] if w not in dropped and w not in chosen] + chosen
-    if value:
-        await reader._shows(request, conn, case_id, before["page_id"], value, word_ids)
-    checked = before["status"] in ("verified", "edited")
+    return _Swapped(said(word_ids), fields, word_ids)
+
+
+async def _take(
+    request: Request, conn: DbConn, case_id: uuid.UUID, fact_id: uuid.UUID, new: _Swapped, person_id: uuid.UUID
+) -> None:
+    """A checked fact becomes `edited`, with its log row, as for a change typed by hand."""
+    crypto = reader._crypto(request)
+    before = await repo.fact(conn, case_id, fact_id, crypto)  # as it is with the note cleared
+    if before is None:
+        raise _changed()
+    checked = before["status"] in _CHECKED
     after = await repo.change_fact(
         conn,
-        before["id"],
+        fact_id,
         before["version"],
         case_id=case_id,
         crypto=crypto,
         status="edited" if checked else before["status"],
-        new_value=new_value,
-        word_ids=word_ids,
+        new_value=new.value,
+        word_ids=new.word_ids,
         page_id=before["page_id"],
-        bbox=await repo.word_box(conn, before["page_id"], word_ids),
-        fields=fields,
+        bbox=await repo.word_box(conn, before["page_id"], new.word_ids),
+        fields=new.fields,
         event_date=before["event_date"],
     )
     if after is None:
@@ -349,7 +414,7 @@ async def settle_region(
         )
         await page_states.record_revision(conn, case_id)
         await audit.record(conn, action="page.region_settled", target=f"page:{page_id}", case_id=case_id)
-    return Done(new_information=new_information(await _review(conn, case_id, page_id)))
+    return Done()
 
 
 @router.post("/pages/{page_no}/own-eyes", response_model=OwnEyesOut)
@@ -389,6 +454,12 @@ async def record_own_eyes(
         regions = body.region_ids + ([body.region_id] if body.region_id else [])
         if not await review_repo.in_page(fresh, page_id, case_id, body.fact_ids, list(set(regions))):
             raise ApiError("invalid", "That is not on this page.", 422)
+        for one in set(regions):
+            if not await review_repo.region(fresh, page_id, one):
+                raise _changed()  # the part has been replaced, as for settling it
+        now = await review_repo.page(fresh, case_id, page_no)
+        if now is None or now[1] != path:
+            raise _changed()  # the picture that was hashed is no longer the page's
         limitation = (body.limitation or "").strip()
         sealed = (
             await crypto.encrypt(fresh, case_id, limitation.encode(), purpose=reviews.limitation_purpose(check_id))
@@ -414,19 +485,14 @@ async def record_own_eyes(
         await audit.record(fresh, action="page.checked_by_eye", target=f"page:{page_id}", case_id=case_id)
         review = await _review(fresh, case_id, page_id)
     assert review is not None  # noqa: S101 (the row just written)
-    done = next(o for o in review.own_eyes if o.id == check_id)
-    return OwnEyesOut(**done.model_dump(include=set(OwnEyesOut.model_fields)))
+    return _own_eyes_out(next(o for o in review.own_eyes if o.id == check_id))
 
 
-async def before_check(conn: DbConn, case_id: uuid.UUID, fact_id: uuid.UUID) -> None:
+async def before_check(conn: DbConn, case_id: uuid.UUID, fact_id: uuid.UUID, page_id: uuid.UUID) -> None:
     """A fact that was acknowledged cannot be checked once the page changed again, until it is acknowledged again."""
     if not pipeline_progressive_ready():
         return
-    cur = await conn.execute("select page_id from app.facts where id = %s and case_id = %s", (fact_id, case_id))
-    row = await cur.fetchone()
-    if row is None:
-        return
-    review = await _review(conn, case_id, row[0])
+    review = await _review(conn, case_id, page_id)
     if review and review.acknowledgement_current is False and fact_id in review.acknowledged_facts:
         raise ApiError(
             "new_information",
