@@ -336,7 +336,7 @@ def test_overlapping_action_terms_give_one_candidate() -> None:
 def test_common_date_forms_are_candidates() -> None:
     for line in ("seen 3rd April 2024", "seen April 2024", "seen 3 Apr 24"):
         assert "date" in classes(run(*page(line))), line
-    for line in ("seen in 2024", "took 3 of 24"):
+    for line in ("seen in 2024", "took 3 of 24", "wait 5 min 30", "the year 2024"):
         assert "date" not in classes(run(*page(line))), line
 
 
