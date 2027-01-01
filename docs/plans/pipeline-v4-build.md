@@ -37,7 +37,7 @@ Statuses: not started, running, in review, merged, blocked.
 | P1b recall sweep | `slice/a-recall-sweep` | pipeline-owner | P1e's slot names | merged into build/pipeline-v4 (PR 488) |
 | P1c merge, never replace | `slice/a-merge-rules` | pipeline-owner | P1e's slot names | merged into build/pipeline-v4 (PR 486) |
 | P1d lane router | `slice/a-lane-router` | pipeline-owner, foundation-owner for config | P1e's slot names | merged into build/pipeline-v4 (PR 487) |
-| P1g lane calls in the AI kit | `slice/0-lane-calls` | foundation-owner | P1d | running |
+| P1g lane calls in the AI kit | `slice/0-lane-calls` | foundation-owner | P1d | merged #492 |
 | P1f wiring | `slice/a-lane-wiring` | pipeline-owner, foundation-owner for named files | P1a to P1e, P2s | running |
 | P1h the paid run's command | `slice/0-lane-run` | foundation-owner | P1f, P1g | not started |
 | P2s storage and page-state contract | `slice/a-page-state-contract` | pipeline-owner, foundation-owner for named files | none | findings being fixed (adds migration 0175) |
