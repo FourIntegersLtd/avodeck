@@ -22,7 +22,14 @@ from typing import Any
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import BotoCoreError, ClientError, ConnectionClosedError, ReadTimeoutError
+from botocore.exceptions import (
+    BotoCoreError,
+    ClientError,
+    ConnectTimeoutError,
+    EndpointConnectionError,
+    NoCredentialsError,
+    ProxyConnectionError,
+)
 
 from app.core import metrics
 from app.core.ai.bedrock import (
@@ -58,6 +65,8 @@ _BUSY = frozenset(
         "TooManyRequestsException",
     }
 )
+# The call never reached the service, so it cost nothing.
+_NEVER_SENT = (ConnectTimeoutError, EndpointConnectionError, ProxyConnectionError, NoCredentialsError)
 _GONE = frozenset({"ResourceNotFoundException", "AccessDeniedException"})
 # The only codes ever logged or raised: the service's own fixed names. Anything else (a body that echoes the
 # input put in the code field) becomes "unknown" (AUDIT-14 M12).
@@ -139,7 +148,7 @@ class LiveBedrock:
         except BotoCoreError as exc:  # timeouts, dropped connections
             logger.warning("model service unreachable: %s (task %s)", type(exc).__name__, request.task_id)
             failure = ServiceBusy()
-            failure.timed_out = isinstance(exc, ReadTimeoutError | ConnectionClosedError)  # sent, maybe run
+            failure.timed_out = not isinstance(exc, _NEVER_SENT)  # else it may have run
         if failure is not None:
             # Raised here, outside the handler, so the provider's exception (and the body it echoes) is not kept
             # on `__context__` (AUDIT-14 M13).
@@ -197,7 +206,8 @@ def _params(request: ModelRequest) -> dict[str, Any]:
         system = f"{system}\n\n{answer_rule(TOOL_NAME)}"
         extra = {"thinking": {"type": "adaptive"}, "output_config": {"effort": request.thinking}}
     else:
-        inference["temperature"] = request.temperature
+        if request.temperature is not None:
+            inference["temperature"] = request.temperature
         # Sonnet 5 thinks unless told not to, and thinking is billed as output (10x against the token quota).
         extra = {"thinking": {"type": "disabled"}}
     return {

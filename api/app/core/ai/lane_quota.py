@@ -25,7 +25,8 @@ POLL_SECONDS = 1.0
 
 
 # Token estimate before a call: UTF-8 bytes a token (low on purpose, so the estimate is high), and picture pixels
-# a token (the providers' own rule of thumb). The call settles at the true count.
+# a token (the providers' own rule of thumb). The call settles at the true count. Neither figure is proven on these
+# models: compare estimates with settled counts on the first live run.
 BYTES_PER_TOKEN = 3
 PIXELS_PER_TOKEN = 750
 
@@ -198,5 +199,5 @@ class LaneQuota:
         return reservation.tokens
 
     def release(self, reservation: Reservation) -> None:
-        """Give the tokens back after a timeout or failure. The request still counts towards RPM and burst."""
+        """Give the tokens back after a failure that ran nothing. The request still counts towards RPM and burst."""
         self._close(reservation)

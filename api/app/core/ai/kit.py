@@ -6,7 +6,7 @@
    without access to the case, before anything is sent.
 3. `pii.strip` removes identifiers (rule 7).
 4. The model gets the task's system prompt, the pack's prompt context as data, the stripped text
-   and the output schema, at temperature 0.
+   and the output schema, at temperature 0 (a model lane is sent no temperature).
    A task asks a model lane with `model` `lane1`, `lane2` or `lane3` (decision 0049): lane 3 takes a picture
    only, and each lane call reserves its tokens under the lane's shared quota (`lane_slots`) before it is sent,
    so it runs only through `run_detached` or `run_image_detached`.
@@ -55,7 +55,6 @@ from app.core.ai.bedrock import (
 from app.core.ai.cell import check_endpoint, model_for
 from app.core.ai.lane_quota import (
     LANE_ROLES,
-    LaneQuota,
     LaneRequestTooLarge,
     estimate_input_tokens,
     lane_role,
@@ -510,6 +509,7 @@ class AiKit:
             subject=subject,
             image_sha256=masked.sha256 if masked else None,
             image=masked,
+            temperature=None if task.model in LANE_ROLES else 0.0,
             thinking=self._thinking(task),
         )
 
@@ -576,9 +576,6 @@ class AiKit:
             json.dumps(dict(request.schema)),
             image_size=image_size,
         )
-        never = LaneQuota(lane).admit(estimate, request.max_tokens, 0.0)
-        if never.wait_seconds is None:
-            raise LaneRequestTooLarge(number, never.reason or "size")
         async with database.job(case_id) as conn:
             slot_id = await lane_slots.queue(conn, job_id, provider)
         started = time.monotonic()
@@ -587,6 +584,8 @@ class AiKit:
             while True:
                 async with database.job(case_id) as conn:
                     grant = await lane_slots.admit(conn, slot_id, lane, estimate, request.max_tokens)
+                    if not grant.granted and grant.wait_seconds is None:
+                        raise LaneRequestTooLarge(number, grant.reason or "size")
                     if not grant.granted:
                         await conn.execute("update app.jobs set step = 'waiting_for_capacity' where id = %s", (job_id,))
                 if grant.granted:
@@ -597,11 +596,12 @@ class AiKit:
                 await self.sleep(self.slot_poll_seconds)
         except BaseException:
 
-            async def discard() -> None:
+            async def give_up() -> None:
                 async with database.job(case_id) as conn:
                     await lane_slots.discard(conn, slot_id)
+                    await lane_slots.close(conn, slot_id, 0, 0)  # stopped just as it was granted: nothing was sent
 
-            await self._release(discard)
+            await self._release(give_up)
             raise
         logger.log(
             logging.INFO if waited else logging.DEBUG,

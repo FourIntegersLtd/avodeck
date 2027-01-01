@@ -3,7 +3,6 @@
  "tests/guards/test_foundation_ai_cell_allowlist.py": 0.35,
  "tests/guards/test_foundation_ai_failure_modes.py": 0.52,
  "tests/guards/test_foundation_ai_kit.py": 0.59,
- "tests/guards/test_foundation_ai_overflow_models.py": 1.65,
  "tests/guards/test_foundation_ai_person_budget.py": 0.26,
  "tests/guards/test_foundation_ai_strict_tool.py": 0.39,
  "tests/guards/test_foundation_ai_usage_hook.py": 0.05,

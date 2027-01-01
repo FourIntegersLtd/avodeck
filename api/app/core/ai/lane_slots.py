@@ -12,7 +12,6 @@ from datetime import datetime
 
 from psycopg import AsyncConnection
 
-from app.core.ai.lane_quota import lane_role
 from app.core.config import LaneConfig
 
 
@@ -47,7 +46,6 @@ async def admit(
     now: datetime | None = None,
 ) -> Grant:
     """One poll. The lane's lock is held to the end of the transaction, so commit straight after."""
-    assert lane_role(lane.lane)
     cur = await conn.execute(
         "select granted, wait_seconds, reason from app.ai_lane_admit("
         "%s, %s, %s, %s::int, %s::int, %s::bigint, %s::int, %s::int, %s::int, %s::int, %s::int, %s::timestamptz)",

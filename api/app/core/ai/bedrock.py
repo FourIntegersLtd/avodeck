@@ -35,7 +35,7 @@ class ModelRequest:
     context: Mapping[str, Any] = field(repr=False)
     text: str = field(repr=False)
     schema: Mapping[str, Any] = field(repr=False)
-    temperature: float = 0.0
+    temperature: float | None = 0.0  # None: not sent, as for a lane (Haiku 5.5 refuses any value but 1)
     max_tokens: int = 4096
     task_id: str | None = None
     subject: str | None = None
