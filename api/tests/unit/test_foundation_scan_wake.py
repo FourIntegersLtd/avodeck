@@ -109,3 +109,22 @@ async def test_the_wake_log_line_has_only_an_outcome_and_milliseconds(caplog: py
     lines = [r for r in caplog.records if r.name == "app.core.scan" and "wake" in r.getMessage()]
     assert len(lines) == 1
     assert re.fullmatch(r"scanner wake: (ready|unavailable|cancelled) in \d+ ms", lines[0].getMessage())
+
+
+def test_worker_sandbox_settings_override_the_shared_ones_for_the_worker_only() -> None:
+    env = {
+        "SANDBOX_POOL_SIZE": "2",
+        "SANDBOX_LAZY": "1",
+        "SANDBOX_IDLE_SECONDS": "30",
+        "WORKER_SANDBOX_POOL_SIZE": "4",
+        "WORKER_SANDBOX_LAZY": "0",
+        "WORKER_SANDBOX_IDLE_SECONDS": "0",
+    }
+    api, worker = sandbox_settings(env), worker_sandbox_settings(env)
+    assert (api.pool_size, api.lazy, api.idle_seconds) == (2, True, 30.0)
+    assert (worker.pool_size, worker.lazy, worker.idle_seconds) == (4, False, 0.0)
+
+
+def test_with_no_worker_settings_both_processes_keep_todays_values() -> None:
+    for env in ({}, {"SANDBOX_POOL_SIZE": "3", "SANDBOX_LAZY": "1", "SANDBOX_IDLE_SECONDS": "9"}):
+        assert worker_sandbox_settings(env) == sandbox_settings(env)
