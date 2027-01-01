@@ -18,7 +18,7 @@ from app.core.contracts import fact_dates, page_states, record_entries
 from app.core.contracts.fact_flags import flag_for_recheck
 from app.core.contracts.fact_values import open_value, seal_value, sealing_ready, value_columns
 from app.core.contracts.focus import READ_FOCUS, SCORE_FOCUS
-from app.core.contracts.page_states import lock_if_progressive
+from app.core.contracts.page_states import FailureReason, PageMove, PageStateName, lock_if_progressive
 from app.core.contracts.pipeline import PROCESS_BUNDLE
 from app.core.contracts.served import cited_in_served_sql
 from app.core.crypto import CaseCrypto, key_provider_from_env
@@ -581,7 +581,13 @@ async def set_image(
 
 async def mark_lost(conn: AsyncConnection, page_id: uuid.UUID) -> None:
     """A page no parser child could cut or draw: listed as unreadable, image still unset so a later run cuts it."""
-    await conn.execute("update app.pages set unreadable = true where id = %s", (page_id,))
+    cur = await conn.execute(
+        "update app.pages set unreadable = true where id = %s returning state, text_source is null", (page_id,)
+    )
+    row = await cur.fetchone()
+    # not drawn: it has no words to be extracted, so it must not look done or still waiting
+    if row is not None and row[1] and row[0] in ("cut", "words_available", "extracted", "checked"):
+        await walk(conn, {page_id: ("failed", "ocr_failed")})
 
 
 _IN_RANGE = (
@@ -3324,3 +3330,168 @@ async def has_unfinished_pages(conn: AsyncConnection, case_id: uuid.UUID) -> boo
     )
     row = await cur.fetchone()
     return bool(row and row[0])
+
+
+# --- page events (progressive.py, ADR 0050) ---------------------------------------------------------------------
+
+CLAIM_LEASE = "15 minutes"  # a claim older than this belongs to a worker that died
+
+
+async def any_page_read(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    cur = await conn.execute(
+        "select exists (select 1 from app.pages where bundle_id = (select bundle_id from app.cases where id = %s)"
+        " and text_source is not null)",
+        (case_id,),
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
+async def pages_with_words_to_extract(conn: AsyncConnection, page_ids: Sequence[uuid.UUID]) -> list[uuid.UUID]:
+    """Those of `page_ids` whose reading of words did not fail."""
+    cur = await conn.execute(
+        "select p.id from app.pages p left join app.page_analysis a on a.page_id = p.id"
+        " where p.id = any(%s) and a.read_failure is null",
+        (list(page_ids),),
+    )
+    return [r[0] for r in await cur.fetchall()]
+
+
+async def claim_pages(conn: AsyncConnection, page_ids: Sequence[uuid.UUID], job_id: uuid.UUID) -> list[uuid.UUID]:
+    """The pages `job_id` may now extract: those nobody else holds. Two claimers cannot both win a page (the second
+    waits for the first's row lock, then sees its claim)."""
+    cur = await conn.execute(
+        "update app.pages set extract_job = %(job)s, extract_claimed_at = now() where id = any(%(ids)s)"
+        " and (extract_job is null or extract_job = %(job)s or extract_claimed_at < now() - %(lease)s::interval)"
+        " returning id",
+        {"job": job_id, "ids": list(page_ids), "lease": CLAIM_LEASE},
+    )
+    return [r[0] for r in await cur.fetchall()]
+
+
+async def release_pages(conn: AsyncConnection, page_ids: Sequence[uuid.UUID], job_id: uuid.UUID) -> None:
+    await conn.execute(
+        "update app.pages set extract_job = null, extract_claimed_at = null where id = any(%s) and extract_job = %s",
+        (list(page_ids), job_id),
+    )
+
+
+async def renew_pages(conn: AsyncConnection, page_ids: Sequence[uuid.UUID], job_id: uuid.UUID) -> None:
+    await conn.execute(
+        "update app.pages set extract_claimed_at = now() where id = any(%s) and extract_job = %s",
+        (list(page_ids), job_id),
+    )
+
+
+async def begin_own_run(conn: AsyncConnection, case_id: uuid.UUID) -> None:
+    """The case's own job answers for its processing state from here: no other case's job finishes it."""
+    await conn.execute(
+        "update app.case_processing set reopened_with_bundle = false, updated_at = now()"
+        " where case_id = %s and reopened_with_bundle",
+        (case_id,),
+    )
+
+
+async def reopen_bundle_siblings(conn: AsyncConnection) -> None:
+    """Every other `ready` case on the job's bundle leaves it: a page it shares is read or extracted again."""
+    await conn.execute("select app.reopen_bundle_siblings()")
+
+
+async def close_bundle_siblings(conn: AsyncConnection) -> None:
+    """The cases `reopen_bundle_siblings` moved are `ready` again. Call once no page of the bundle is waiting."""
+    await conn.execute("select app.close_bundle_siblings()")
+
+
+async def page_event_times(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[int, int]:
+    """Milliseconds from the first file's upload to the first page cut and to the last page checked."""
+    cur = await conn.execute(
+        "with f as (select c.bundle_id, min(d.created_at) as began from app.cases c"
+        "  join app.documents d on d.bundle_id = c.bundle_id where c.id = %s group by c.bundle_id)"
+        " select coalesce(extract(epoch from min(p.created_at) - f.began) * 1000, 0)::bigint,"
+        " coalesce(extract(epoch from max(p.state_changed_at) filter (where p.state = 'checked') - f.began)"
+        "  * 1000, 0)::bigint"
+        " from f join app.pages p on p.bundle_id = f.bundle_id group by f.began",
+        (case_id,),
+    )
+    row = await cur.fetchone()
+    return (int(row[0]), int(row[1])) if row else (0, 0)
+
+
+@dataclass(frozen=True)
+class StreamPage:
+    id: uuid.UUID
+    page_no: int
+    has_words: bool
+    state: str
+    quarantined: bool
+    extracted: bool
+    copy: bool  # set aside as a copy or replaced: it is not sent to a model
+    original_state: str | None  # of the page it follows; None when there is none, or that page is set aside
+    to_compare: bool  # read, and not yet compared with the pages before it
+    failure: str | None  # what an extracted page failed with
+    drawn: bool  # it has its picture
+
+    @property
+    def needs_extraction(self) -> bool:
+        return self.has_words and not self.extracted and not self.copy and not self.quarantined
+
+
+async def stream_pages(conn: AsyncConnection, case_id: uuid.UUID) -> list[StreamPage]:
+    """Every page of the case's bundle in page order."""
+    cur = await conn.execute(
+        "select p.id, p.bundle_page_no, p.text_source is not null, p.state, p.quarantined,"  # noqa: S608
+        " a.extracted_at is not null,"
+        " (not " + NOT_SET_ASIDE + " or " + SHOWN_AS_COPY + "),"
+        " orig.state,"
+        " a.word_count is not null and a.duplicate_checked_at is null and not p.quarantined and " + stored_by() + ","
+        " case when a.read_failure is not null then 'ocr_failed'"
+        "  when a.extraction is null and a.reason = 'invalid_output' then 'extraction_failed' end,"
+        " p.image_path is not null"
+        " from app.pages p left join app.page_analysis a on a.page_id = p.id"
+        " left join app.pages orig on orig.id = coalesce(p.superseded_by_page_id, p.duplicate_of_page_id)"
+        "  and not orig.quarantined"
+        " where p.bundle_id = (select bundle_id from app.cases where id = %s) order by p.bundle_page_no",
+        (str(case_id), case_id),
+    )
+    return [StreamPage(*r) for r in await cur.fetchall()]
+
+
+# the allowed moves (state-machines.md "Page") that lead from each state to each target
+_PATHS: dict[str, dict[str, tuple[PageStateName, ...]]] = {
+    "words_available": {
+        "cut": ("words_available",),
+        "extracted": ("words_available",),
+        "checked": ("words_available",),
+        "failed": ("words_available",),
+    },
+    "checked": {
+        "cut": ("words_available", "extracted", "checked"),
+        "words_available": ("extracted", "checked"),
+        "extracted": ("checked",),
+        "failed": ("words_available", "extracted", "checked"),
+    },
+    "failed": {
+        "cut": ("failed",),
+        "words_available": ("failed",),
+        "extracted": ("failed",),
+        "checked": ("words_available", "failed"),
+    },
+}
+
+
+async def walk(conn: AsyncConnection, targets: Mapping[uuid.UUID, tuple[PageStateName, FailureReason | None]]) -> None:
+    """Take each page to its target state by allowed moves; a page already there is left alone. Worker only."""
+    if not targets:
+        return
+    await page_states.lock_bundle_revisions(conn)
+    cur = await conn.execute("select id, state from app.pages where id = any(%s)", (list(targets),))
+    paths = {page_id: _PATHS[targets[page_id][0]].get(state, ()) for page_id, state in await cur.fetchall()}
+    for step in range(max(map(len, paths.values()), default=0)):
+        await page_states.advance_pages(
+            conn,
+            [
+                PageMove(page_id, path[step], targets[page_id][1] if path[step] == "failed" else None)
+                for page_id, path in paths.items()
+                if len(path) > step
+            ],
+        )

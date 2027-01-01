@@ -24,6 +24,7 @@ from app.core.ai.answers import page_subject
 from app.core.ai.bedrock import ModelRequestRefused
 from app.core.ai.kit import InvalidOutput, OutputTruncated
 from app.core.ai.ocr import OcrWord
+from app.core.config import pipeline_progressive_ready
 from app.core.contracts import page_states
 from app.core.errors import ProcessingPaused
 from app.core.jobs import JobContext
@@ -149,6 +150,16 @@ class _Page:
     def unread(self) -> bool:
         """Its words were never read: nothing is stored that would stand in the way of a later reading."""
         return bool(self.loaded.read_failure) or not (self.loaded.stored or self.empty)
+
+    @property
+    def unanswered(self) -> bool:
+        """It has words, and neither a model's answer nor an earlier stored result accounts for them."""
+        return bool(self.loaded.stored) and not (self.answers or self.empty or self.held)
+
+    @property
+    def failed(self) -> bool:
+        """No reader could account for its words."""
+        return (bool(self.report) or self.unanswered) and not self.answers
 
     @property
     def order(self) -> dict[str, int]:
@@ -790,7 +801,7 @@ class _Run:
     async def write(self, conn: Any, page: _Page) -> None:
         """One page's rows, inside the group's transaction."""
         answered = bool(page.answers)
-        failed = bool(page.report) and not answered
+        failed = page.failed
         stage = FAILED_STAGE if failed else STAGE
         if await repo.has_stage_result(conn, page.page_id, STAGE, STAGE_VERSION):
             await repo.mark_extracted(conn, page.page_id)
@@ -893,6 +904,8 @@ class _Run:
                             changed = await repo.replace_regions(conn, page.page_id, self.regions(page))
                             await page_states.record_region_changes(conn, changed)
                         await self.write(conn, page)
+                        if pipeline_progressive_ready():
+                            await self.finish(conn, page)
                     written.append(page.page_no)
                 except Exception as exc:  # noqa: BLE001 - raised once the other pages are kept
                     error = error or exc
@@ -902,6 +915,12 @@ class _Run:
         if error is not None:
             raise error
         return written
+
+    async def finish(self, conn: Any, page: _Page) -> None:
+        """Lanes and sweep are done and the rows are stored: the page is `checked`, unless no lane could read it."""
+        if page.loaded.read_failure or page.failed:
+            return  # already `failed`
+        await repo.walk(conn, {page.page_id: ("checked", None)})
 
     async def still_read_so(self, conn: Any, page: _Page) -> bool:
         """Whether the page's words are still the ones its answers cite. When it was read again meanwhile, the job that
@@ -931,7 +950,7 @@ class _Run:
             state = states.get(page.page_id)
             if page.loaded.read_failure or state is None:
                 continue  # its reading of words, not its extraction, says where this page is
-            if page.report and not page.answers:
+            if page.failed:
                 if state != "failed":
                     moves.append(page_states.PageMove(page.page_id, "failed", "extraction_failed"))
                 continue
@@ -1200,6 +1219,7 @@ async def extract_by_lanes(
     pack: MergedPack,
     who: Any,
     received: date,
+    quiet: bool = False,  # the caller reports progress (progressive.py)
 ) -> int:
     run = _Run(ctx, services, pack, who, received, scope)
     size = run.size_of(min(run.config.lanes))
@@ -1221,9 +1241,10 @@ async def extract_by_lanes(
                 raise
             finally:
                 usage.log(ctx.job_id, ctx.case_id)
-        await service._report_batch(ctx, scope, done, len(waiting))
+        if not quiet:
+            await service._report_batch(ctx, scope, done, len(waiting))
 
-    if scope is None:
+    if scope is None and not quiet:
         service._start_sort_clock(ctx)
     try:
         with service._database_gate(ctx):
@@ -1238,7 +1259,7 @@ async def extract_by_lanes(
         except Exception as exc:  # noqa: BLE001 - the first error is the one raised; class name only
             logger.warning("linking after a failure failed error=%s", type(exc).__name__)
         raise
-    if scope is None:
+    if scope is None and not quiet:
         await ctx.progress(55, step="sort", step_done=len(waiting), step_total=len(waiting))
     return len(waiting)
 

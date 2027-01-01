@@ -36,7 +36,7 @@ import tempfile
 import time
 import uuid
 import weakref
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
@@ -59,7 +59,10 @@ from app.core.contracts import page_states
 from app.core.contracts.fact_dates import latest_printed_date
 from app.core.contracts.fact_flags import flag_for_recheck
 from app.core.contracts.fact_verifications import log_remaps
-from app.core.contracts.pipeline import PROCESS_BUNDLE, PROCESS_PAGES, transcription_purpose
+from app.core.contracts.page_states import FailureReason
+from app.core.contracts.pipeline import PROCESS_BUNDLE as PROCESS_BUNDLE
+from app.core.contracts.pipeline import PROCESS_PAGES as PROCESS_PAGES
+from app.core.contracts.pipeline import transcription_purpose
 from app.core.contracts.record_entries import RETRY_UNREAD
 from app.core.crypto import CaseCrypto
 from app.core.db import job_checkouts
@@ -776,10 +779,10 @@ def _moved_words(
         earliest: list[tuple[int, int]] = []
         for options in choices:
             after = earliest[-1][1] if earliest else -1
-            here = min((o for o in options if o[0] > after), key=lambda o: o[1], default=None)
-            if here is None:
+            nearest = min((o for o in options if o[0] > after), key=lambda o: o[1], default=None)
+            if nearest is None:
                 return None
-            earliest.append(here)
+            earliest.append(nearest)
         latest: list[tuple[int, int]] = []
         for options in reversed(choices):
             before = latest[-1][0] if latest else len(new)
@@ -885,9 +888,12 @@ def _region(services: PipelineServices) -> str:
     return region
 
 
-async def _read_words(ctx: JobContext, services: PipelineServices, scope: BatchScope | None = None) -> None:
+async def _read_words(
+    ctx: JobContext, services: PipelineServices, scope: BatchScope | None = None, halted: asyncio.Event | None = None
+) -> None:
     """Reads the words of every page without them. A page-batch child passes its `scope`: only its page range is
-    read, every page write goes through the write guard, and the case-wide language pass is left to the parent."""
+    read, every page write goes through the write guard, and the case-wide language pass is left to the parent.
+    Once `halted` is set (page events: extraction stopped), no further page is read."""
     first, last = (None, None) if scope is None else (scope.first_page_no, scope.last_page_no)
     async with ctx.transaction() as conn:
         waiting = await repo.pages_without_words(conn, ctx.case_id, first=first, last=last)
@@ -980,7 +986,8 @@ async def _read_words(ctx: JobContext, services: PipelineServices, scope: BatchS
             ):
                 await services.storage.put(path, blob)  # S3 with no connection held
         async with ctx.transaction() as conn:
-            if before or services.kit is not None and services.kit.settings.lanes.enabled:
+            lanes_on = services.kit is not None and services.kit.settings.lanes.enabled
+            if before or lanes_on or pipeline_progressive_ready():
                 # Lock order: before `store_words` or the settling of facts touches a row.
                 await page_states.lock_bundle_revisions(conn)
             if scope is not None and not await _may_write(conn, scope, page_id):
@@ -1023,13 +1030,19 @@ async def _read_words(ctx: JobContext, services: PipelineServices, scope: BatchS
             await repo.set_language(conn, page_id, language.detect(" ".join(w.text for w in page.words), spoken))
             if before:
                 await _settle(conn, ctx.case_id, page_id, before, page, services.crypto, placed=source != "expert")
-            elif page.words and services.kit is not None and services.kit.settings.lanes.enabled:
+            elif page.words and (lanes_on or pipeline_progressive_ready()):
                 await repo.forget_extraction(conn, [page_id])  # its first words: it has not been extracted yet
+            if pipeline_progressive_ready():
+                await repo.walk(conn, {page_id: ("failed", "ocr_failed") if failure else ("words_available", None)})
+
+    async def read_unless_halted(page_id: uuid.UUID) -> None:
+        if halted is None or not halted.is_set():
+            await read(page_id)
 
     try:
         await bounded(
             waiting,
-            read,
+            read_unless_halted,
             _width(ocr_concurrency(services)),
             _stop(ctx, scope),
             label=lambda page_id: numbers.get(page_id),
@@ -1281,7 +1294,12 @@ def _new_facts(
     return facts
 
 
-async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScope | None = None) -> int:
+async def _extract(
+    ctx: JobContext,
+    services: PipelineServices,
+    scope: BatchScope | None = None,
+    only: Collection[uuid.UUID] | None = None,
+) -> int:
     """Extracts every page waiting for it, in batches of up to `extract.pages_per_call` pages sent to
     the model in one call (one call per batch, not per page, to stay inside the account-wide Bedrock
     on-demand throughput ceiling). Returns how many pages were extracted.
@@ -1297,12 +1315,16 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
     A page-batch child passes its `scope`: only its page range is extracted, pages brought back from quarantine
     were reset by the parent, every page write goes through the write guard, and no progress is reported on the
     child's own row.
+
+    `only` narrows it to pages the caller has claimed (progressive.py), which reports progress itself.
     """
     first, last = (None, None) if scope is None else (scope.first_page_no, scope.last_page_no)
     async with ctx.transaction() as conn:
         if scope is None:
             await repo.reset_undone(conn, ctx.case_id)
         waiting = await repo.pages_to_extract(conn, ctx.case_id, first=first, last=last)
+        if only is not None:
+            waiting = [page for page in waiting if page[0] in only]
         if waiting:
             pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
             who = await services.identity(conn, ctx.case_id)
@@ -1316,7 +1338,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
     if services.kit.settings.lanes.enabled:
         from app.features.pipeline import lane_extract  # it builds on this module
 
-        return await lane_extract.extract_by_lanes(ctx, services, scope, waiting, pack, who, received)
+        return await lane_extract.extract_by_lanes(ctx, services, scope, waiting, pack, who, received, only is not None)
     limits = services.kit.primary_limits  # the first-choice provider's own ceilings
     task = extract.task_for(pack, limits.max_output_tokens)
     bedrock_task = extract.task_for(pack)  # a re-split call goes to Bedrock, whose answer limit is the default
@@ -1534,6 +1556,8 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                         reason = coverage.reason_for(ordered=ordered, struck=struck, kept=kept, entries=entries)
             facts = _new_facts(kept, ordered, struck, lines, polygons, (width, height), pack, who, received)
             async with writes, ctx.transaction() as conn:
+                if pipeline_progressive_ready():
+                    await page_states.lock_bundle_revisions(conn)  # before any row lock
                 if scope is not None and not await _may_write(conn, scope, page_id):
                     return  # the page was set aside meanwhile: write nothing (F64)
                 sealed = None
@@ -1562,6 +1586,13 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                     refusal_codes=refusal_codes,
                     crypto=services.crypto,
                 )
+                if pipeline_progressive_ready():  # checked in the transaction that stores its rows
+                    failure: FailureReason | None = None
+                    if loaded_page.read_failure:
+                        failure = "ocr_failed"
+                    elif stored and output is None:
+                        failure = "extraction_failed"
+                    await repo.walk(conn, {page_id: ("failed" if failure else "checked", failure)})
             done += 1
 
         async def finish_alone(item: tuple[uuid.UUID, int]) -> None:
@@ -1577,20 +1608,26 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         still = [item for item in batch if item[0] not in unanswered]
         await bounded(still, finish_alone, _width(CONCURRENCY))
         usage.log(ctx.job_id, ctx.case_id)
-        await _report_batch(ctx, scope, done, len(waiting))
+        if only is None:
+            await _report_batch(ctx, scope, done, len(waiting))
         if halted is not None:
             raise halted
 
     second_asks = asyncio.Semaphore(_width(_extract_concurrency(ctx, services)))  # shared by every batch
     writes = asyncio.Lock()
-    if scope is None:
+    if scope is None and only is None:
         _start_sort_clock(ctx)
     try:
         with _database_gate(ctx):
             await bounded(batches, heard(one_batch), _width(_extract_concurrency(ctx, services)), _stop(ctx, scope))
     except BatchRunClosed:
         return 0
-    if scope is None:
+    finally:
+        if done and pipeline_progressive_ready():  # one full revision a round; each page's move chains its own
+            async with ctx.transaction() as conn:
+                await page_states.lock_bundle_revisions(conn)
+                await page_states.record_revision(conn, ctx.case_id)
+    if scope is None and only is None:
         await ctx.progress(55, step="sort", step_done=len(waiting), step_total=len(waiting))
     return len(waiting)
 
@@ -1660,6 +1697,13 @@ async def _duplicates(ctx: JobContext, services: PipelineServices) -> None:
         failed = await repo.unhashable_pages(conn, ctx.job_id)  # a resume or retry does not ask again
         unhashed = [p for p in await repo.pages_to_hash(conn, ctx.case_id) if p not in failed]
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
+    await _hash_pages(ctx, services, unhashed)
+    await _compare_copies(ctx, services, pack)
+
+
+async def _hash_pages(ctx: JobContext, services: PipelineServices, unhashed: Sequence[uuid.UUID]) -> None:
+    """The picture and word hashes of each page, from which likely copies are found."""
+    async with ctx.transaction() as conn:
         numbers = await repo.page_numbers_by_id(conn, ctx.case_id)
 
     async def hash_one(page_id: uuid.UUID) -> None:
@@ -1683,6 +1727,13 @@ async def _duplicates(ctx: JobContext, services: PipelineServices) -> None:
     await bounded(
         unhashed, hash_one, _width(STORAGE_CONCURRENCY), _stop(ctx), label=lambda page_id: numbers.get(page_id)
     )
+
+
+async def _compare_copies(
+    ctx: JobContext, services: PipelineServices, pack: Any, these: set[uuid.UUID] | None = None
+) -> None:
+    """Sets aside the pages that copy an earlier one. With `these` (page events), only those pages are decided, each
+    against the pages before it and nothing after, so the decision is the same whatever order pages arrived in."""
     async with ctx.transaction() as conn:
         states = await repo.copy_states(conn, ctx.case_id)
         own = await repo.pages_stored_by(conn, ctx.case_id)  # the only ones whose words this case can open
@@ -1691,9 +1742,14 @@ async def _duplicates(ctx: JobContext, services: PipelineServices) -> None:
         for s in states
         if s.picture is not None and s.words is not None and s.page_id in own
     ]
+    if these is not None:
+        upto = max((s.page_no for s in states if s.page_id in these), default=0)
+        signatures = [s for s in signatures if s.page_no <= upto]
     # Only a page with its hashes can be compared, so only it is marked compared: the rest wait for a later job.
     hashed = {s.page_id for s in signatures}
-    new: set[object] = {s.page_id for s in states if not s.checked and s.page_id in hashed}
+    new: set[object] = {
+        s.page_id for s in states if not s.checked and s.page_id in hashed and (these is None or s.page_id in these)
+    }
     if not new:
         return
     pairs = duplicates.likely_pairs(signatures, new=new)
@@ -1708,12 +1764,20 @@ async def _duplicates(ctx: JobContext, services: PipelineServices) -> None:
         load,  # type: ignore[arg-type]
         _width(DB_CONCURRENCY),
     )
-    common = duplicates.edge_runs(words.values())  # a header or footer is a run that starts or ends several pages
-    same = [
-        (a.page_id, b.page_id)
-        for a, b in pairs
-        if duplicates.same_content(words[a.page_id], words[b.page_id], pack, common)
-    ]
+    # a header or footer is a run that starts or ends several pages; with `these`, of the pages the later one is
+    # like, so that it does not depend on which other pages are decided with it
+    everywhere = duplicates.edge_runs(words.values()) if these is None else None
+    local: dict[object, Any] = {}
+    same = []
+    for a, b in pairs:
+        common = everywhere
+        if common is None:
+            if b.page_id not in local:
+                like = {p.page_id for x, y in pairs if y.page_id == b.page_id for p in (x, y)}
+                local[b.page_id] = duplicates.edge_runs([words[i] for i in like])
+            common = local[b.page_id]
+        if duplicates.same_content(words[a.page_id], words[b.page_id], pack, common):
+            same.append((a.page_id, b.page_id))
     found = duplicates.originals(
         same,
         {s.page_id: s.page_no for s in states},
@@ -2003,6 +2067,11 @@ async def process_bundle(ctx: JobContext) -> None:
         cap_checkouts(ctx, services)  # a run exists: this job is a batch-mode parent
         await _batch_mode(ctx, services)
         return
+    if pipeline_progressive_ready():
+        from app.features.pipeline import progressive  # it builds on this module
+
+        await progressive.process(ctx, services)
+        return
     if not services.batches.enabled:
         await _run_steps(ctx, services, STEPS)
         await _finish(ctx, services)
@@ -2131,6 +2200,20 @@ async def read_page_batch(ctx: JobContext) -> None:
     await _tick(ctx, scope)
 
 
+async def _sort_again(ctx: JobContext, services: PipelineServices) -> None:
+    """Extraction of pages put back in the queue. With progressive readiness the case leaves `ready` first and comes
+    back only once the gaps and missing documents are worked out again."""
+    if not pipeline_progressive_ready():
+        await _sort(ctx, services)
+        return
+    from app.features.pipeline import progressive  # it builds on this module
+
+    await progressive.reopen(ctx)
+    await progressive.sort(ctx, services)
+    await _missing_step(ctx, services)
+    await progressive.close(ctx)
+
+
 async def reprocess_case(ctx: JobContext) -> None:
     """Extracts again every page extracted before the expert opted in (`POST /reprocess`). Words are
     not read again; verified facts never change; new suggestions carry the current model ID."""
@@ -2139,7 +2222,7 @@ async def reprocess_case(ctx: JobContext) -> None:
     async with ctx.transaction() as conn:
         await repo.reset_for_reprocess(conn, ctx.case_id)
     await ctx.progress(40, step="sort")
-    await _sort(ctx, services)
+    await _sort_again(ctx, services)
     await ctx.progress(100, step="sort")
 
 
@@ -2153,7 +2236,7 @@ async def retry_unread_pages(ctx: JobContext) -> None:
     async with ctx.transaction() as conn:
         await repo.reset_unread(conn, ctx.case_id, ctx.job_id)
     await ctx.progress(40, step="sort")
-    await _sort(ctx, services)
+    await _sort_again(ctx, services)
     await ctx.progress(100, step="sort")
     await focus_job.queue_scoring(ctx)  # the entries it added have no pile yet
 
