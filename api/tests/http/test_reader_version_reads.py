@@ -134,7 +134,8 @@ async def test_no_receipt_no_picture(
 async def test_a_page_with_no_version_sends_no_picture(
     client_for: Any, admin: psycopg.Connection, world: dict[str, Any]
 ) -> None:
-    admin.execute("delete from app.page_source_versions where page_id = %s", (world["pages"][1],))
+    for table in ("page_text_versions", "page_source_versions"):
+        admin.execute(f"delete from app.{table} where page_id = %s", (world["pages"][1],))
     got = await (await client_for(world["expert"])).get(url(world, 1, "image"))
     assert got.status_code == 503 and b"synthetic picture" not in got.content
 

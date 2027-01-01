@@ -34,7 +34,7 @@ from app.core.contracts.pipeline import (
 )
 from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.db import Database
-from tests.support.page_versions import read_body
+from tests.support.page_versions import read_body, shown
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -135,6 +135,7 @@ async def test_saving_a_transcription_queues_re_extraction_and_counts_as_read(
 ) -> None:
     client, n = world["client"], UNREADABLE[0]
     page_id = world["pages"][n]
+    shown(admin, world["case"], n, world["expert"])  # the picture it is typed from
     assert (await client.get(url(world, f"pages/{n}/facts"))).status_code == 423
 
     saved = await client.put(url(world, f"pages/{n}/transcription"), json={"text": TEXT, "relevance": "relevant"})

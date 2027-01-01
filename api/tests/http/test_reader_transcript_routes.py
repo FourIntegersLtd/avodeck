@@ -27,6 +27,7 @@ from app.core.db import Database
 from app.core.packs import MergedPack as Pack
 from app.features.reader import transcript, transcript_jobs
 from tests.support.files import build_app
+from tests.support.page_versions import shown, version_page
 from tests.support.seed import Seed
 from tests.support.transcript_world import Spec, add_document, add_page
 
@@ -302,11 +303,16 @@ async def test_a_stranger_gets_404_on_every_transcript_route(client_for: Any, wo
     assert (await client.post(f"{base(world)}/transcript/download")).status_code == 404
 
 
-async def test_seeing_every_entry_reads_the_page_and_unlocks_its_suggestions(
-    client_for: Any, aconn: psycopg.AsyncConnection, world: dict[str, Any]
+@pytest.mark.parametrize("picture_sent", [True, False])
+async def test_seeing_every_entry_reads_the_page_and_unlocks_its_suggestions_when_its_picture_was_seen(
+    client_for: Any, aconn: psycopg.AsyncConnection, admin: psycopg.Connection, world: dict[str, Any], picture_sent: bool
 ) -> None:
+    """Ninth review 3.3: suggestions wait for the picture their words came from, not only for the words."""
     doc = await add_document(aconn, world["case"])
     built = await add_page(aconn, CRYPTO, world["case"], doc, 4, [Spec("zz_session", ("a b",))])
+    version_page(admin, world["case"], built.page_id)
+    if picture_sent:
+        shown(admin, world["case"], 4, world["expert"])
     client = await client_for(world["expert"])
     assert (await client.get(f"{base(world)}/pages/4/facts")).status_code == 423
     resp = await client.post(
@@ -314,7 +320,7 @@ async def test_seeing_every_entry_reads_the_page_and_unlocks_its_suggestions(
     )
     assert resp.status_code == 200, resp.text
     assert resp.json() == {"pages_read": [4]}
-    assert (await client.get(f"{base(world)}/pages/4/facts")).status_code == 200
+    assert (await client.get(f"{base(world)}/pages/4/facts")).status_code == (200 if picture_sent else 423)
 
 
 async def test_seeing_too_little_reads_nothing(

@@ -25,6 +25,7 @@ from app.features.reader import repo
 from app.features.reader.log import ReaderPageReadLog
 from tests.support.contracts import add_fact
 from tests.support.db import scope_for
+from tests.support.page_versions import version_page
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -167,6 +168,8 @@ async def test_a_second_read_keeps_the_first_and_adds_its_dwell(
 async def test_only_the_named_experts_reads_count_for_citing(
     api_db: Database, admin: psycopg.Connection, world: dict[str, Any]
 ) -> None:
+    for n in (1, 2):
+        version_page(admin, world["case"], world["pages"][n], legacy=True)  # these reads name no version
     await read(api_db, world, world["assistant"], 1)
     await read(api_db, world, world["expert"], 2)
     assert [(r[1], r[5]) for r in reads_of(admin, world["case"])] == [
