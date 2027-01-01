@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from app.core.ai.limiter import POLL_SECONDS, TokenLimiter
+from app.core.ai.limiter import POLL_SECONDS, Reservation, TokenLimiter
 from app.core.config import ConfigError, ai_settings
 from tests.support.ai import cell, cell_env
 
@@ -139,7 +139,7 @@ def test_simulation_never_passes_a_quota_and_admits_every_call(seed: int) -> Non
             )
         )
     now = 0.0
-    running: list[tuple[float, _Call, object]] = []
+    running: list[tuple[float, _Call, Reservation]] = []
     admitted: list[float] = []
     charges: list[tuple[float, int]] = []
     for _ in range(100_000):

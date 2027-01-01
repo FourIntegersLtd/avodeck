@@ -156,7 +156,13 @@ def test_thinking_off_is_the_default_and_keeps_todays_recording_key() -> None:
     plain = request(model)
     assert plain.thinking == "off"
     assert set(_request_record(plain)) == {
-        "model_id", "system", "context", "text", "schema", "temperature", "max_tokens",
+        "model_id",
+        "system",
+        "context",
+        "text",
+        "schema",
+        "temperature",
+        "max_tokens",
     }
     assert _request_record(request(model, thinking="low"))["thinking"] == "low"
 
