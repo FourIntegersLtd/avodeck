@@ -1017,6 +1017,38 @@ def priority_level(evidence: Iterable[Evidence], levels: Sequence[Sequence[dict[
     return LEVELS
 
 
+@dataclass(frozen=True)
+class Assessment:
+    """The latest screening answer about one entry in one version: how it went and, when read, the grade, the pack's
+    reason key, the words it rests on (ids only) and the run that gave it. Show none of it before the read (rule 3)."""
+
+    status: str
+    grade: str | None
+    reason_key: str | None
+    word_ids: tuple[str, ...]
+    run_id: uuid.UUID
+
+
+async def term_strengths(conn: AsyncConnection, case_id: uuid.UUID) -> dict[uuid.UUID, str]:
+    """The strength of each of the case's terms, by term id."""
+    cur = await conn.execute("select id, strength from app.focus_terms where case_id = %s", (case_id,))
+    return {row[0]: row[1] for row in await cur.fetchall()}
+
+
+async def entry_assessments(
+    conn: AsyncConnection, case_id: uuid.UUID, version: int | None = None
+) -> dict[uuid.UUID, Assessment]:
+    """The latest screening answer about each entry of `version` (default: the current one). {} when there is none or
+    the caller cannot see the case's content."""
+    cur = await conn.execute(
+        "select distinct on (r.entry_id) r.entry_id, r.status, r.grade, r.reason_key, r.word_ids, r.run_id"
+        " from app.focus_run_results r join app.focus_runs f on f.id = r.run_id"
+        " where r.case_id = %s and f.focus_version_id = %s order by r.entry_id, r.seq desc",
+        (case_id, await _version_id(conn, case_id, version)),
+    )
+    return {r[0]: Assessment(r[1], r[2], r[3], tuple(r[4]), r[5]) for r in await cur.fetchall()}
+
+
 async def entry_priorities(
     conn: AsyncConnection, case_id: uuid.UUID, version: int | None = None
 ) -> dict[uuid.UUID, int]:
@@ -1025,22 +1057,12 @@ async def entry_priorities(
     a caller may show before the page is read; it says nothing of what put the entry there."""
     pack = await _pack_for_case(conn, case_id)
     levels = () if pack is None else pack.focus_priority_levels()
-    version_id = await _version_id(conn, case_id, version)
+    strengths = await term_strengths(conn, case_id)
     evidence: dict[uuid.UUID, list[Evidence]] = {}
-    cur = await conn.execute(
-        "select r.entry_id, r.route, t.strength from app.entry_focus_raises r"
-        " left join app.focus_terms t on t.id = r.term_id and t.case_id = r.case_id"
-        " where r.case_id = %s and r.focus_version_id = %s",
-        (case_id, version_id),
-    )
-    for entry_id, route, strength in await cur.fetchall():
-        evidence.setdefault(entry_id, []).append(Evidence(route=route, strength=strength))
-    cur = await conn.execute(
-        "select distinct on (r.entry_id) r.entry_id, r.grade from app.focus_run_results r"
-        " join app.focus_runs f on f.id = r.run_id"
-        " where r.case_id = %s and f.focus_version_id = %s and r.status = 'read' order by r.entry_id, r.seq desc",
-        (case_id, version_id),
-    )
-    for entry_id, grade in await cur.fetchall():
-        evidence.setdefault(entry_id, []).append(Evidence(grade=grade))
+    for found in await entry_raises(conn, case_id, version):
+        strength = strengths.get(found.term_id) if found.term_id else None
+        evidence.setdefault(found.entry_id, []).append(Evidence(route=found.route, strength=strength))
+    for entry_id, answer in (await entry_assessments(conn, case_id, version)).items():
+        if answer.grade is not None:
+            evidence.setdefault(entry_id, []).append(Evidence(grade=answer.grade))
     return {entry_id: priority_level(found, levels) for entry_id, found in evidence.items()}

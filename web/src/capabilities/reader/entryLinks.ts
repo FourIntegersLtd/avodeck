@@ -14,8 +14,9 @@ export const PAGE_ORDER = { order: "pages" } as const;
  * none of their words found carries the words another search pointed at (sent only once the page was read). */
 export function pageLink(
   caseId: string,
-  entry: { id: string; first_page: number; matched?: Entry["matched"]; raises?: Entry["raises"] },
+  entry: { id: string | null; first_page: number; matched?: Entry["matched"]; raises?: Entry["raises"] },
 ): string {
+  if (entry.id === null) return `/cases/${caseId}/read/${entry.first_page}`; // a page to read with no entry
   const query = new URLSearchParams({ entry: entry.id });
   const ids = foundWords(entry);
   if (ids.length) query.set("match", ids.join(","));
@@ -28,7 +29,7 @@ export function pageLink(
 export const orderLink = (caseId: string, group?: ListKey) => `/cases/${caseId}/read/reading-order${group ? `?group=${group}` : ""}`;
 
 /** The address of one part of the check. */
-export const checkLink = (caseId: string, from: number) => `${orderLink(caseId, "none")}${from > 0 ? `&from=${from}` : ""}`;
+export const checkLink = (caseId: string, from: number) => `${orderLink(caseId, "check")}${from > 0 ? `&from=${from}` : ""}`;
 
 /** Sent with a link from the check to an entry's page, so the page can lead back to that part of the check. */
 export const fromCheck = (from: number) => ({ check: from });

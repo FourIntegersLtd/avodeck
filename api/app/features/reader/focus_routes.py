@@ -1,17 +1,19 @@
 """Slice B routes: focused review (decisions 0039 and 0048), on only when the staff flag `focus_filter` is on and
 the expert's choice for the case is on (`core/contracts/focus.on_for_case`); 404 otherwise.
 
-The piles only order and name what is to be read: nothing is hidden, and reading an entry goes through the same read
-log as "Mark as read", so the blind-read gate on facts (rule 3) is exactly as it was. Why an entry was raised is behind
-the same read: until then its row names the searches and the expert's own words, nothing more. The responses carry ids,
-page numbers and word ids, never page text (rule 6). Added to the reader router.
+The two lists only order what is to be read: nothing is hidden, and reading an entry goes through the same read log as
+"Mark as read", so the blind-read gate on facts (rule 3) is exactly as it was. Until the person asking has read a
+page's current picture, an entry on it says only where it is, which list it is in, its level and that it is unread
+(seventh review C.1); everything else waits for the read. The responses carry ids, page numbers and word ids, never
+page text (rule 6). Added to the reader router.
 """
 
 from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from typing import Annotated, Any
+from dataclasses import dataclass
+from typing import Annotated, Any, Literal
 
 from fastapi import Depends, Query, Request
 from psycopg.errors import CheckViolation
@@ -19,20 +21,26 @@ from psycopg.errors import CheckViolation
 from app.core.auth.access import CaseAccess, require_case_access
 from app.core.contracts.focus import (
     ROUTES,
+    AcceptedTerm,
+    Assessment,
     EntryBands,
     EntryRaise,
     accepted_terms,
     core_entries,
     current_focus_version,
+    entry_assessments,
     entry_bands,
+    focus_issues,
     require_focus_on,
     route_runs,
     scoring_status,
+    term_strengths,
     unticked_for_you_count,
     version_settings,
 )
 from app.core.contracts.pipeline import EntryPointMissing
 from app.core.contracts.record_entries import checked_date_entries
+from app.core.contracts.review_obligations import PageObligation, ledger_state, page_obligations, sign_off_counts
 from app.core.errors import ApiError
 from app.core.http import CurrentScope, DbConn
 from app.core.packs import MergedPack, PackError, PackLibrary
@@ -43,21 +51,25 @@ from app.features.reader.focus_schemas import (
     ApplyWordsIn,
     EntryReadIn,
     EntryReadOut,
+    EvidenceOut,
     FocusSearchesOut,
     FocusSearchOut,
     FocusSpotCheckOut,
-    FocusTermOut,
+    GradeOut,
+    IssueLinkOut,
     MatchedOut,
     NextEntryOut,
-    Pile,
+    ObligationOut,
     PileEntry,
     PileList,
     RaiseOut,
+    ReadingLeftOut,
+    ReadingList,
     SpotAnswerIn,
     SpotAnswerOut,
     SpotEntry,
 )
-from app.features.reader.reading_order import PlacedEntry, ReadingOrder, entries_moved, reading_order
+from app.features.reader.reading_order import PlacedEntry, entries_moved, reading_order
 from app.features.reader.router import router
 
 View = Annotated[CaseAccess, Depends(require_case_access("case.view_content"))]
@@ -80,45 +92,37 @@ async def list_piles(
     _on: On,
     conn: DbConn,
     scope: CurrentScope,
-    pile: Pile | None = None,
-    core: bool = False,
+    which: Annotated[ReadingList | None, Query(alias="list")] = None,
     entry_id: uuid.UUID | None = None,
     cursor: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> PileList:
-    """One pile in the order it is to be read or, with `core`, the must-read core whatever the pile, in page order with
-    how much of it is read (`reading_order`).
-    With `entry_id`, that entry alone (none when it is not in the list asked for), with the same reasons and locks."""
+    """The entries in the order they are to be read, or one of the two lists (`reading_order`). With `entry_id`, that
+    entry alone (none when it is not in the list asked for), with the same locks. No filter picks entries by why they
+    are listed."""
     order = await reading_order(conn, case_id)
-    terms = [FocusTermOut(id=t.id, term=t.term) for t in await accepted_terms(conn, case_id)]
-    listed = order.in_core() if core else order.in_pile(pile) if pile else order.by_page()
-    if core and pile:
-        listed = [e for e in listed if e.band == pile]
+    listed = order.in_list(which) if which else list(order.entries)
     if entry_id is not None:
         listed = [e for e in listed if e.entry_id == entry_id]
-    shown = listed[cursor : cursor + limit]
-    more = cursor + limit < len(listed)
-    entries = await _pile_entries(request, conn, case_id, scope.person_id, order, shown)
+    entries = await _pile_entries(request, conn, case_id, scope.person_id, listed[cursor : cursor + limit])
     only_when: dict[str, Any] = {}  # left out of the answer when they do not apply
-    if core:
-        all_core = await _entry_rows(conn, case_id, scope.person_id, list(order.core))
-        only_when = {"core_total": len(order.core), "core_read": sum(1 for e in all_core.values() if e["read"])}
     if unticked := await unticked_for_you_count(conn, case_id):
         only_when["unticked_for_you"] = unticked
     if order.updating:
         only_when["updating"] = True
+    if order.checking:
+        only_when["checking"] = True
     return PileList(
         status=order.status,
         focus_version=order.version,
         counts=order.counts,
-        terms=terms,
         entries=entries,
-        next_cursor=cursor + limit if more else None,
+        next_cursor=cursor + limit if cursor + limit < len(listed) else None,
         **only_when,
     )
 
 
-@router.get("/entries/next", response_model=NextEntryOut)
+@router.get("/entries/next", response_model=NextEntryOut, response_model_exclude_unset=True)
 async def next_entry(
     request: Request,
     case_id: uuid.UUID,
@@ -130,53 +134,158 @@ async def next_entry(
 ) -> NextEntryOut:
     """The first entry the person asking has not read, going on from `after` in the order the lists are sent in."""
     order = await reading_order(conn, case_id)
-    ahead = order.going_on_from(after)
-    rows = await _entry_rows(conn, case_id, scope.person_id, [e.entry_id for e in ahead])
-    unread = next((e for e in ahead if e.entry_id in rows and not rows[e.entry_id]["read"]), None)
-    found = await _pile_entries(request, conn, case_id, scope.person_id, order, [unread]) if unread else []
+    read = await _read_pages(request, conn, case_id, scope.person_id)
+    unread = next((e for e in order.going_on_from(after) if e.page_id not in read), None)
+    found = await _pile_entries(request, conn, case_id, scope.person_id, [unread]) if unread else []
     return NextEntryOut(status=order.status, entry=found[0] if found else None)
 
 
+@router.get("/reading-left", response_model=ReadingLeftOut, response_model_exclude_unset=True)
+async def reading_left(case_id: uuid.UUID, access: View, _on: On, conn: DbConn) -> ReadingLeftOut:
+    """What the named expert has still to read before signing: counts by origin of pages read, and only the numbers of
+    those still open (seventh review C.3)."""
+    counts = await sign_off_counts(conn, case_id)
+    out = ReadingLeftOut(read_by_origin=counts.read_by_origin, open_pages=list(counts.open_pages))
+    if not await ledger_state(conn, case_id):
+        out.checking = True
+    return out
+
+
+async def _read_pages(request: Request, conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID) -> set[uuid.UUID]:
+    """The pages whose current picture the person has read."""
+    return await request.app.state.page_reads.own_read_page_ids(conn, case_id, person_id)
+
+
 async def _pile_entries(
-    request: Request,
-    conn: DbConn,
-    case_id: uuid.UUID,
-    person_id: uuid.UUID,
-    order: ReadingOrder,
-    shown: list[PlacedEntry],
+    request: Request, conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID, shown: list[PlacedEntry]
 ) -> list[PileEntry]:
-    """The entries as they are sent: reasons and word ids only for those the person asking has read (rule 3)."""
-    meta = await _entry_rows(conn, case_id, person_id, [e.entry_id for e in shown])
-    page_nos = await _page_numbers(conn, case_id, {m.page_id for e in shown for m in e.matched})
-    pack = await _case_pack(request, conn, case_id) if any(e.raises for e in shown) else None
+    """The entries as they are sent: where each is, and everything else only for a page the person asking has read
+    (rule 3)."""
+    read = await _read_pages(request, conn, case_id, person_id)
+    open_to = [e for e in shown if e.page_id in read]
+    detail = await _detail(request, conn, case_id, open_to) if open_to else None
     return [
         PileEntry(
             id=e.entry_id,
-            kind=row["kind"],
-            event_date=row["event_date"],
-            date_basis=row["date_basis"],
-            band=e.band,
-            first_page=row["page"],
-            last_page=row["page"],
-            read=row["read"],
-            matched=[
-                MatchedOut(
-                    term_id=m.term_id,
-                    page_no=page_nos[m.page_id],
-                    word_ids=list(m.word_ids) if row["read"] else [],
-                )
-                for m in e.matched
-                if m.page_id in page_nos
-            ],
-            core=e.core_reason is not None,
-            core_reason=e.core_reason,
-            routes=list(dict.fromkeys(r.route for r in e.raises)),
-            locked=not row["read"],
-            raises=_reasons(e.raises, pack, read=row["read"]),
+            first_page=e.page_no,
+            section_position=e.section_position,
+            list="to_read" if e.to_read else "other",
+            sort_order=e.sort_order,
+            read=e.page_id in read,
+            **(detail.of(e) if detail and e.page_id in read else {}),
         )
         for e in shown
-        if (row := meta.get(e.entry_id)) is not None
     ]
+
+
+@dataclass
+class _Detail:
+    """What is looked up once for the entries of read pages, and how each one's part is put together."""
+
+    rows: dict[uuid.UUID, dict[str, Any]]
+    terms: dict[uuid.UUID, AcceptedTerm]
+    strengths: dict[uuid.UUID, str]
+    numbers: dict[uuid.UUID, int]
+    pages: dict[uuid.UUID, int]
+    pack: MergedPack | None
+    obligations: Sequence[PageObligation]
+    answers: dict[uuid.UUID, Assessment]
+
+    def label(self, reason_key: str | None) -> str | None:
+        return self.pack.focus_reason_label(reason_key) if self.pack and reason_key else None
+
+    def of(self, e: PlacedEntry) -> dict[str, Any]:
+        row = self.rows.get(e.entry_id) if e.entry_id else None
+        owed = {
+            (o.origin, o.label_key): ObligationOut(
+                origin=o.origin, label_key=o.label_key, label=self.label(o.label_key)
+            )
+            for o in self.obligations
+            if o.page_id == e.page_id and o.entry_id in (None, e.entry_id)
+        }
+        answer = self.answers.get(e.entry_id) if e.entry_id else None
+        graded = answer if answer and answer.grade else None
+        return {
+            "kind": row["kind"] if row else None,
+            "event_date": row["event_date"] if row else None,
+            "date_basis": row["date_basis"] if row else None,
+            "matched": [
+                MatchedOut(
+                    term_id=m.term_id,
+                    term=self._term(m.term_id),
+                    page_no=self.pages[m.page_id],
+                    word_ids=list(m.word_ids),
+                )
+                for m in e.matched
+                if m.page_id in self.pages
+            ],
+            "raises": _reasons(e.raises, self),
+            "obligations": list(owed.values()),
+            "issues": self._issues(e.raises),
+            "grades": [
+                GradeOut(
+                    issue_id=None,
+                    grade=graded.grade,
+                    reason_key=graded.reason_key,
+                    label=self.label(graded.reason_key),
+                    word_ids=list(graded.word_ids),
+                    run_id=graded.run_id,
+                )
+            ]
+            if graded and graded.grade
+            else [],
+            "processing_state": answer.status if answer else None,
+        }
+
+    def _term(self, term_id: uuid.UUID | None) -> str | None:
+        term = self.terms.get(term_id) if term_id else None
+        return term.term if term else None
+
+    def _issues(self, raised: Sequence[EntryRaise]) -> list[IssueLinkOut]:
+        """The searches' findings grouped by the issue of the word each was found by; those with no word together."""
+        links: dict[uuid.UUID | None, list[EvidenceOut]] = {}
+        for r in raised:
+            term = self.terms.get(r.term_id) if r.term_id else None
+            links.setdefault(term.issue_id if term else None, []).append(
+                EvidenceOut(
+                    source=_SOURCES[r.route],
+                    route=r.route,
+                    strength=self.strengths.get(r.term_id) if r.term_id else None,
+                    reason_key=r.reason_key,
+                    label=self.label(r.reason_key),
+                    mention=r.mention,
+                    term_id=r.term_id,
+                    term=self._term(r.term_id),
+                    word_ids=list(r.word_ids),
+                )
+            )
+        return [
+            IssueLinkOut(issue_id=i, issue_number=self.numbers.get(i) if i else None, evidence=found)
+            for i, found in links.items()
+        ]
+
+
+_SOURCES: dict[str, Literal["word", "rule", "ai"]] = {
+    "words": "word",
+    "codes": "word",
+    "rules": "rule",
+    "meaning": "ai",
+    "ai_read": "ai",
+}
+
+
+async def _detail(request: Request, conn: DbConn, case_id: uuid.UUID, entries: list[PlacedEntry]) -> _Detail:
+    entry_ids = [e.entry_id for e in entries if e.entry_id]
+    return _Detail(
+        rows=await _entry_rows(conn, case_id, entry_ids),
+        terms={t.id: t for t in await accepted_terms(conn, case_id)},
+        strengths=await term_strengths(conn, case_id),
+        numbers={i.id: i.number for i in await focus_issues(conn, case_id)},
+        pages=await _page_numbers(conn, case_id, {m.page_id for e in entries for m in e.matched}),
+        pack=await _case_pack(request, conn, case_id),
+        obligations=await page_obligations(conn, case_id, [e.page_id for e in entries]),
+        answers=await entry_assessments(conn, case_id),
+    )
 
 
 @router.get("/focus/searches", response_model=FocusSearchesOut, response_model_exclude_unset=True)
@@ -224,38 +333,28 @@ async def _case_pack(request: Request, conn: DbConn, case_id: uuid.UUID) -> Merg
         return None
 
 
-def _reasons(raised: Sequence[EntryRaise], pack: MergedPack | None, *, read: bool) -> list[RaiseOut]:
-    """Why the searches raised the entry: nothing until the person asking has read its page (rule 3)."""
-    if not read:
-        return []
+def _reasons(raised: Sequence[EntryRaise], detail: _Detail) -> list[RaiseOut]:
     return [
         RaiseOut(
             route=r.route,
             reason_key=r.reason_key,
-            label=pack.focus_reason_label(r.reason_key) if pack and r.reason_key else None,
+            label=detail.label(r.reason_key),
             mention=r.mention,
             term_id=r.term_id,
+            term=detail._term(r.term_id),
             word_ids=list(r.word_ids),
         )
         for r in raised
     ]
 
 
-async def _entry_rows(
-    conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID, entry_ids: list[uuid.UUID]
-) -> dict[uuid.UUID, dict[str, Any]]:
+async def _entry_rows(conn: DbConn, case_id: uuid.UUID, entry_ids: list[uuid.UUID]) -> dict[uuid.UUID, dict[str, Any]]:
     cur = await conn.execute(
-        "select e.id, e.kind, e.event_date, p.bundle_page_no, e.date_basis,"
-        " exists (select 1 from app.page_reads r where r.case_id = %s and r.page_id = p.id and r.person_id = %s)"
-        " from app.record_entries e join app.pages p on p.id = e.page_id"
-        " where e.bundle_id = (select bundle_id from app.cases where id = %s)"
-        " and e.id = any(%s)",
-        (case_id, person_id, case_id, entry_ids),
+        "select id, kind, event_date, date_basis from app.record_entries"
+        " where bundle_id = (select bundle_id from app.cases where id = %s) and id = any(%s)",
+        (case_id, entry_ids),
     )
-    found = {
-        row[0]: {"kind": row[1], "event_date": row[2], "page": row[3], "date_basis": row[4], "read": bool(row[5])}
-        for row in await cur.fetchall()
-    }
+    found = {row[0]: {"kind": row[1], "event_date": row[2], "date_basis": row[3]} for row in await cur.fetchall()}
     for entry_id in await checked_date_entries(conn, case_id, list(found)):
         found[entry_id]["date_basis"] = None  # the expert has checked what gives the date
     return found
@@ -319,9 +418,9 @@ async def _spot_view(
     entries = [
         SpotEntry(
             id=r["id"],
-            kind=r["kind"],
-            event_date=r["event_date"],
-            date_basis=r["date_basis"],
+            kind=r["kind"] if r["read"] else None,
+            event_date=r["event_date"] if r["read"] else None,
+            date_basis=r["date_basis"] if r["read"] else None,
             first_page=r["page"],
             last_page=r["page"],
             answer=answers.get(str(r["id"])),  # type: ignore[arg-type]

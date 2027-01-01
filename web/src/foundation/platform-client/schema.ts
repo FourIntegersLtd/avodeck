@@ -875,9 +875,9 @@ export interface paths {
         };
         /**
          * List Piles
-         * @description One pile in the order it is to be read or, with `core`, the must-read core whatever the pile, in page order with
-         *     how much of it is read (`reading_order`).
-         *     With `entry_id`, that entry alone (none when it is not in the list asked for), with the same reasons and locks.
+         * @description The entries in the order they are to be read, or one of the two lists (`reading_order`). With `entry_id`, that
+         *     entry alone (none when it is not in the list asked for), with the same locks. No filter picks entries by why they
+         *     are listed.
          */
         get: operations["list_piles_v1_cases__case_id__entries_get"];
         put?: never;
@@ -3254,6 +3254,27 @@ export interface paths {
         get?: never;
         /** Put Reply */
         put: operations["put_reply_v1_cases__case_id__readiness_replies__question_no__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/reading-left": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reading Left
+         * @description What the named expert has still to read before signing: counts by origin of pages read, and only the numbers of
+         *     those still open (seventh review C.3).
+         */
+        get: operations["reading_left_v1_cases__case_id__reading_left_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -8287,6 +8308,36 @@ export interface components {
             summary: string | null;
         };
         /**
+         * EvidenceOut
+         * @description One thing that links the entry to an issue: where it came from, and the words it rests on (ids only).
+         */
+        EvidenceOut: {
+            /** Label */
+            label: string | null;
+            /** Mention */
+            mention: ("negated" | "historical" | "family") | null;
+            /** Reason Key */
+            reason_key: string | null;
+            /**
+             * Route
+             * @enum {string}
+             */
+            route: "words" | "codes" | "meaning" | "rules" | "ai_read";
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "word" | "rule" | "ai";
+            /** Strength */
+            strength: string | null;
+            /** Term */
+            term: string | null;
+            /** Term Id */
+            term_id: string | null;
+            /** Word Ids */
+            word_ids: string[];
+        };
+        /**
          * Exhibit
          * @description A file Avodeck keeps and lists but cannot read: audio, video, imaging. Never paged.
          */
@@ -8961,16 +9012,6 @@ export interface components {
              */
             unavailable: boolean;
         };
-        /** FocusTermOut */
-        FocusTermOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Term */
-            term: string;
-        };
         /** ForeignPage */
         ForeignPage: {
             /** Language */
@@ -9011,6 +9052,28 @@ export interface components {
             label_key: string;
             /** To Fact Id */
             to_fact_id: string | null;
+        };
+        /**
+         * GradeOut
+         * @description The screening's latest grade of the entry, and the words it was given on. `issue_id` is None until the screening
+         *     answers issue by issue.
+         */
+        GradeOut: {
+            /** Grade */
+            grade: string;
+            /** Issue Id */
+            issue_id: string | null;
+            /** Label */
+            label: string | null;
+            /** Reason Key */
+            reason_key: string | null;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /** Word Ids */
+            word_ids: string[];
         };
         /** Guidance */
         Guidance: {
@@ -9511,6 +9574,18 @@ export interface components {
             /** Invoices */
             invoices: components["schemas"]["InvoiceOut"][];
         };
+        /**
+         * IssueLinkOut
+         * @description `issue_id` is None for evidence that names no issue (every search but the one for a word).
+         */
+        IssueLinkOut: {
+            /** Evidence */
+            evidence: components["schemas"]["EvidenceOut"][];
+            /** Issue Id */
+            issue_id: string | null;
+            /** Issue Number */
+            issue_number: number | null;
+        };
         /** IssueTermOut */
         IssueTermOut: {
             /**
@@ -10000,6 +10075,8 @@ export interface components {
         MatchedOut: {
             /** Page No */
             page_no: number;
+            /** Term */
+            term: string | null;
             /**
              * Term Id
              * Format: uuid
@@ -10861,6 +10938,22 @@ export interface components {
             items: components["schemas"]["Notification"][];
             /** Unread Count */
             unread_count: number;
+        };
+        /**
+         * ObligationOut
+         * @description Why the page was to be read. `label` is the case pack's words for `label_key` when it has them; the screen has
+         *     its own for the others.
+         */
+        ObligationOut: {
+            /** Label */
+            label: string | null;
+            /** Label Key */
+            label_key: string;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "core" | "processing_exception" | "ai_positive";
         };
         /**
          * OpenedRequest
@@ -11835,55 +11928,69 @@ export interface components {
             /** Timezone */
             timezone: string | null;
         };
-        /** PileEntry */
+        /**
+         * PileEntry
+         * @description An entry in the reading order. Until the person asking has read its page's current picture only the first six
+         *     fields are sent, whatever put it in its list (rule 3, seventh review C.1). `id` is None for a page to be read that
+         *     has no entry.
+         */
         PileEntry: {
-            /**
-             * Band
-             * @enum {string}
-             */
-            band: "match" | "possible" | "always" | "unreadable" | "none" | "unsorted";
-            /** Core */
-            core: boolean;
-            /** Core Reason */
-            core_reason: ("period" | "undated" | "kind" | "source") | null;
             /** Date Basis */
             date_basis?: string | null;
             /** Event Date */
-            event_date: string | null;
+            event_date?: string | null;
             /** First Page */
             first_page: number;
             /**
-             * Id
-             * Format: uuid
+             * Grades
+             * @default []
              */
-            id: string;
+            grades: components["schemas"]["GradeOut"][];
+            /** Id */
+            id: string | null;
+            /**
+             * Issues
+             * @default []
+             */
+            issues: components["schemas"]["IssueLinkOut"][];
             /** Kind */
-            kind: string;
-            /** Last Page */
-            last_page: number;
-            /** Locked */
-            locked: boolean;
-            /** Matched */
+            kind?: string | null;
+            /**
+             * List
+             * @enum {string}
+             */
+            list: "to_read" | "other";
+            /**
+             * Matched
+             * @default []
+             */
             matched: components["schemas"]["MatchedOut"][];
-            /** Raises */
+            /**
+             * Obligations
+             * @default []
+             */
+            obligations: components["schemas"]["ObligationOut"][];
+            /** Processing State */
+            processing_state?: string | null;
+            /**
+             * Raises
+             * @default []
+             */
             raises: components["schemas"]["RaiseOut"][];
             /** Read */
             read: boolean;
-            /** Routes */
-            routes: ("words" | "codes" | "meaning" | "rules" | "ai_read")[];
+            /** Section Position */
+            section_position: number;
+            /** Sort Order */
+            sort_order: number;
         };
         /** PileList */
         PileList: {
             /**
-             * Core Read
-             * @default 0
+             * Checking
+             * @default false
              */
-            core_read: number;
-            /**
-             * Core Total
-             * @default 0
-             */
-            core_total: number;
+            checking: boolean;
             /** Counts */
             counts: {
                 [key: string]: number;
@@ -11899,8 +12006,6 @@ export interface components {
              * @enum {string}
              */
             status: "none" | "idle" | "scoring" | "failed" | "partial" | "ready";
-            /** Terms */
-            terms: components["schemas"]["FocusTermOut"][];
             /**
              * Unticked For You
              * @default 0
@@ -12483,6 +12588,8 @@ export interface components {
              * @enum {string}
              */
             route: "words" | "codes" | "meaning" | "rules" | "ai_read";
+            /** Term */
+            term?: string | null;
             /** Term Id */
             term_id: string | null;
             /** Word Ids */
@@ -12557,6 +12664,24 @@ export interface components {
             signature: boolean;
             /** Total Steps */
             total_steps: number;
+        };
+        /**
+         * ReadingLeftOut
+         * @description What is left before sign-off: pages read, counted by why they were owed, and the numbers only of those still to
+         *     read. No origin or issue of a page not read yet (rule 3).
+         */
+        ReadingLeftOut: {
+            /**
+             * Checking
+             * @default false
+             */
+            checking: boolean;
+            /** Open Pages */
+            open_pages: number[];
+            /** Read By Origin */
+            read_by_origin: {
+                [key: string]: number;
+            };
         };
         /** Recipient */
         Recipient: {
@@ -13842,7 +13967,10 @@ export interface components {
             /** Token */
             token: string;
         };
-        /** SpotEntry */
+        /**
+         * SpotEntry
+         * @description `kind` and the date are sent only once the person asking has read the page (rule 3).
+         */
         SpotEntry: {
             /** Answer */
             answer: ("relevant" | "not_relevant") | null;
@@ -13858,7 +13986,7 @@ export interface components {
              */
             id: string;
             /** Kind */
-            kind: string;
+            kind: string | null;
             /** Last Page */
             last_page: number;
             /** Read */
@@ -17941,8 +18069,7 @@ export interface operations {
     list_piles_v1_cases__case_id__entries_get: {
         parameters: {
             query?: {
-                pile?: ("match" | "possible" | "always" | "unreadable" | "none" | "unsorted") | null;
-                core?: boolean;
+                list?: ("to_read" | "other") | null;
                 entry_id?: string | null;
                 cursor?: number;
                 limit?: number;
@@ -24577,6 +24704,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReplyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    reading_left_v1_cases__case_id__reading_left_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadingLeftOut"];
                 };
             };
             /** @description Validation Error */

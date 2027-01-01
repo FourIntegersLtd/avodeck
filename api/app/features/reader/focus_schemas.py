@@ -9,22 +9,19 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.contracts.focus import CoreReason, MentionLabel, RouteKey
+from app.core.contracts.focus import MentionLabel, RouteKey
 
 Pile = Literal["match", "possible", "always", "unreadable", "none", "unsorted"]
+ReadingList = Literal["to_read", "other"]
 ScoringState = Literal["none", "idle", "scoring", "failed", "partial", "ready"]
 Answer = Literal["relevant", "not_relevant"]
-
-
-class FocusTermOut(BaseModel):
-    id: uuid.UUID
-    term: str
 
 
 class MatchedOut(BaseModel):
     """One of the expert's own words that matched. `word_ids` is empty while the entry is locked."""
 
     term_id: uuid.UUID
+    term: str | None
     page_no: int
     word_ids: list[str]
 
@@ -37,41 +34,98 @@ class RaiseOut(BaseModel):
     label: str | None  # the case pack's words for the reason; None when it has none (the screen says so neutrally)
     mention: MentionLabel | None
     term_id: uuid.UUID | None
+    term: str | None = None  # the expert's own word, when the search was for one
     word_ids: list[str]
 
 
+class ObligationOut(BaseModel):
+    """Why the page was to be read. `label` is the case pack's words for `label_key` when it has them; the screen has
+    its own for the others."""
+
+    origin: Literal["core", "processing_exception", "ai_positive"]
+    label_key: str
+    label: str | None
+
+
+class EvidenceOut(BaseModel):
+    """One thing that links the entry to an issue: where it came from, and the words it rests on (ids only)."""
+
+    source: Literal["word", "rule", "ai"]
+    route: RouteKey
+    strength: str | None
+    reason_key: str | None
+    label: str | None
+    mention: MentionLabel | None
+    term_id: uuid.UUID | None
+    term: str | None
+    word_ids: list[str]
+
+
+class IssueLinkOut(BaseModel):
+    """`issue_id` is None for evidence that names no issue (every search but the one for a word)."""
+
+    issue_id: uuid.UUID | None
+    issue_number: int | None
+    evidence: list[EvidenceOut]
+
+
+class GradeOut(BaseModel):
+    """The screening's latest grade of the entry, and the words it was given on. `issue_id` is None until the screening
+    answers issue by issue."""
+
+    issue_id: uuid.UUID | None
+    grade: str
+    reason_key: str | None
+    label: str | None
+    word_ids: list[str]
+    run_id: uuid.UUID
+
+
 class PileEntry(BaseModel):
-    id: uuid.UUID
-    kind: str
-    event_date: date | None
-    date_basis: str | None = None  # `please_check`: the screen says to check the date on the page
-    band: Pile
+    """An entry in the reading order. Until the person asking has read its page's current picture only the first six
+    fields are sent, whatever put it in its list (rule 3, seventh review C.1). `id` is None for a page to be read that
+    has no entry."""
+
+    id: uuid.UUID | None
     first_page: int
-    last_page: int
+    section_position: int  # the page's place in its document
+    list: ReadingList
+    sort_order: int  # 1 to 5, the pack's levels; 1 for every entry to be read
     read: bool
-    matched: list[MatchedOut]
-    core: bool  # in the must-read core, whatever its pile
-    core_reason: CoreReason | None
-    routes: list[RouteKey]  # the searches that raised it, by name
-    locked: bool  # until this person has read the page, `raises` and every `word_ids` are empty
-    raises: list[RaiseOut]
+    # Only after the read.
+    kind: str | None = None
+    event_date: date | None = None
+    date_basis: str | None = None  # `please_check`: the screen says to check the date on the page
+    matched: list[MatchedOut] = []
+    raises: list[RaiseOut] = []
+    obligations: list[ObligationOut] = []
+    issues: list[IssueLinkOut] = []
+    grades: list[GradeOut] = []
+    processing_state: str | None = None
 
 
 class PileList(BaseModel):
     status: ScoringState
     focus_version: int | None
-    counts: dict[str, int]
-    terms: list[FocusTermOut]
+    counts: dict[str, int]  # `to_read` and `other`
     entries: list[PileEntry]
     next_cursor: int | None
-    # Sent only when the must-read core is asked for (`core=true`): about all of it, whatever part is shown.
-    core_total: int = 0
-    core_read: int = 0  # how many of them the person asking has read
     # Words we had ticked for the expert and unticked: the order rests on them until the issues are confirmed again.
     # Sent only when there are any.
     unticked_for_you: int = 0
     # Sent only while true: this is the last finished order, and the records are being sorted again by the same focus.
     updating: bool = False
+    # Sent only while true: the pages are still being checked, so more may be added to those to be read.
+    checking: bool = False
+
+
+class ReadingLeftOut(BaseModel):
+    """What is left before sign-off: pages read, counted by why they were owed, and the numbers only of those still to
+    read. No origin or issue of a page not read yet (rule 3)."""
+
+    read_by_origin: dict[str, int]
+    open_pages: list[int]
+    checking: bool = False
 
 
 class NextEntryOut(BaseModel):
@@ -121,8 +175,10 @@ class EntryReadOut(BaseModel):
 
 
 class SpotEntry(BaseModel):
+    """`kind` and the date are sent only once the person asking has read the page (rule 3)."""
+
     id: uuid.UUID
-    kind: str
+    kind: str | None
     event_date: date | None
     date_basis: str | None = None
     first_page: int

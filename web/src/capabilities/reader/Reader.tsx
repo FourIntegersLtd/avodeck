@@ -217,7 +217,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
   const check = entryId ? checkPart(openedFrom) : null;
   const inOrder = entryId !== null && (check !== null || openedEntry !== null || !entryLookedFor);
   const [orderNote, setOrderNote] = useState<{ say: WordKey; ordered: boolean } | null>(null);
-  const matched = useMatchMarks(caseId, pageNo, read, openedEntry ? foundWords(openedEntry.entry) : []);
+  const matched = useMatchMarks(caseId, pageNo, read, openedEntry ? foundWords(openedEntry.entry) : [], openedEntry?.entry.matched ?? []);
   // From a group the server only accepts the read once it has sent this person the picture: wait for it (or its failure).
   const [pictureHere, setPictureHere] = useState(false);
   useEffect(() => {
@@ -1218,10 +1218,10 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
             </div>
           )}
           {matched.boxes.length > 0 && <Notice tone="info">{matched.term ? w("piles.marked", { term: matched.term }) : w("piles.marked_plain")}</Notice>}
-          {read && openedEntry && openedEntry.entry.raises.length > 0 && (
+          {read && openedEntry && ((openedEntry.entry.raises?.length ?? 0) > 0 || (openedEntry.entry.obligations?.length ?? 0) > 0) && (
             <section className="rd-opened-why">
               <h2>{w("piles.why")}</h2>
-              <Why entry={openedEntry.entry} terms={openedEntry.terms} />
+              <Why entry={openedEntry.entry} />
             </section>
           )}
           {reassigned && facts !== null && <Notice tone="info">{w("read.reassigned")}</Notice>}

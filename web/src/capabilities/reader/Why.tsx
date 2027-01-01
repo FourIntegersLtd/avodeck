@@ -1,18 +1,16 @@
-// Why an entry is in the reading order (decision 0048), on its row and on its own page. Until its page is read (`locked`)
-// only the searches are named, whatever else was sent (rule 3).
+// Why an entry is in the reading order (decision 0048, seventh review C), on its row and on its own page. Before the page
+// is read the server sends none of it, and nothing is shown (rule 3).
 import { useEffect, useState } from "react";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
 import { w } from "./words";
 
 type Entry = Schemas["PileEntry"];
-type Terms = Schemas["PileList"]["terms"];
 
-/** The list an entry was opened from: one group, or the ones to read in full whatever their group. */
-export const GROUPS = ["match", "possible", "always", "unreadable", "none", "unsorted"] as const;
+/** The two lists of the reading order, and the check of the entries with no link found, which has an address too. */
+export const GROUPS = ["to_read", "other"] as const;
 export type Group = (typeof GROUPS)[number];
-export type ListKey = Group | "core";
-export const isList = (v: string | null): v is ListKey => v === "core" || GROUPS.includes(v as Group);
-export const listQuery = (list: ListKey) => (list === "core" ? { core: true } : { pile: list });
+export type ListKey = Group | "check";
+export const isList = (v: string | null): v is ListKey => v === "check" || GROUPS.includes(v as Group);
 
 /** The words to mark: those the expert's own words matched, else the ones another search pointed at. */
 export function foundWords(entry: { matched?: Entry["matched"]; raises?: Entry["raises"] }): string[] {
@@ -30,34 +28,41 @@ function reasonText(key: string, label: string | null): string {
 }
 
 /** One reason in plain words: the search, then the expert's word or the reason's name, then how it was mentioned. */
-function raiseText(raise: Entry["raises"][number], terms: Terms): string {
+function raiseText(raise: NonNullable<Entry["raises"]>[number]): string {
   const search = w(`piles.route_${raise.route}`);
-  const term = terms.find((x) => x.id === raise.term_id)?.term;
-  const detail = term ? w("piles.why_term", { term }) : raise.reason_key ? reasonText(raise.reason_key, raise.label) : null;
+  const detail = raise.term ? w("piles.why_term", { term: raise.term }) : raise.reason_key ? reasonText(raise.reason_key, raise.label) : null;
   const why = detail ? w("piles.why_detail", { search, detail }) : search;
   return raise.mention ? w("piles.why_mention", { why, mention: w(`piles.mention_${raise.mention}`) }) : why;
 }
 
-/** `list`: on a row of the reading order, where it also says what the searches did: moved the entry up or, for one to
- * read in full, only found it as well. */
-export function Why({ entry, terms, list = false }: { entry: Entry; terms: Terms; list?: boolean }) {
-  const lines = !entry.locked && entry.raises.length > 0 ? entry.raises.map((r) => raiseText(r, terms)) : entry.routes.map((r) => w(`piles.route_${r}`));
+/** The plain words for why a page was to be read: the dates and kinds the expert reads in full, what we could not
+ * read, or what the extra check found (named by the pack). Never a key. */
+const CORE = ["period", "undated", "kind", "source"] as const;
+const FAILED = ["no_words", "ocr_failed", "extraction_failed", "too_long"] as const;
+
+function owedText(owed: NonNullable<Entry["obligations"]>[number]): string {
+  if (owed.origin === "core") return w(`piles.core_${CORE.find((k) => k === owed.label_key) ?? "kind"}`);
+  const failed = FAILED.find((k) => k === owed.label_key);
+  if (owed.origin === "processing_exception") return failed ? w(`piles.owed_${failed}`) : (owed.label ?? w("piles.owed_unchecked"));
+  return owed.label ?? w("piles.owed_extra_check");
+}
+
+export function Why({ entry }: { entry: Entry }) {
+  const lines = entry.read ? [...(entry.obligations ?? []).map(owedText), ...(entry.raises ?? []).map(raiseText)] : [];
   if (lines.length === 0) return null;
   return (
     <div className="rd-pile-entry__why">
-      {list && <p>{w(entry.core ? "piles.also_found_by" : "piles.moved_up_by")}</p>}
       <ul aria-label={w("piles.why")}>
         {[...new Set(lines)].map((line) => (
           <li key={line}>{line}</li>
         ))}
       </ul>
-      {entry.locked && <p>{w("piles.why_locked")}</p>}
     </div>
   );
 }
 
 interface OpenedEntry {
-  opened: { entry: Entry; terms: Terms } | null;
+  opened: { entry: Entry } | null;
   /** The entry was looked for: with none `opened` it is gone, or could not be had. */
   settled: boolean;
 }
@@ -71,9 +76,9 @@ export function useOpenedEntry(caseId: string, entryId: string | null, read: boo
     if (!read || !entryId) return;
     let current = true;
     unwrap(api.GET("/v1/cases/{case_id}/entries", { params: { path: { case_id: caseId }, query: { entry_id: entryId } } }))
-      .then(({ entries, terms }) => {
-        const entry = entries.find((e) => e.id === entryId && !e.locked);
-        if (current) setFound({ opened: entry ? { entry, terms } : null, settled: true });
+      .then(({ entries }) => {
+        const entry = entries.find((e) => e.id === entryId && e.read);
+        if (current) setFound({ opened: entry ? { entry } : null, settled: true });
       })
       .catch(() => current && setFound({ opened: null, settled: true })); // the page is still read; its reasons are on its row in the list
     return () => {
