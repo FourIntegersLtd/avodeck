@@ -280,13 +280,23 @@ def _checked(row: Row, asked: Asked, output: Mapping[str, Any], reasons: Sequenc
 def _incomplete(rows: Sequence[Row], models: Mapping[str, Mapping[str, Any]]) -> str | None:
     """Why a run that reached its end still lacks the numbers it was for; None if it has them. A model reported as
     not run is explained already, unless that leaves nothing measured at all; one lost after it had answered is not."""
-    answered = {row.role for row in rows if row.kind == "arm" and row.input_tokens is not None}
+    answered: dict[str, set[int]] = collections.defaultdict(set)
+    for row in rows:
+        if row.kind == "arm" and row.input_tokens is not None:
+            answered[row.role].add(row.entries)
     lacking = []
     for role, found in models.items():
         if "stopped" in found:
             lacking.append(f"{role}: {found['stopped']}")
-        elif role not in answered and (found["run"] or not answered):
-            lacking.append(f"{role}: {'no arm request was answered' if found['run'] else found['why']}")
+        elif not found["run"]:
+            if not answered:
+                lacking.append(f"{role}: {found['why']}")
+        elif role not in answered:
+            lacking.append(f"{role}: no arm request was answered")
+        elif missing := [n for n in ARMS if n not in answered[role]]:
+            lacking.append(
+                f"{role}: no answer at {', '.join(map(str, missing))} {'entry' if missing == [1] else 'entries'}"
+            )
     return "; ".join(lacking) or None
 
 
