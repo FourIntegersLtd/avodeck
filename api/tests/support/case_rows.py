@@ -363,7 +363,7 @@ def _reader_logs(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[st
         "insert into app.second_readings (case_id, page_id, requested_by) values (%s, %s, %s)",
         (w.case, page, w.expert),
     )
-    # Tables not in the purge order, so they are not in the counts below.
+    # Tables keyed by the page, the fact or the job only (no `case_id`), so they are not in the counts below.
     admin.execute(
         "insert into app.page_transcriptions (page_id, person_id, text) values (%s, %s, %s)",
         (page, w.expert, b"sealed"),
@@ -373,7 +373,6 @@ def _reader_logs(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[st
         " values (%s, %s, 'needs_clearer_copy', 'x')",
         (page, w.expert),
     )
-    served(admin, [page], w.expert)
     admin.execute(
         "insert into app.fact_flag_history (fact_id, page_id, flagged_for, flagged_by, flagged_at)"
         " values (%s, %s, 'points', %s, now())",
@@ -775,6 +774,7 @@ def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> di
         w.case,
         page,
     )
+    served(admin, [page], w.expert)  # a receipt on that version (0250): it goes with it
     text = one(
         "insert into app.page_text_versions (case_id, page_id, source_version_id, words_fingerprint, word_count,"
         " source_event) values (%s, %s, %s, %s, 0, 'zz:1') returning id",

@@ -24,6 +24,7 @@ from app.core.storage import CaseFileStorage, case_prefix
 from app.features.pipeline import paths
 from tests.support.case_rows import CaseWorld, fill_every_case_table
 from tests.support.files import STORAGE_BUCKET, STORAGE_REGION, SyntheticFile, storage_env
+from tests.support.page_versions import version_page
 from tests.support.seed import Seed
 from tests.support.uploads import complete_and_finalize, put, put_all, start
 
@@ -251,6 +252,7 @@ async def add_stored_copies(
     life.page_id = seed.page(case, uuid.UUID(life.document), life.page_no)
     image = paths.page_image_path(case, life.page_id)
     admin.execute("update app.pages set image_path = %s where id = %s", (image, life.page_id))
+    version_page(admin, case, life.page_id)
     life.objects[image] = "page image"
     await put_sealed(storage, crypto, worker_db, case, image, picture(marker))
     thumb = paths.thumbnail_path(case, life.page_id)
