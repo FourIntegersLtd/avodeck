@@ -223,9 +223,11 @@ async def latest_final_check(
         if words:
             shown.append(Warning(**{k: v for k, v in w.items() if k not in ("start", "end")}, words=words))
     acknowledged = await _acknowledged(conn, case_id)
-    # a run stored before a check was removed still holds its row, for which the screen has no words; it is out of
-    # date (`reading_moved_on`), so the expert runs it again
-    gone = {r["key"] for r in results if r["source"] == "core"} - {*CORE_CHECKS, *CLIPS}
+    # A draft's run stored before a check was removed still holds its row, for which the screen has no words; it is out
+    # of date (`reading_moved_on`), so the expert runs it again. A signed version keeps what it was signed with.
+    gone: set[str] = set()
+    if newest is not None and newest[1] == "draft":
+        gone = {r["key"] for r in results if r["source"] == "core"} - {*CORE_CHECKS, *CLIPS}
     checks = [CheckResult.model_validate(r) for r in results if r["key"] not in gone]
     current = newest is not None and newest[0] == version_id
     # a signed version keeps what it was signed with; only a draft can fall behind the case
