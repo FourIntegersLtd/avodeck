@@ -46,6 +46,7 @@ from tests.fixtures.test_after_serving_world import (  # noqa: F401
 from tests.repository.test_foundation_db_round_trips import Turns, counted, measure  # noqa: F401
 from tests.support.contracts import add_fact
 from tests.support.db import scope_for
+from tests.support.page_versions import backfilled
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -216,6 +217,7 @@ async def test_new_pages_already_read_cost_no_trip_each_and_an_assistants_own_re
     await db.open()
     added = seed.document(served.case)
     pages = [seed.page(served.case, added, n) for n in range(4, 12)]
+    backfilled(admin, pages)
     fact = add_fact(admin, served.case, pages[0], value="made up")
     admin.execute(
         "insert into app.may_matter (case_id, page_id, fact_id, question_id, why) values (%s, %s, %s, %s, 'made up')",
@@ -247,6 +249,7 @@ async def test_new_pages_cost_no_trip_each_for_a_person_who_is_not_the_named_exp
     await db.open()
     added = seed.document(served.case)
     pages = [seed.page(served.case, added, n) for n in range(4, 20)]
+    backfilled(admin, pages)
     await record_read(api_db, served, served.assistant, *pages[:3])
 
     async def listed(person: uuid.UUID) -> NewSinceServed:

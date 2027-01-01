@@ -9,7 +9,9 @@
 
 from __future__ import annotations
 
+import re
 import uuid
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -150,3 +152,48 @@ async def test_an_entry_read_is_added_once_for_each_version(
     assert await once(world["version"]) is True
     assert await once(world["version"]) is False
     assert await once(supersede(admin, world, world["version"])) is True
+
+
+MIGRATION = Path(__file__).parents[3] / "supabase/migrations/0250_reader_version_reads.sql"
+
+
+def test_an_earlier_receipt_is_carried_only_when_the_picture_sent_must_have_been_the_backfilled_one(
+    admin: psycopg.Connection, seed: Seed
+) -> None:
+    """Runs 0250's own statement over receipts of the earlier shape, then rolls it all back."""
+    found = re.search(r"insert into app\.page_pictures_served .*?;", MIGRATION.read_text(), re.S)
+    assert found is not None
+    expert = seed.person()
+    case = seed.case(seed.org(kind="personal", members={expert: "owner"}), expert, status="active")
+    doc = seed.document(case)
+    kinds = ("unchanged", "turned", "straightened", "replaced", "new_picture", "not_backfilled")
+    pages = {kind: seed.page(case, doc, n) for n, kind in enumerate(kinds, start=1)}
+    versions = {kind: version_page(admin, case, page) for kind, page in pages.items()}
+    with admin.transaction(force_rollback=True):
+        admin.execute(
+            "update app.page_source_versions set legacy = true where id = any(%s)",
+            ([v for kind, v in versions.items() if kind != "not_backfilled"],),
+        )
+        admin.execute("update app.pages set rotation = 90 where id = %s", (pages["turned"],))
+        admin.execute("update app.pages set straightened = true where id = %s", (pages["straightened"],))
+        admin.execute(
+            "insert into app.page_replacements (case_id, page_id, document_id, requested_by, bundle_id)"
+            " select %s, %s, %s, %s, bundle_id from app.cases where id = %s",
+            (case, pages["replaced"], seed.document(case), expert, case),
+        )
+        admin.execute(
+            "update app.page_source_versions set superseded_at = now() where id = %s", (versions["new_picture"],)
+        )
+        version_page(admin, case, pages["new_picture"])
+        admin.execute(
+            "create table app.page_pictures_served_0233 as select p as page_id, %s::uuid as person_id,"
+            " timestamptz '2026-12-01 10:00+00' as created_at from unnest(%s::uuid[]) p",
+            (expert, list(pages.values())),
+        )
+        admin.execute(found.group(0))
+        rows = admin.execute(
+            "select page_id, source_version_id, case_id, first_served_at = timestamptz '2026-12-01 10:00+00'"
+            " from app.page_pictures_served where person_id = %s",
+            (expert,),
+        ).fetchall()
+    assert rows == [(pages["unchanged"], versions["unchanged"], case, True)]
