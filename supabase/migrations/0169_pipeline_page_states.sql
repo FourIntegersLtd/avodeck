@@ -44,6 +44,11 @@ create function app.pages_state_guard() returns trigger
   set search_path = ''
 as $$
 begin
+  -- A later migration backfills states as the migration role, out of turn; no request or job runs as it.
+  if current_user = 'app_migrator' and session_user not in ('app_api', 'app_worker') then
+    new.state_changed_at := clock_timestamp();
+    return new;
+  end if;
   if session_user = 'app_api' then
     perform app.refuse('a page state is moved by the worker only');
   end if;
