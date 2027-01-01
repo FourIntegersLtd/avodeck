@@ -472,7 +472,7 @@ class _Run:
                 recovered = len(page.facts) - held
                 codes.update(dict.fromkeys(u.code for u in answer.unknown))
                 where = {i: o.occurrence_id for o in page.found for i in o.word_ids}
-                _tally(tally, [_unusable(u, where) for u in answer.unknown])
+                _tally(tally, [_unusable(u, where, self.pack, self.rules) for u in answer.unknown])
                 left = sweep_ask.still_open(put, answer, page.words, page.found, page.facts, self.pack, self.rules)
                 left += _not_asked([c for c in asked if c not in put])
         else:  # with no answer the page's own words still say what may be on it
@@ -1067,31 +1067,48 @@ def _named_count(offered: point.Offered, named: frozenset[str], rules: Any) -> p
     return replace(offered, sound=not (fact.field_refused or fact.incomplete), fact=fact)
 
 
-def _unusable(answer: sweep_ask.UnknownCitation, where: Mapping[str, str]) -> point.Offered:
+def _unusable(answer: sweep_ask.UnknownCitation, where: Mapping[str, str], pack: Any, rules: Any) -> point.Offered:
     record = where.get(answer.record_anchor, answer.record_anchor)
-    return point.Offered(answer.kind, answer.word_ids, record, False)
+    key = point.key_words(answer.kind, answer.fields, answer.word_ids, pack, rules)
+    return point.Offered(answer.kind, answer.word_ids, key, record, False)
+
+
+_ALL_WORDS = 10_000  # more than any fact cites, so the same words always outrank shared ones
+
+
+def _overlap(a: point.Offered, b: point.Offered) -> int:
+    """How far two counted facts are one fact told twice; 0 when they are two.
+
+    The same words, or one's within the other's, are one fact. So are two that share a mandatory field's words when
+    either is faulted, since a faulted one may cite a neighbour's value or leave its own out. Two sound facts that
+    share only some words (one test, two values) are two."""
+    if a.kind != b.kind:
+        return 0
+    if not a.words or not b.words:
+        return int(a.words == b.words and a.record == b.record)
+    shared = len(a.words & b.words)
+    if a.words == b.words:
+        return 2 * _ALL_WORDS
+    if shared and (a.words <= b.words or b.words <= a.words):
+        return _ALL_WORDS + shared
+    if a.sound and b.sound:
+        return 0
+    if a.key and b.key:
+        return len(a.key & b.key)
+    return int(a.record == b.record)
 
 
 def _tally(tally: list[point.Offered], swept: Sequence[point.Offered]) -> None:
-    """Counts the sweep's facts into `tally`: one that is a fact already counted (same kind, and the same cited
-    words, or else one's words within the other's) takes its place, so each fact is counted once."""
-    replaced: set[int] = set()
-
-    def same(a: point.Offered, b: point.Offered) -> bool:
-        return a.kind == b.kind and a.words == b.words and bool(a.words or a.record == b.record)
-
-    def within(a: point.Offered, b: point.Offered) -> bool:
-        return a.kind == b.kind and bool(a.words and b.words) and (a.words <= b.words or b.words <= a.words)
-
+    """Counts the sweep's facts into `tally`, each fact once: one already counted (the nearest by `_overlap`) is
+    replaced by its newest reading, but a faulted reading never replaces a sound one."""
     for new in swept:
-        at = next((i for i, old in enumerate(tally) if same(old, new)), None)
-        if at is None:
-            at = next((i for i, old in enumerate(tally) if i not in replaced and within(old, new)), None)
-        if at is None:
-            at = len(tally)
+        near = [_overlap(old, new) for old in tally]
+        if not any(near):
             tally.append(new)
-        tally[at] = new
-        replaced.add(at)
+            continue
+        at = near.index(max(near))
+        if new.sound or not tally[at].sound:
+            tally[at] = new
 
 
 def _without_names(fact: PointedFact, named: frozenset[str], rules: Any) -> PointedFact | None:

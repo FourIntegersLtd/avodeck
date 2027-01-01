@@ -270,6 +270,11 @@ def _claims(
     return out
 
 
+def _stored_as_kept(f: Mapping[str, Any]) -> bool:
+    """Kept by the router's reading and by the recorded job's, which drops a fact with any crossed-out word."""
+    return f["status"] == "kept" and not f.get("dropped")
+
+
 def _cause(run: Mapping[str, Any], fact: Mapping[str, Any], matches: Sequence[tuple[int, Mapping[str, Any]]]) -> str:
     page = int(fact["page"])
     detail = _detail(run, page)
@@ -281,17 +286,17 @@ def _cause(run: Mapping[str, Any], fact: Mapping[str, Any], matches: Sequence[tu
         return ABSENT
     here = [f for i, f in matches if i == stood]
     stored = [f for f in run["facts"] if int(f["page"]) == page and str(f["kind"]) == str(fact["kind"])]
-    kept = [f for f in here if f["status"] == "kept"]
+    kept = [f for f in here if _stored_as_kept(f)]
     if kept:
         same = sum(1 for f in stored if _names(f, fact))
-        listed = [f for f in _standing(detail) if f["status"] == "kept" and _names(f, fact)]
+        listed = [f for f in _standing(detail) if _stored_as_kept(f) and _names(f, fact)]
         cited = collections.Counter((_value(f), frozenset(f["word_ids"])) for f in listed)
         if same and len(listed) > same and cited[_value(kept[0]), frozenset(kept[0]["word_ids"])] > 1:
             return MERGED
         if stored and not same:
             return NOT_MATCHED
         return OTHER
-    if any(f["status"] == "kept" for _, f in matches):
+    if any(_stored_as_kept(f) for _, f in matches):
         origin = answers[stood].get("origin") if stood < len(answers) else None
         return COVERAGE_RETRY if origin == "coverage" else REPLACED
     if any(f["status"] == "refused" for _, f in matches):

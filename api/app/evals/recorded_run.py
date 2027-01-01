@@ -72,7 +72,7 @@ def check_dsn(dsn: str) -> None:
 
 def fact_statuses(answer: Mapping[str, Any], words: Mapping[str, str], struck: set[str]) -> list[dict[str, Any]]:
     """Each fact of an answer as the router sees it: struck (every cited word is crossed out), refused
-    (provenance) or kept."""
+    (provenance) or kept. `dropped` says the recorded job drops it all the same, for any crossed-out word."""
     out = []
     for f in answer.get("facts") or []:
         cited = [str(w) for w in f.get("word_ids") or []]
@@ -86,9 +86,30 @@ def fact_statuses(answer: Mapping[str, Any], words: Mapping[str, str], struck: s
                 "value": str(f.get("value")),
                 "word_ids": list(f.get("word_ids") or []),
                 "status": status,
+                "dropped": bool(struck.intersection(cited)),
             }
         )
     return out
+
+
+def _faulted(
+    fact: Mapping[str, Any], ordered: Sequence[tuple[str, str]], struck: set[str], pack: Any, rules: Any
+) -> bool:
+    """Whether the router would count this kept fact as faulted: a field the page does not print, or a mandatory
+    one left empty or crossed out."""
+    kind = str(fact.get("kind"))
+    given = {n: v for n, v in (fact.get("fields") or {}).items() if v is not None and str(v).strip()}
+    wanted = dates.pointer(str(given.get(dates.date_field(pack, kind) or "", "")), pack)
+
+    def printed(crossed: set[str]) -> dict[str, Any]:
+        found = dates.find([(i, t) for i, t in ordered if i not in crossed], pack)
+        date = wanted if any(wanted in (d.value, d.other) for d in found) else None
+        return extract.checked_fields(kind, given, fact.get("word_ids") or [], ordered, crossed, date, pack)
+
+    live = printed(struck)
+    return not given.keys() <= printed(set()).keys() or any(
+        name not in live for name in rules.mandatory_fields.get(kind, ())
+    )
 
 
 def answers_of(raws: Sequence[Mapping[str, Any]], words: Mapping[str, str], struck: set[str]) -> list[dict[str, Any]]:
@@ -151,9 +172,8 @@ def page_detail(
         for given, fact in zip(raw.get("facts") or [], answer["facts"], strict=True):
             if fact["status"] == "struck":
                 continue
-            fields = given.get("fields") or {}
-            short = any(name not in fields for name in rules.mandatory_fields.get(fact["kind"], ()))
-            answer["faulted" if fact["status"] == "refused" or short else "sound"] += 1
+            faulted = fact["status"] == "refused" or _faulted(given, ordered, struck, pack, rules)
+            answer["faulted" if faulted else "sound"] += 1
     stood = stood_of(raws, texts, struck, by_value)
     lines = dates.line_numbers([(str(w["id"]), w["polygon"] or ()) for w in words])
     entries, _ = service._entries_of(

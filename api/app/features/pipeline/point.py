@@ -13,7 +13,7 @@ pure pieces, no database, no model call.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -49,9 +49,18 @@ class Offered:
 
     kind: str
     words: frozenset[str]  # the words of the page it cited
+    key: frozenset[str]  # those its mandatory fields cited (`key_words`): what tells it from its neighbours
     record: str  # its record anchor
     sound: bool
     fact: PointedFact | None = None  # None when refused whole
+
+
+def key_words(
+    kind: str, fields: Iterable[tuple[str, Iterable[str]]], known: Collection[str], pack: MergedPack, rules: Any
+) -> frozenset[str]:
+    """The known words cited by the kind's mandatory fields, except its date: many facts share one date."""
+    names = set(rules.mandatory_fields.get(kind, ())) - {dates.date_field(pack, kind)}
+    return frozenset(str(w) for name, cited in fields if name in names for w in cited if str(w) in known)
 
 
 @dataclass(frozen=True)
@@ -401,7 +410,9 @@ def read_page(
             crossed_whole += 1
         else:
             kind, record = str(item.get("kind")), str(item.get("record_anchor"))
-            counted.append(Offered(kind, page.known(cited), record, sound, fact))
+            known = page.known(cited)
+            by_field = [(str(f.get("name")), f.get("word_ids") or []) for f in item.get("fields") or []]
+            counted.append(Offered(kind, known, key_words(kind, by_field, known, pack, rules), record, sound, fact))
 
     def lose(item: Mapping[str, Any]) -> None:
         nonlocal refused_whole
