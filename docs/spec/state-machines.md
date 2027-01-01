@@ -45,7 +45,7 @@ archived ──reopen──▶ active (if not past delete_after)
 | `split_of_page_id` | null → the page a half was cut from (set once, when the halves are numbered); never back | A |
 | `rotation` | any → any (expert); re-runs OCR, keeps verified facts (boxes re-mapped or flagged) | B |
 | `unreadable` | false → true (worker); true → false when an expert transcription is saved, or (migration 0076) for a page lost to a failed cut or picture that a later run has cut (image set) and read for the first time (text source set, words stored); a page that was already read and found unreadable needs the transcription | A, B |
-| `documents.unreadable_reason` | null → `locked`, `damaged`, `altered` (PV-07) or `too_many_pages` (worker at split, set once with no pages; a short key, never text from the file); never back. `too_many_pages` (migration 0147) is a document over `MAX_DOCUMENT_PAGES` or one that would take the bundle past `MAX_BUNDLE_PAGES` | A |
+| `documents.unreadable_reason` | null → `locked`, `damaged`, `altered` (PV-07) or `too_many_pages` (worker at split; a short key, never text from the file); never back. Set once with no pages, except that the one pass (ADR 0050) may set it after numbering: the numbers reserved for the file are then never used again. `too_many_pages` (migration 0147) is a document over `MAX_DOCUMENT_PAGES` or one that would take the bundle past `MAX_BUNDLE_PAGES` | A |
 | `duplicate_of_page_id` | null → page (worker suggestion or expert); page → null (expert undo). Only a page whose `page_analysis.duplicate_status` is `confirmed` is set aside; a `suggested` copy is still read, extracted and counted as a gap page | A, B |
 | `source_page_index` | Set once at numbering, never changes (database trigger `pages_source_index_guard`) | A |
 | `bundles.page_high_water` | Rises only (database trigger `bundles_high_water_guard`); new pages are numbered after it | A |
@@ -73,7 +73,7 @@ A new page is `cut`. Only the worker moves it (database trigger `pages_state_gua
 
 Existing pages take their state from what was stored for them (migration 0173). Each move, or batch of moves, adds one processing revision to every live case on the bundle.
 
-`cases.processing_state` (`uploading`, `security_check`, `pages_available`, `reading`, `extracting`, `checking`, `ready`, `attention_needed`) is an internal progress marker set by the worker. It is not the case's status and has no fixed order.
+`cases.processing_state` (`uploading`, `security_check`, `pages_available`, `reading`, `extracting`, `checking`, `ready`, `attention_needed`) is an internal progress marker set by the worker. It is not the case's status. With `PIPELINE_PROGRESSIVE_READY` on, the one pass sets `security_check` before it scans, `pages_available` when the first page is stored, and `attention_needed` if no file could be opened; it never moves the marker back, and never sets it on a case processed without it. The case then leaves `processing` for `active` by the move it always had. A page the pass cannot draw is `failed` (`ocr_failed`) and goes back to `cut` if a later run draws it. Redrawing a page changes no state of the case.
 
 ### Facts that need resolving (`facts.needs_resolution`, migration 0170)
 
