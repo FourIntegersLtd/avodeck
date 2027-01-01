@@ -39,7 +39,7 @@ Statuses: not started, running, in review, merged, blocked.
 | P1d lane router | `slice/a-lane-router` | pipeline-owner, foundation-owner for config | P1e's slot names | merged into build/pipeline-v4 (PR 487) |
 | P1g lane calls in the AI kit | `slice/0-lane-calls` | foundation-owner | P1d | merged into build/pipeline-v4 (PR 492) |
 | P1f wiring | `slice/a-lane-wiring` | pipeline-owner, foundation-owner for named files | P1a to P1e, P2s | #495 open; fifth round running (P1f-fixes-5.md); router rule on `slice/a-router-share` (P1f-fixes-3.md) |
-| P1h the paid run's command | `slice/0-lane-run` | foundation-owner | P1f, P1g | #498 open, second round of fixes running (P1h-fixes-2.md) |
+| P1h the paid run's command | `slice/0-lane-run` | foundation-owner | P1f, P1g | #498 open, third round of fixes running (P1h-fixes-3.md) |
 | P2s storage and page-state contract | `slice/a-page-state-contract` | pipeline-owner, foundation-owner for named files | none | merged into build/pipeline-v4 (PR 493) |
 | P2a one pass from scan to page files | `slice/a-streaming` | pipeline-owner, foundation-owner for named files | P2s | Merged (#494) |
 | P2e pages read and extracted as they arrive | `slice/a-page-events` | pipeline-owner | P1f, P2a | first round of fixes running (P2e-fixes-1.md) |
@@ -134,6 +134,19 @@ Written after their inputs merged; their briefs are the whole description. P1g g
 - Direct API results show accuracy and cost. They do not show Bedrock London speed or quotas.
 
 Then tuning (step 7) from the saved results, without new paid calls.
+
+## Before and after the merge to main
+
+From the rehearsal (`pipeline-v4-briefs/migration-rehearsal.md`). Merging to `main` runs the migrations on production.
+
+- **Founder, before the merge:** run the report's read-only query for duplicate pages on production. 0172's unique index fails if it finds any.
+- **Founder, before the merge:** merge at a quiet time with the workers drained. 0173 holds page writes for about 1.4 s at 40,000 pages and 18 s at 400,000. On error 55P03 or 40P01 run the workflow again.
+- **Before `PIPELINE_PROGRESSIVE_READY` is switched on:** repeat 0173's update in a later migration. Pages the old code processed after 0173 have stale states.
+- After any down run: `supabase migration repair --status reverted <versions>`.
+
+## Stopped for the founder
+
+- **P1f, one test.** `test_facts_of_words_read_again_meanwhile_are_not_stored` (`api/tests/repository/test_pipeline_lane_sixth.py`) looks wrong. To imitate a new reading it damages the stored text, and the next job cannot open it, so no code can pass. It needs a set-up that seals new words properly; its assertions stand. The fix it covers is written. Everything stacked on P1f (router share, P1h, P2e, the paid run) can be finished and reviewed, and merges once this is decided.
 
 ## Merge log
 
