@@ -67,10 +67,12 @@ def _links(env: Mapping[str, str] | None) -> int:
     return 0 if result.recall >= links.FLOOR else 1
 
 
+def _kinds(value: str) -> set[str]:
+    return {k.strip() for k in value.split(",") if k.strip()}
+
+
 def _recorded(args: argparse.Namespace) -> int:
     """Recall and precision of a recorded run: exit 1 names every measure below its gate."""
-    import json
-
     from app.core.packs import REPO
     from app.evals import recorded_score as rs
 
@@ -81,42 +83,50 @@ def _recorded(args: argparse.Namespace) -> int:
         if args.facts is None:
             raise rs.FactsFileError("--facts FILE is required for --task extraction-recorded")
         pages, found = rs.load_facts(args.facts)
-        truth = json.loads(expected.read_text())
-        if not isinstance(truth, list):
-            raise rs.FactsFileError("the expected facts file must be a list")
-        result = rs.score(found, truth)
-    except (rs.FactsFileError, OSError, ValueError, KeyError, TypeError) as problem:
-        message = problem if isinstance(problem, rs.FactsFileError) else "the expected facts file cannot be read"
-        print(f"make eval --task extraction-recorded: {message}", file=sys.stderr)
+        truth = rs.load_expected(expected)
+        gated, actions = _kinds(args.gate_kinds), _kinds(args.action_kinds)
+        if unknown := (gated | actions) - {str(t["kind"]) for t in truth}:
+            raise rs.FactsFileError(f"no expected facts of kind {', '.join(sorted(unknown))}")
+    except rs.FactsFileError as problem:
+        print(f"make eval --task extraction-recorded: {problem}", file=sys.stderr)
         return NEEDS_CLOUD
-    actions = {k.strip() for k in args.action_kinds.split(",") if k.strip()}
+    result = rs.score(found, truth)
     failed: list[str] = []
 
-    def gate(name: str, value: float, floor: float) -> None:
-        status = "ok" if value >= floor else "FAIL"
-        print(f"{name} = {value:.3f} (gate {floor:.2f}) {status}")
-        if status == "FAIL":
-            failed.append(f"{name} {value:.3f} is below {floor:.2f}")
+    def gate(name: str, value: float, floor: float, part: int, whole: int) -> None:
+        ok = value >= floor
+        print(f"{name} = {value:.3f} ({part} of {whole}, gate {floor:.2f}) {'ok' if ok else 'FAIL'}")
+        if not ok:
+            failed.append(f"{name} {value:.3f} ({part} of {whole}) is below {floor:.2f}")
+
+    def gate_recall(name: str, counts: rs.Counts) -> None:
+        gate(name, counts.recall, args.recall_threshold, counts.matched, counts.matched + counts.missed)
+
+    def gate_precision(name: str, counts: rs.Counts) -> None:
+        gate(name, counts.precision, args.threshold, counts.matched, counts.matched + counts.extra)
 
     print(
         f"pages {pages}; found {len(found)}; expected {len(truth)}; "
         f"matched {result.matched}, missed {result.missed}, extra {result.extra}"
     )
-    gate("recall", result.recall, args.recall_threshold)
-    gate("precision", result.precision, args.threshold)
+    gate_recall("recall", result)
+    gate_precision("precision", result)
     for kind, counts in sorted(result.by_kind.items()):
-        if counts.matched + counts.missed:
-            gate(f"recall.kind.{kind}", counts.recall, args.recall_threshold)
+        if wanted := counts.matched + counts.missed:
+            if kind in gated or not gated:
+                gate_recall(f"recall.kind.{kind}", counts)
+            else:
+                print(f"recall.kind.{kind} = {counts.recall:.3f} ({counts.matched} of {wanted}, not gated)")
         print(f"precision.kind.{kind} = {counts.precision:.3f} (matched {counts.matched}, extra {counts.extra})")
     for lane, counts in sorted(result.by_lane.items()):
-        gate(f"precision.lane.{lane}", counts.precision, args.threshold)
+        gate_precision(f"precision.lane.{lane}", counts)
     if actions:
         total = rs.Counts()
         for kind, counts in result.by_kind.items():
             if kind in actions:
                 total.matched += counts.matched
                 total.missed += counts.missed
-        gate("recall.clinical_actions", total.recall, args.recall_threshold)
+        gate_recall("recall.clinical_actions", total)
     else:
         print("recall.clinical_actions: not gated (no --action-kinds given)")
     for line in failed:
@@ -142,6 +152,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     rec.add_argument("--facts", type=Path, help='recorded facts: {"pages": int, "facts": [{page, kind, value, lane}]}')
     rec.add_argument("--expected", type=Path, help="expected facts (default: the general practice bundle's facts.json)")
     rec.add_argument("--recall-threshold", type=_threshold, default=0.90, help="lowest fact recall allowed")
+    rec.add_argument("--gate-kinds", default="", help="comma-separated kinds gated on recall (default: every kind)")
     rec.add_argument("--action-kinds", default="", help="comma-separated kinds that count as clinical actions (pack)")
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("FIRST", "SECOND"), help="compare two results")
     args = parser.parse_args(argv)

@@ -44,7 +44,7 @@ class Counts:
     @property
     def precision(self) -> float:
         whole = self.matched + self.extra
-        return self.matched / whole if whole else 1.0
+        return self.matched / whole if whole else 0.0  # nothing found is not a perfect score
 
 
 @dataclass
@@ -78,6 +78,19 @@ def load_facts(path: Path) -> tuple[int, list[dict[str, Any]]]:
     return pages, facts
 
 
+def load_expected(path: Path) -> list[dict[str, Any]]:
+    """The expected facts; `FactsFileError` when there are none, since an empty list would pass every gate."""
+    try:
+        rows = json.loads(path.read_text())
+    except (OSError, ValueError):
+        raise FactsFileError(f"the expected facts file {path} cannot be read") from None
+    if not isinstance(rows, list) or not rows:
+        raise FactsFileError("the expected facts file must be a list with at least one fact")
+    if not all(isinstance(r, dict) and isinstance(r.get("page"), int) and isinstance(r.get("kind"), str) for r in rows):
+        raise FactsFileError("the expected facts each need an integer page and a text kind")
+    return rows
+
+
 def score(found: Sequence[Fact], truth: Sequence[Fact]) -> Score:
     pairs, missed, extra = match_facts(found, truth)
     out = Score()
@@ -98,12 +111,18 @@ def _key(fact: Fact) -> tuple[int, str, tuple[str, ...]]:
     return (int(fact["page"]), str(fact["kind"]), tuple(atoms(str(fact.get("value") or ""))))
 
 
+def _whole(fact: Fact) -> str:
+    return json.dumps(fact, sort_keys=True, default=str)
+
+
 def union(answers: list[list[Any]]) -> list[Fact]:
-    """The simple merge shipped for tests: every distinct fact from every answer."""
+    """The simple merge shipped for tests: every distinct fact from every answer. Of two facts with the same
+    page, kind and value it keeps the one that sorts first, so the order of the answers does not matter."""
     seen: dict[tuple[int, str, tuple[str, ...]], Fact] = {}
     for answer in answers:
         for fact in answer:
-            seen.setdefault(_key(fact), fact)
+            key = _key(fact)
+            seen[key] = min(seen.get(key, fact), fact, key=_whole)
     return list(seen.values())
 
 
@@ -116,10 +135,14 @@ def _orders(count: int) -> list[tuple[int, ...]]:
 
 
 def merge_replay(answers_by_page: Mapping[int, Sequence[Sequence[Fact]]], merge: Merge) -> list[int]:
-    """Pages whose kept facts differ between orders of the same recorded answers."""
+    """Pages whose kept facts differ between orders of the same recorded answers: any field of a fact, or how
+    many copies of it were kept. The order the facts are listed in does not count."""
     differing: list[int] = []
     for page, answers in sorted(answers_by_page.items()):
-        kept = {frozenset(_key(f) for f in merge([list(answers[i]) for i in order])) for order in _orders(len(answers))}
+        kept = {
+            tuple(sorted(_whole(f) for f in merge([list(answers[i]) for i in order])))
+            for order in _orders(len(answers))
+        }
         if len(kept) > 1:
             differing.append(page)
     return differing
