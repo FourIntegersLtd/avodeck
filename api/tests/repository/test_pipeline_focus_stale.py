@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+from datetime import UTC, datetime
 
 import psycopg
 import pytest
 
-from app.features.pipeline import focus_read_repo, focus_repo
+from app.features.pipeline import focus_read_repo, focus_repo, page_versions
 from app.features.pipeline.focus_read import Read
 from app.features.pipeline.focus_repo import EntryRow
 from tests.repository.test_pipeline_page_versions_support import World, make_world
@@ -84,6 +86,32 @@ async def test_stale_claim_stores_stale_writes_no_obligation_keeps_try_and_reque
     assert w.rows("select 1 from app.entry_focus_raises where case_id = %s") == []
     async with w.job() as conn:
         assert await focus_read_repo.to_ask(conn, w.case_id, focus, uuid.uuid4()) == set(claim.entry_ids)
+
+
+async def test_words_read_again_while_a_batch_is_opened_wait_for_its_claim(w: World) -> None:
+    """The words sent and the version claimed are of one moment: a page being read again waits for the claim."""
+    focus, first = await ready(w)
+    page = w.pages[0]
+    async with w.job() as conn:
+        rows = await focus_repo.entries_to_score(conn, w.case_id)
+        await page_versions.lock_pages(conn, [page])
+        again = asyncio.create_task(w.text(page, "zzalpha", "zzgamma", event="ocr:2"))
+        await asyncio.sleep(0.5)
+        assert not again.done()
+        await focus_read_repo.claim(conn, w.case_id, focus, rows, prompt_version="zz", job_id=uuid.uuid4())
+    await again
+    assert [(r[0], r[3]) for r in stored(w)] == [("asking", first)]
+
+
+async def test_an_answer_about_old_words_is_not_counted_as_a_link(w: World) -> None:
+    focus, _ = await ready(w)
+    job = uuid.uuid4()
+    claim, rows = await claimed(w, focus, job)
+    await w.text(w.pages[0], "zzalpha", "zzgamma", event="ocr:2")
+    await store(w, focus, job, claim, rows)
+    async with w.job() as conn:
+        run = await focus_read_repo.run_of(conn, w.case_id, focus, datetime.now(UTC), asked=True)
+    assert (run.status, run.considered, run.raised, run.not_covered) == ("failed", 0, 0, 1)
 
 
 async def test_fresh_claim_on_the_new_text_version_is_accepted(w: World) -> None:

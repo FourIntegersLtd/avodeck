@@ -85,6 +85,15 @@ class World:
                 )
             await conn.execute("update app.pages set text_source = 'ocr' where id = %s", (page,))
 
+    def listed(self, *pages: uuid.UUID) -> None:
+        """The entries of these pages were looked for, as a run does once it has their words."""
+        self.admin.execute(
+            "insert into app.page_analysis (page_id, bundle_id, extracted_at, entries_extracted_at)"
+            " select id, bundle_id, now(), now() from app.pages where id = any(%s)"
+            " on conflict (page_id) do update set extracted_at = now(), entries_extracted_at = now()",
+            (list(pages),),
+        )
+
     def rows(self, query: str, *params: object) -> list[tuple[object, ...]]:
         return self.admin.execute(query, params or (self.case_id,)).fetchall()
 

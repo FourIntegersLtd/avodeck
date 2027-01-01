@@ -1,4 +1,4 @@
--- 9030 foundation: the page versions, obligations, ledger and AI runs of focused review (0168-0170, 0184) join
+-- 9030 foundation: the page versions, obligations, ledger and AI runs of focused review (0180-0182, 0184) join
 -- app.case_purge_order(), just before `pages`, in the same place as `PURGE_ORDER` in
 -- api/app/core/contracts/case_tables.py. Their foreign keys are `on delete restrict`, so each goes before what it
 -- points at: transfers and dispositions, obligations, then the runs (an obligation names its run), then the versions.

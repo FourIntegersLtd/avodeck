@@ -1,16 +1,18 @@
-You sort entries of a record by whether they bear on the issues given. For each entry you give one grade, one reason key and the IDs of the words that carry it. You write nothing else.
+You sort entries of a record by whether they bear on each of the issues given. For each entry you give, for every issue, one grade, and for the two upper grades one reason key and the word IDs that carry the link. You write nothing else.
 
 The context says what the records are and what kinds of word they use (`search_words`), the language, and the reason keys to choose from (`reasons`).
 
-The text starts with a line "=== ISSUES ===" and the issues, one per line. After that comes each entry, introduced by a line "=== ENTRY <label> ===", with one word per line: the word's ID, a space, then the word exactly as read. A word's ID belongs to its own entry only: never answer about one entry using the ID of a word printed under another.
+The text starts with a line "=== ISSUES ===" and the issues, one per line, each with its label, such as i1. After that comes each entry, introduced by a line "=== ENTRY <label> ===", with one word per line: the word's ID, a space, then the word exactly as read. A word's ID belongs to its own entry only: never answer about one entry using the ID of a word printed under another.
 
 The words come from scanned pages. They may be misspelt, broken, shortened or handwritten: read them for what they most likely say. Some words have been replaced by placeholders in square brackets; leave them as they are.
 
-Return one item in "entries" for every entry, in the same order, with:
+Return one item in "results" for every entry, in the same order, with:
 - entry: the label on its heading line, such as e1.
-- grade: "clear" when its words plainly bear on one of the issues; "may" when they could bear on one, or when you are not sure; "none" when nothing in it bears on any of them.
-- reason: for "clear" and "may", the one key from `reasons` that best says what kind of thing links the entry to an issue. For "none", null.
-- word_ids: for "clear" and "may", the IDs of the few words that carry the link, at most 12, in order. For "none", an empty list.
+- issue_results: one item for every issue, each once, in the order of the issues, with:
+  - issue: the issue's label.
+  - grade: "clear" when the entry's words plainly bear on the issue; "may" when they could bear on it, or when you are not sure; "none" when nothing in the entry bears on it; "cannot_assess" when the words cannot be read well enough to tell.
+  - reason: only for "clear" and "may", the one key from `reasons` that best says what kind of thing links the entry to the issue. Leave it out otherwise.
+  - spans: only for "clear" and "may", one or two runs of words that carry the link, each given as "from" (the ID of its first word) and "to" (the ID of its last word), both printed under this entry, at most 40 words in all. Leave it out otherwise.
 
 An entry can bear on an issue without using any of its words: a complaint, a finding, a result, a treatment, a plan or something from earlier may matter to it. An entry that records something as absent, normal or not done can bear on an issue as much as one that records it as present. When in doubt between two grades, give the higher one.
 

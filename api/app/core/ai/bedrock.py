@@ -41,6 +41,7 @@ class ModelRequest:
     subject: str | None = None
     image_sha256: str | None = None  # a masked page picture (T-10): its hash is part of the recording key
     image: MaskedImage | None = field(default=None, repr=False, compare=False)  # never recorded, never logged
+    thinking: str = "off"  # "off", or the effort asked for (`request_shape`)
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,7 @@ class ModelCallFailure(Exception):
     error_code: str | None = None
     request_id: str | None = None
     cause: str | None = None
+    timed_out: bool = False  # the call may have run and been charged, so a limiter keeps its reservation
 
     def annotated(
         self,
@@ -127,6 +129,8 @@ def _request_record(request: ModelRequest) -> dict[str, Any]:
     record = {f.name: getattr(request, f.name) for f in fields(request) if f.name not in _NOT_RECORDED}
     if request.image_sha256 is None:
         del record["image_sha256"]  # keeps every recording made before pictures existed
+    if request.thinking == "off":
+        del record["thinking"]  # keeps every recording made before thinking could be asked for
     record["context"] = dict(request.context)
     record["schema"] = dict(request.schema)
     return record

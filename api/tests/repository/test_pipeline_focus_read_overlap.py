@@ -29,7 +29,7 @@ import pytest
 from app.core.ai import pii
 from app.core.ai.bedrock import ModelRequest, ModelRequestRefused, ModelResponse, ModelUnavailable, ServiceBusy
 from app.core.ai.kit import AiKit
-from app.features.pipeline import focus_read, focus_read_job, focus_read_repo, focus_repo
+from app.features.pipeline import focus_read, focus_read_job, focus_read_repo, focus_repo, page_versions
 from tests.repository.test_pipeline_focus_job import (
     focus_on,  # noqa: F401  (fixture)
     run,
@@ -53,7 +53,7 @@ from tests.support.seed import Seed
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("focus_on", "ai_read_on")]
 NAMED = re.compile(r"\bzzentry[a-z]\b")
-CALLS_IN_A_TRY = 2  # the kit asks once more about an answer outside the schema
+CALLS_IN_A_TRY = 1  # a call that gives nothing is not asked again in the same sort
 
 
 class Held(Reader):
@@ -137,7 +137,7 @@ async def test_two_reads_at_once_never_ask_the_same_entry_together_nor_past_two_
     monkeypatch.setattr(focus_read_job, "AT_ONCE", 1)
     entries = await named_entries(Dated(admin, seed, h), "abcd")
     freeze(admin, h)
-    reader.script = [recorded("unknown_reason")] * 100
+    reader.script = [RuntimeError("zz")] * 100
     for _ in range(tries_before):
         await run(h)
     await overlap(h, admin, reader)
@@ -297,7 +297,7 @@ async def test_a_sort_that_left_an_entry_to_a_read_without_an_answer_gets_one_mo
 ) -> None:
     entries = await named_entries(Dated(admin, seed, h), "a")
     freeze(admin, h)
-    reader.script = [recorded("unknown_reason")] * 2
+    reader.script = [RuntimeError("zz")]
     async with two_at_a_time(h):
         await sorted_beside(h, admin, reader)
         reader.gate.set()
@@ -396,3 +396,37 @@ async def test_a_run_that_comes_back_late_changes_nothing_of_the_run_that_took_o
     assert row() == ("asking", 2, second.batch_id), "the late run gave back or ended a try that is not its own"
     await store(second.batch_id, {entry: focus_read.Read(entry, "none", None, ())}, set())
     assert row() == ("read", 2, second.batch_id)
+
+
+async def test_an_entry_whose_words_change_while_it_is_asked_about_is_asked_about_again(
+    h: Any,  # noqa: F811
+    admin: psycopg.Connection,
+    seed: Seed,
+    reader: Held,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ninth review 5: the answer about the old words is not used, and a read of the new ones follows by itself."""
+    entry, page = await Dated(admin, seed, h).entry("zz zzclear")
+    freeze(admin, h)
+
+    async def words_change(event: str) -> None:
+        async with await psycopg.AsyncConnection.connect(h.worker_dsn) as conn:  # as another worker would
+            await conn.execute("select set_config('app.job_case_id', %s, true)", (str(h.case_id),))
+            words = await page_versions.stored_words(conn, h.crypto, h.case_id, page)
+            await page_versions.new_text_version(conn, h.case_id, page, event, words, h.crypto)
+
+    await words_change("ocr:1")
+    real, calls = reader.invoke, 0
+
+    async def invoke(request: ModelRequest) -> ModelResponse:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await words_change("ocr:2")
+        return await real(request)
+
+    monkeypatch.setattr(reader, "invoke", invoke)
+    await run(h)
+    assert calls == 2
+    assert jobs_of(admin, h) == ["done", "done"]
+    assert reads(admin, h) == {entry: ("read", "clear")}

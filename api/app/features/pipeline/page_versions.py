@@ -1,4 +1,4 @@
-"""The version histories of a page (migration 0168, ninth review 1): its picture and its words.
+"""The version histories of a page (migration 0180, ninth review 1): its picture and its words.
 
 Every writer is the worker's, inside a job on the case that reads the page. A write is idempotent through
 `(page_id, source_event)`: the same event with the same content changes nothing. The same event with other content
@@ -9,7 +9,7 @@ open obligations to it (`review_obligations.carry_to_new_version`) in the same t
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from psycopg import AsyncConnection
@@ -18,7 +18,7 @@ from app.core.crypto import CaseCrypto, DataKey
 from app.core.words_fingerprint import WordForFingerprint, words_fingerprint
 from app.features.pipeline import paths, review_obligations
 
-BACKFILL = "backfill:0168"
+BACKFILL = "backfill:0180"
 
 
 @dataclass(frozen=True)
@@ -36,6 +36,13 @@ class TextVersion:
     id: uuid.UUID
     words_fingerprint: bytes
     source_event: str
+
+
+async def lock_pages(conn: AsyncConnection, page_ids: Iterable[uuid.UUID]) -> None:
+    """Until the transaction ends, no one else writes a version of these pages, so what is read of them and the
+    versions it is tied to are of one moment. Name them in page order, as every other holder of several takes them."""
+    for page_id in dict.fromkeys(page_ids):
+        await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"page_versions:{page_id}",))
 
 
 async def current_source(conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID) -> SourceVersion | None:
@@ -83,7 +90,7 @@ async def new_source_version(
 ) -> uuid.UUID | None:
     """The page's picture is this one now. The current version is kept when it is the same picture (`force`: a new
     version even so). None when another case holds the page's versions."""
-    await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"page_versions:{page_id}",))
+    await lock_pages(conn, [page_id])
     current = await current_source(conn, case_id, page_id)
     if (
         not force
@@ -127,6 +134,7 @@ async def new_text_version(
     crypto: CaseCrypto,
 ) -> uuid.UUID | None:
     """The page's words are these now, read from its current picture."""
+    await lock_pages(conn, [page_id])
     source = await ensure_source(conn, case_id, page_id, f"reconcile:{event}")
     if source is None:
         return None
@@ -151,9 +159,11 @@ async def new_text_version(
 async def stored_words(
     conn: AsyncConnection, crypto: CaseCrypto, case_id: uuid.UUID, page_id: uuid.UUID
 ) -> list[WordForFingerprint]:
-    """The page's stored words, opened, in `n` order."""
+    """The page's stored words, opened, in `n` order. The positions are read as doubles: the database prints a 4-byte
+    float with six digits, which is not the number it holds."""
     cur = await conn.execute(
-        "select word_id, n, polygon, text, handwritten, struck from app.ocr_words where page_id = %s order by n",
+        "select word_id, n, polygon::float8[], text, handwritten, struck from app.ocr_words where page_id = %s"
+        " order by n",
         (page_id,),
     )
     return [
