@@ -273,7 +273,8 @@ on recorded answers before any live run:
    - no field both give differs: two dates, two yes-or-no answers, words of which neither set holds
      the other, or the same words read two ways; and the two do not give two clinician roles;
    - no identity field has another value in only some of the words the sound record cites for it, as
-     one of two values run together would. This holds whichever answer arrived first;
+     one of two values run together would. This holds whichever answer arrived first. Nor, when the
+     faulted reading has every mandatory field, another value in more words than the sound record's;
    - it carries no conflict, and only one sound record would take it;
    - the faulted readings that sound record would take give no field two ways and no two roles.
      Otherwise all of them are kept.
