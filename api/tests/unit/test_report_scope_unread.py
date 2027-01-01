@@ -47,9 +47,10 @@ def test_the_pages_with_no_facts(failed: int, empty: int, said: str) -> None:
 
 
 @pytest.mark.parametrize(("entries", "counted"), [(1, "1 entry: it is"), (201, "201 entries: each is")])
-def test_the_entries_carry_the_name_of_their_group(entries: int, counted: str) -> None:
+def test_the_entries_not_read_reliably_are_counted_and_name_no_group(entries: int, counted: str) -> None:
     lines = unread_lines(SoftwareUnread(0, 0, entries), "en")
-    assert f'Avodeck\'s group "Could not be read reliably" holds {counted} on a page that is handwritten' in lines[0]
+    assert f"Avodeck could not read {counted.replace(': ', ' reliably: ')} on a page that is handwritten" in lines[0]
+    assert "group" not in lines[0]  # the reading order has no group of that name any more
     assert lines[1].startswith(ABOUT) and len(lines) == 2
 
 
