@@ -144,6 +144,12 @@ class _Page:
     last_refused: int = 0
     stop: bool = False
     empty: bool = False  # lane 0
+    held: bool = False  # already stored at this stage version: no model is asked
+
+    @property
+    def unread(self) -> bool:
+        """Its words were never read: nothing is stored that would stand in the way of a later reading."""
+        return bool(self.loaded.read_failure) or not (self.loaded.stored or self.empty)
 
     @property
     def order(self) -> dict[str, int]:
@@ -754,6 +760,8 @@ class _Run:
             crypto=self.services.crypto,
         )
         await repo.add_possible_duplicates(conn, self.ctx.case_id, [(ids[a], ids[b]) for a, b in pairs])
+        if page.unread:
+            return
         await repo.add_page_result(
             conn,
             page.page_id,
@@ -786,6 +794,7 @@ class _Run:
                 if page.answers and not await repo.has_stage_result(conn, page.page_id, STAGE, STAGE_VERSION):
                     changed += await repo.replace_regions(conn, page.page_id, self.regions(page))
             await page_states.record_region_changes(conn, changed)
+            unwritten: list[uuid.UUID] = []
             for page in pages:
                 try:
                     async with conn.transaction():
@@ -793,17 +802,31 @@ class _Run:
                     written.append(page.page_no)
                 except Exception as exc:  # noqa: BLE001 - raised once the other pages are kept
                     error = error or exc
+                    unwritten.append(page.page_id)
+            await self.mark_unwritten(conn, unwritten)
             await page_states.record_revision(conn, self.ctx.case_id)
         if error is not None:
             raise error
         return written
+
+    async def mark_unwritten(self, conn: Any, page_ids: Sequence[uuid.UUID]) -> None:
+        """A page moved on in this transaction whose write was rolled back is not left looking extracted."""
+        states = await repo.page_states_of(conn, page_ids)
+        await page_states.advance_pages(
+            conn,
+            [
+                page_states.PageMove(page_id, "failed", "extraction_failed")
+                for page_id, state in states.items()
+                if state in ("words_available", "extracted")
+            ],
+        )
 
     async def move(self, conn: Any, pages: Sequence[_Page]) -> None:
         states = await repo.page_states_of(conn, [p.page_id for p in pages])
         moves: list[page_states.PageMove] = []
         for page in pages:
             state = states.get(page.page_id)
-            if not page.loaded.stored or page.loaded.read_failure or state is None:
+            if page.loaded.read_failure or state is None:
                 continue  # its reading of words, not its extraction, says where this page is
             if page.report and not page.answers:
                 if state != "failed":
@@ -829,9 +852,14 @@ class _Run:
         done: list[_Page] = []
         waiting: dict[int, list[_Page]] = {}
         first = min(self.config.lanes)
+        async with self.ctx.transaction() as conn:
+            for page in pages.values():
+                page.held = await repo.has_stage_result(conn, page.page_id, STAGE, STAGE_VERSION)
         for page_id, _ in batch:
             page = pages[page_id]
-            if await self.is_empty(page):
+            if page.held:
+                done.append(page)
+            elif await self.is_empty(page):
                 page.empty = True  # lane 0
                 done.append(page)
             elif not page.loaded.stored or first == lanes.PICTURE_LANE:

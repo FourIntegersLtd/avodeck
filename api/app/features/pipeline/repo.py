@@ -308,7 +308,13 @@ async def settle_facts(
         " where page_id = %s and status = 'suggested' and not " + cited_in_served_sql(),
         (page_id,),
     )
-    await conn.execute("update app.page_analysis set extracted_at = null where page_id = %s", (page_id,))
+    await forget_extraction(conn, [page_id])
+
+
+async def forget_extraction(conn: AsyncConnection, page_ids: Sequence[uuid.UUID]) -> None:
+    """The pages wait to be extracted, and what the lanes stored about their old reading no longer stands."""
+    await conn.execute("update app.page_analysis set extracted_at = null where page_id = any(%s)", (list(page_ids),))
+    await conn.execute("delete from app.page_stage_results where page_id = any(%s)", (list(page_ids),))
 
 
 async def document_to_read(conn: AsyncConnection, document_id: uuid.UUID) -> Document:
@@ -2065,7 +2071,7 @@ async def reset_for_reprocess(conn: AsyncConnection, case_id: uuid.UUID) -> int:
             " where page_id = any(%s) and status = 'suggested' and not " + cited_in_served_sql(),
             (stale,),
         )
-        await conn.execute("update app.page_analysis set extracted_at = null where page_id = any(%s)", (stale,))
+        await forget_extraction(conn, stale)
     return len(stale)
 
 
@@ -2086,6 +2092,7 @@ async def reset_unread(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.U
             " where page_id = any(%s)",
             (job_id, ids),
         )
+        await conn.execute("delete from app.page_stage_results where page_id = any(%s)", (ids,))
     return len(ids)
 
 
@@ -2815,7 +2822,9 @@ _HELD = "f.kind, f.status, f.occurrence_id, f.entry_anchor, f.fields, f.field_wo
 
 async def held_facts(conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID) -> list[HeldFact]:
     cur = await conn.execute(
-        f"select {_HELD} from app.facts f where f.case_id = %s and f.page_id = %s order by f.created_at, f.id",  # noqa: S608
+        f"select {_HELD} from app.facts f where f.case_id = %s and f.page_id = %s"  # noqa: S608
+        " and coalesce(f.withdrawn_reason, '') not in ('reread', 'replaced')"  # the machine's own withdrawals
+        " order by f.created_at, f.id",
         (case_id, page_id),
     )
     return [HeldFact(*r) for r in await cur.fetchall()]

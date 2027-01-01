@@ -38,5 +38,9 @@ alter table app.stage_timings
     check (stage in ('split', 'ocr', 'sort', 'duplicates', 'missing', 'embed', 'lane1', 'lane2', 'lane3', 'sweep'))
     not valid;
 
+-- A new reading of a page's words (or a new extraction the expert asked for) supersedes what was stored for the old
+-- one: the worker removes those rows, so the page is read again at the same stage version.
+grant delete on app.page_stage_results to app_worker;
+
 reset lock_timeout;
 reset role;
