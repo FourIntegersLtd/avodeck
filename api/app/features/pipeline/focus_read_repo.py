@@ -20,7 +20,7 @@ from app.core.contracts.focus import READ_FOCUS, SCORE_FOCUS, RouteRun, RouteSta
 from app.core.contracts.set_aside import not_set_aside_sql
 from app.features.pipeline import focus_raises_repo, focus_repo, page_versions, review_obligations
 from app.features.pipeline.focus import ONE_RAISE, POSSIBLE, Scored
-from app.features.pipeline.focus_read import RAISING, Read, raised
+from app.features.pipeline.focus_read import RAISING, IssueRead, Read, raised
 from app.features.pipeline.focus_repo import EntryRow
 
 MOST_SORTS = 2  # sorts of a version that pay to ask about an entry the model gives no usable answer for
@@ -143,6 +143,7 @@ async def store_batch(
     issue_ids: Sequence[uuid.UUID] = (),
     requires_read: Collection[str] = (),
     failed: Collection[uuid.UUID] = (),
+    partly: Mapping[uuid.UUID, Sequence[tuple[uuid.UUID, IssueRead]]] | None = None,
     run_id: uuid.UUID | None = None,
 ) -> set[uuid.UUID]:
     """One row for each entry of a batch, `not_read` for one with no usable answer, and a raise for each link found.
@@ -154,7 +155,8 @@ async def store_batch(
     grade the pack says needs a read (`requires_read`) owes its page one for that issue; an entry the model could not
     assess for an issue, never answered properly about (`failed`, which is asked about no more), or gave no answer for
     in its last try, owes its page one too. An obligation already there is not written again, and no later answer
-    takes one away.
+    takes one away. `partly`: what was said, by issue, of an entry that has no answer about every issue. The entry has
+    no grade and is asked about again, but a grade in it that needs a read owes one now.
 
     An entry whose page's words changed since it was claimed is stored `stale`: its answer is kept for the history, it
     raises nothing, owes nothing and its try is given back. Returns those entries, which are to be asked about
@@ -231,6 +233,7 @@ async def store_batch(
                 row,
                 reads.get(row.entry_id),
                 failed=stored[row.entry_id],
+                partly=(partly or {}).get(row.entry_id, ()),
                 issue_ids=issue_ids,
                 requires_read=requires_read,
                 run_id=run_id,
@@ -271,19 +274,17 @@ async def _owe_for(
     read: Read | None,
     *,
     failed: bool,
+    partly: Sequence[tuple[uuid.UUID, IssueRead]],
     issue_ids: Sequence[uuid.UUID],
     requires_read: Collection[str],
     run_id: uuid.UUID | None,
     job_id: uuid.UUID,
 ) -> None:
-    """The obligations of one stored answer."""
-    found = read.issues if read is not None else ()
-    positives = [
-        (issue_id, one)
-        for issue_id, one in zip(issue_ids, found, strict=False)
-        if one.grade in RAISING and one.grade in requires_read
-    ]
-    why = SCREENING_FAILED if failed else CANNOT_ASSESS if any(i.grade == "cannot_assess" for i in found) else None
+    """The obligations of one stored answer, or of the part of one there is."""
+    found = list(zip(issue_ids, read.issues, strict=True)) if read is not None else list(partly)
+    positives = [(issue_id, one) for issue_id, one in found if one.grade in RAISING and one.grade in requires_read]
+    unsure = read is not None and any(one.grade == "cannot_assess" for one in read.issues)
+    why = SCREENING_FAILED if failed else CANNOT_ASSESS if unsure else None
     if not positives and why is None:
         return
     source, text = await _versions(conn, case_id, row.page_id, job_id)
