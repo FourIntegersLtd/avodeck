@@ -1,6 +1,6 @@
 code: zz-specialty
 name: Test specialty
-version: 0.0.3
+version: 0.0.4
 profession: therapist
 coverage_roles: [practitioner, supervisor]
 outside_expertise_question_types: [liability]
