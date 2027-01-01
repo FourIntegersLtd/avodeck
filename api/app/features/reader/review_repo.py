@@ -7,7 +7,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from app.core.contracts.focus import current_focus_version, scoring_status
+from app.core.contracts.focus import current_focus_version
 from app.core.contracts.page_states import PageState
 from app.core.contracts.set_aside import not_set_aside_sql
 
@@ -63,7 +63,8 @@ async def answered(conn: AsyncConnection, case_id: uuid.UUID, fact_id: uuid.UUID
     """The conflicting fields already answered for the fact as the system now has it: field to (choice, word ids)."""
     cur = await conn.execute(
         "select r.field, r.choice, r.word_ids from app.fact_resolutions r join app.facts f on f.id = r.fact_id"
-        " where r.case_id = %s and r.fact_id = %s and r.item = 'conflict' and r.result_version = f.result_version",
+        " where r.case_id = %s and r.fact_id = %s and r.item = 'conflict' and r.result_version = f.result_version"
+        " order by r.at",  # a field asked again: the latest answer counts
         (case_id, fact_id),
     )
     return {f: (c, w) for f, c, w in await cur.fetchall()}
@@ -77,14 +78,13 @@ async def result_version(conn: AsyncConnection, fact_id: uuid.UUID) -> int | Non
 async def unsorted_pages(
     conn: AsyncConnection, case_id: uuid.UUID, pages: list[PageState], complete: bool
 ) -> list[int] | None:
-    """The pages the sorting of the records has not finished with, in page order. A page with an entry that has no
-    score waits, and so does every page while the sort is under way. A page that could not be processed, with nothing
-    left to score, does not wait. Pages set aside are not to be read, so they are
-    left out. None while the case has no confirmed focus: nothing is sorted then."""
+    """The pages not sorted yet, in page order: still waiting to be processed, or with an entry the current focus has
+    not scored, whatever a further sort is doing meanwhile. A page that could not be processed, with nothing left to
+    score, does not wait. Pages set aside are not to be read, so they are left out. None while the case has no
+    confirmed focus: nothing is sorted then."""
     focus = await current_focus_version(conn, case_id)
     if focus is None:
         return None
-    sorting = await scoring_status(conn, case_id) != "ready"
     cur = await conn.execute(
         "select p.bundle_page_no, coalesce(bool_or(e.id is not null and s.entry_id is null), false),"  # noqa: S608
         " bool_or(e.id is not null) from app.pages p"
@@ -100,11 +100,16 @@ async def unsorted_pages(
         if page.page_no not in entries:
             continue
         unscored, found = entries[page.page_no]
-        waiting = page.state in ("cut", "words_available") or sorting or unscored
+        waiting = page.state in ("cut", "words_available") or unscored
         # Its entries may not be made yet while the bundle is still being processed.
         if waiting or (page.state == "extracted" and not found and not complete):
             out.append(page.page_no)
     return out
+
+
+async def hold_page_to_look(conn: AsyncConnection, page_id: uuid.UUID) -> None:
+    """Keeps the page's picture from being replaced until this transaction ends (0245)."""
+    await conn.execute("select app.hold_page_to_look(%s)", (page_id,))
 
 
 async def add_acknowledgement(
@@ -211,7 +216,9 @@ async def add_own_eyes(
     )
 
 
-async def counts(conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID) -> tuple[int, str | None, set[int]]:
+async def reading_numbers(
+    conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID
+) -> tuple[int, str | None, set[int]]:
     """Pages with facts, the case's processing state, and the pages this person checked by their own eyes."""
     facts = await _one(
         conn,

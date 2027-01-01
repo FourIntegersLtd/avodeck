@@ -54,7 +54,6 @@ Settle = Annotated[CaseAccess, Depends(require_case_access("fact.verify"))]
 Look = Annotated[CaseAccess, Depends(require_case_access("page.read"))]
 
 _DONE_STATES = ("extracted", "checked", "failed")
-_CHECKED = ("verified", "edited")
 
 
 def _on() -> None:
@@ -101,7 +100,7 @@ async def reading_state(case_id: uuid.UUID, access: View, conn: DbConn, scope: C
     if not pipeline_progressive_ready():
         return ReadingState(enabled=False)
     pages = await page_states.page_states(conn, case_id)
-    with_facts, processing, mine = await review_repo.counts(conn, case_id, scope.person_id)
+    with_facts, processing, mine = await review_repo.reading_numbers(conn, case_id, scope.person_id)
     processed = sum(1 for p in pages if p.state in _DONE_STATES)
     # Only the case says processing is over (ADR 0050 section 4); a case never processed this way has nothing to wait
     # for. The pages cut so far being finished says nothing about those still to come.
@@ -118,14 +117,23 @@ async def reading_state(case_id: uuid.UUID, access: View, conn: DbConn, scope: C
 
 
 @router.get("/pages/{page_no}/review", response_model=PageReviewOut)
-async def page_review(case_id: uuid.UUID, page_no: int, access: View, conn: DbConn, scope: CurrentScope) -> Any:
+async def page_review(
+    case_id: uuid.UUID, page_no: int, access: View, request: Request, conn: DbConn, scope: CurrentScope
+) -> Any:
     _on()
     page_id, _ = await _read_page(conn, case_id, page_no, scope.person_id)
     review = await _review(conn, case_id, page_id)
     items = []
     for fact_id, needs, first, others in await review_repo.open_facts(conn, case_id, page_id):
         duplicates = []
-        settled = await review_repo.answered(conn, case_id, fact_id) if "conflict" in needs else {}
+        settled: set[str] = set()
+        if "conflict" in needs:
+            answers = await review_repo.answered(conn, case_id, fact_id)
+            settled = set(answers)
+            if any(choice == "keep_other" for choice, _ in answers.values()):
+                before = await repo.fact(conn, case_id, fact_id, reader._crypto(request))
+                if before is not None:
+                    settled -= await _stale(request, conn, case_id, before, first, answers)
         if "possible_duplicate" in needs:
             for other, number in await review_repo.open_pairs(conn, case_id, fact_id):
                 seen = await repo.has_read(conn, case_id, number, scope.person_id)
@@ -223,11 +231,12 @@ async def resolve(
                 raise _changed()
             if not await repo.has_read(conn, case_id, pairs[body.other_fact_id], scope.person_id):
                 raise blind_read()
+    other = body.other_fact_id if body.other_fact_id in pairs else None
     revision = await _lock(conn, case_id, page_no, page_id, body.result_hash)
     await repo.hold_page_of(conn, case_id, fact_id)
-    if body.other_fact_id in pairs:
-        await repo.hold_page_of(conn, case_id, body.other_fact_id)
-    ids = [fact_id] + ([body.other_fact_id] if body.other_fact_id in pairs else [])
+    if other is not None:
+        await repo.hold_page_of(conn, case_id, other)
+    ids = [fact_id] if other is None else [fact_id, other]
     await repo.hold_facts(conn, ids)
     before = await repo.fact(conn, case_id, fact_id, crypto)
     open_item = {r[0]: r for r in await review_repo.open_facts(conn, case_id, page_id)}.get(fact_id)
@@ -238,15 +247,14 @@ async def resolve(
     if body.item == "conflict":
         await _answer_conflict(request, conn, case_id, body, before, needs, first, others, scope.person_id, revision)
     else:
-        if body.other_fact_id in pairs:
-            if await review_repo.result_version(conn, body.other_fact_id) != body.other_result_version:
-                raise _changed()
+        if other is not None and await review_repo.result_version(conn, other) != body.other_result_version:
+            raise _changed()
         for one in ids:
             await review_repo.add_resolution(
                 conn, case_id, scope.person_id, revision, one, body.item, None, body.choice, []
             )
-        if body.item == "possible_duplicate" and body.other_fact_id in pairs:
-            await review_repo.close_pair(conn, case_id, fact_id, body.other_fact_id)
+        if other is not None:  # only a possible duplicate names one
+            await review_repo.close_pair(conn, case_id, fact_id, other)
         for one in ids:
             if body.item != "possible_duplicate" or not await review_repo.open_pairs(conn, case_id, one):
                 await page_states.resolve_fact(conn, one, body.item)
@@ -272,8 +280,12 @@ async def _answer_conflict(
     open. Anything that would stop that change is refused before the answer is recorded."""
     field, fact_id = str(body.field), before["id"]
     answers = await review_repo.answered(conn, case_id, fact_id)
-    if field not in others or field in answers:
+    stale = await _stale(request, conn, case_id, before, first, answers)
+    if field not in others or (field in answers and field not in stale):
         raise _changed()
+    if stale and field not in stale and set(others) <= {*answers, field}:
+        raise _changed()  # an earlier answer no longer holds: nothing is recorded, and it is offered again
+    answers = {f: answer for f, answer in answers.items() if f not in stale}
     chosen = first.get(field, [])
     kept = {f: words for f, (choice, words) in answers.items() if choice == "keep_other"}
     if body.choice == "keep_other":
@@ -281,8 +293,8 @@ async def _answer_conflict(
             raise ApiError("invalid", "Choose one of the readings shown.", 422)
         chosen = kept[field] = body.word_ids
     last = set(others) <= {*answers, field}
-    if last and before["status"] in _CHECKED and set(needs) - {"conflict"}:
-        raise ApiError("other_note_first", "Deal with the other note on this finding first, then choose again.", 409)
+    if last and before["status"] in reader._CHECKED and set(needs) - {"conflict"}:
+        raise ApiError("other_note_first", "Deal with the other note on this fact first, then choose again.", 409)
     swapped = None
     if kept and (last or body.choice == "keep_other"):
         swapped = await _swapped(request, conn, case_id, before, first, kept)
@@ -294,6 +306,27 @@ async def _answer_conflict(
     await page_states.resolve_fact(conn, fact_id, "conflict")
     if swapped is not None:
         await _take(request, conn, case_id, fact_id, swapped, person_id)
+
+
+async def _stale(
+    request: Request,
+    conn: DbConn,
+    case_id: uuid.UUID,
+    before: dict[str, Any],
+    first: dict[str, list[str]],
+    answers: dict[str, tuple[str, list[str]]],
+) -> set[str]:
+    """The fields whose kept other reading can no longer be swapped in (a word corrected since it was chosen): the
+    expert is asked about them again."""
+    kept = {f: words for f, (choice, words) in answers.items() if choice == "keep_other"}
+    if not kept:
+        return set()
+    try:
+        await _swapped(request, conn, case_id, before, first, kept)
+    except ApiError as refused:
+        if refused.code == "cannot_swap":
+            return set(kept)
+    return set()
 
 
 class _Swapped(NamedTuple):
@@ -324,15 +357,17 @@ async def _swapped(
     # A value that is not the text of its words (typed by the expert) cannot be rebuilt from them.
     if before["value"] and provenance.atoms(before["value"]) != provenance.atoms(said(before["word_ids"])):
         raise _cannot_swap()
-    staying = {w for name, ids in first.items() if name not in kept for w in ids}
-    dropped: set[str] = set()
     for name in kept:
-        removed = set(first.get(name, [])) - staying
-        if not removed:
-            raise _cannot_swap()  # its words also show another part, which is not changing
-        dropped |= removed
+        # Judged against every other part, answered or not, so that the order of answering makes no difference.
+        if set(first.get(name, [])) <= {w for other, ids in first.items() if other != name for w in ids}:
+            raise _cannot_swap()
+    staying = {w for name, ids in first.items() if name not in kept for w in ids}
+    dropped = {w for name in kept for w in first.get(name, [])} - staying
     cited = (set(before["word_ids"]) - dropped) | {w for ids in kept.values() for w in ids}
     word_ids = [w for w in words if w in cited]
+    for ids in (word_ids, *kept.values()):  # rule 2, as for any value checked as it stands
+        if not repo.shows_unchanged(said(ids), ids, apply_corrections(words, corrections, cited=ids)):
+            raise _cannot_swap()
 
     codes = await repo.case_codes(conn, case_id)
     if codes is None:
@@ -365,7 +400,7 @@ async def _take(
     before = await repo.fact(conn, case_id, fact_id, crypto)  # as it is with the note cleared
     if before is None:
         raise _changed()
-    checked = before["status"] in _CHECKED
+    checked = before["status"] in reader._CHECKED
     after = await repo.change_fact(
         conn,
         fact_id,
@@ -445,12 +480,8 @@ async def record_own_eyes(
     named = "fact.verify" in access.allowed_actions
     check_id = uuid.uuid4()
     async with request.app.state.database.request(scope) as fresh:
-        if named:  # only someone who may write a revision locks it
-            revision = await _lock(fresh, case_id, page_no, page_id, body.result_hash)
-        else:
-            revision = (await page_states.current_revision(fresh, case_id)).number
-            if await reviews.page_result_hash(fresh, case_id, page_id) != body.result_hash:
-                raise _changed()
+        revision = await _lock(fresh, case_id, page_no, page_id, body.result_hash)
+        await review_repo.hold_page_to_look(fresh, page_id)  # row-level security skips `_lock`'s for a helper
         regions = body.region_ids + ([body.region_id] if body.region_id else [])
         if not await review_repo.in_page(fresh, page_id, case_id, body.fact_ids, list(set(regions))):
             raise ApiError("invalid", "That is not on this page.", 422)
@@ -507,7 +538,7 @@ async def hold_revision(conn: DbConn, case_id: uuid.UUID) -> None:
         await page_states.current_revision(conn, case_id, for_write=True)
 
 
-async def checked(conn: DbConn, case_id: uuid.UUID) -> None:
+async def record_checked_revision(conn: DbConn, case_id: uuid.UUID) -> None:
     """A checked fact is a change to the case: record it."""
     if pipeline_progressive_ready():
         await page_states.record_revision(conn, case_id)

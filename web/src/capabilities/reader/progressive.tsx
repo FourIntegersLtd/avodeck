@@ -135,7 +135,6 @@ export function usePageReview(caseId: string, pageNo: number, on: boolean, live:
   }, [review?.result_hash]); // eslint-disable-line react-hooks/exhaustive-deps
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
-  useEffect(() => setProblem(null), [pageNo]);
 
   /** Sends one action with the result the expert is looking at; whatever happened, the page is loaded again. */
   async function send(at: string, run: (seen: { result_hash: string }) => Promise<unknown>): Promise<boolean> {
@@ -218,6 +217,12 @@ export function FactChoices({ factId, kind, pack, state, held, canSettle }: { fa
           )}
         </div>
       ))}
+      {item.needs.includes("possible_duplicate") && !(item.duplicates ?? []).length && (
+        <>
+          <p>{w("review.duplicate_unnamed")}</p>
+          {choose(w("review.complete_as_is"), { item: "possible_duplicate", choice: "both_stand" })}
+        </>
+      )}
       {item.needs.includes("possible_duplicate") &&
         (item.duplicates ?? []).map((d, i) => {
           if (d.fact_id === null) return <p key={i}>{w("review.duplicate_unread")}</p>;
@@ -245,6 +250,8 @@ export function PagePanel({ state, held, canSettle }: { state: PageReviewState; 
   const { caseId, review, busy, problem } = state;
   const words = held.words ?? [];
   if (!review) return null;
+  // Said here when what was pressed has gone from the page since (its card or part is no longer there to say it).
+  const gone = problem && !["new", "look", ...review.items.map((i) => i.fact_id), ...review.late_facts, ...review.regions.map((r) => r.id)].includes(problem.at);
   async function save() {
     if (!outcome) return;
     if (await state.ownEyes({ outcome, ...(limitation.trim() ? { limitation: limitation.trim() } : {}) })) {
@@ -256,6 +263,7 @@ export function PagePanel({ state, held, canSettle }: { state: PageReviewState; 
   return (
     <>
       <Refused caseId={caseId} problem={problem} at="new" />
+      {gone && <Refused caseId={caseId} problem={problem} at={problem.at} />}
       {review.new_information && (
         <div className="rd-open">
           <p className="rd-open__why">{w("state.new_information")}</p>

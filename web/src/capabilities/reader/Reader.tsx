@@ -304,11 +304,16 @@ function ReadPage({ pageNo, find, lists: { queue, clipList, states } }: { pageNo
     }
   }, [caseId, pageNo, factFromUrl]);
 
+  // Page states and the expert's record of them (ADR 0050); null and nothing drawn while switched off.
+  const pageState = states.data?.pages?.find((x) => x.page_no === pageNo);
+  const reviewing = usePageReview(caseId, pageNo, !!states.data && read, states.data?.complete === false, () => {
+    void loadFacts();
+    states.reload();
+  });
   // The words behind "we weren't sure": asked for only when a suggestion has some (the page is then read).
   const unsureIds = (facts ?? []).flatMap((f) => (f.status !== "rejected" ? (f.unsure_word_ids ?? []) : []));
-  const [reviewWantsWords, setReviewWantsWords] = useState(false);
   const [wordsFailed, setWordsFailed] = useState(false);
-  const wantWords = (unsureIds.length > 0 || reviewWantsWords) && pageWords === null;
+  const wantWords = (unsureIds.length > 0 || reviewing.needsWords) && pageWords === null;
   useEffect(() => {
     if (!wantWords) return;
     let live = true;
@@ -321,13 +326,6 @@ function ReadPage({ pageNo, find, lists: { queue, clipList, states } }: { pageNo
     };
   }, [wantWords, caseId, pageNo]);
 
-  // Page states and the expert's record of them (ADR 0050); null and nothing drawn while switched off.
-  const pageState = states.data?.pages?.find((x) => x.page_no === pageNo);
-  const reviewing = usePageReview(caseId, pageNo, !!states.data && read, states.data?.complete === false, () => {
-    void loadFacts();
-    states.reload();
-  });
-  useEffect(() => setReviewWantsWords(reviewing.needsWords), [reviewing.needsWords]);
   const held = { words: pageWords, failed: wordsFailed };
   const canSettle = (item.allowed_actions ?? []).includes("fact.verify");
   // The system moved this page on while it was open: its suggestions may have too.
@@ -1285,7 +1283,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList, states } }: { pageNo
                   {renderCard}
                 </FactList>
               )}
-              <PagePanel key={pageNo} state={reviewing} held={held} canSettle={canSettle} />
+              <PagePanel state={reviewing} held={held} canSettle={canSettle} />
             </>
           )}
           {tab === "clips" && <ClipsTray caseId={caseId} clips={clipList.clips} reload={clipList.reload} onOpen={openClipFrom} loading={clipList.loading} failed={!!clipList.error} />}

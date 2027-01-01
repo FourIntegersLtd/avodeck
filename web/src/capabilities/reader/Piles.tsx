@@ -484,13 +484,14 @@ export function Piles() {
     setMore(null);
     setMoreProblem(null);
   }, [current]);
+  const states = useReadingState(caseId);
   const reload = () => {
+    states.reload();
     core.reload();
     if (pile !== "core") group.reload();
     setChanged((n) => n + 1);
   };
   useOnCaseChange(on ? caseId : null, reload);
-  const states = useReadingState(caseId);
 
   if (!choice.data) return choice.error ? <Navigate to={`/cases/${caseId}/read`} replace /> : <Loading />;
   if (!on) return <Navigate to={`/cases/${caseId}/read`} replace />;

@@ -221,7 +221,7 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       http.post(`${c}/${path}`, async ({ request }) => {
         api.reviewPosts.push({ path: new URL(request.url).pathname.split(`${CASE_ID}/`)[1]!, body: (await request.json()) as Record<string, unknown> });
         if (opts.reviewRefused) return apiError(opts.reviewRefused.status, opts.reviewRefused.code);
-        return json({ new_information: false });
+        return json({});
       }),
     ),
     http.get("/v1/feature-flags", () => (opts.flags === "error" ? apiError(500, "internal") : json({ flags: opts.flags ?? {} }))),

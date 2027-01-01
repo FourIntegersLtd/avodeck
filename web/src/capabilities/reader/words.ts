@@ -147,6 +147,7 @@ export const WORDS = {
   "review.cannot_swap": "This part can't be swapped here. Mark the finding as not right instead.",
   "review.keep": "Keep “{{words}}”",
   "review.duplicate": "This may repeat something on page {{page}}.",
+  "review.duplicate_unnamed": "This may repeat something else in the records.",
   "review.duplicate_unread": "This may repeat something on a page you haven't read yet. Read that page first.",
   "review.same_record": "It's the same record",
   "review.both_stand": "Both stand",
