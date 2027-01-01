@@ -317,7 +317,7 @@ def _incomplete(page: Page) -> list[dict[str, Any]]:
     return [page.fact("result", test="Potassium")]
 
 
-@pytest.mark.parametrize("bad,code", [(_bad_words, "refused_value"), (_incomplete, "refused_value")])
+@pytest.mark.parametrize("bad,code", [(_bad_words, "rejected_share"), (_incomplete, "rejected_share")])
 async def test_a_failed_check_sends_the_page_to_lane_2(
     world: Opener, bad: Callable[[Page], list[dict[str, Any]]], code: str
 ) -> None:
@@ -353,6 +353,39 @@ async def test_a_lane_1_call_that_fails_sends_the_page_to_lane_2(world: Opener, 
         (report,) = reports(h)
         assert code in reasons(report)
         assert [f["model_id"] for f in facts_of(h)] == [LANE_IDS[2]]
+
+
+TESTS = ("Sodium", "Chloride", "Calcium", "Glucose", "Albumin", "Ferritin", "Folate", "Lithium", "Magnesium")
+
+
+async def test_one_refusal_in_ten_is_accepted_recorded_and_left_to_the_sweep(world: Opener) -> None:
+    lines = [["Surgery note 12 Mar 2021", *(f"{name} 5.9 mmol" for name in TESTS), "Urea 7.1 mmol"]]
+
+    def script(lane: int, page: Page) -> list[dict[str, Any]]:
+        kept = []
+        for n, name in enumerate(TESTS):  # every line prints the same value, so each is found by its place
+            fact = page.fact("result", test=name)
+            fact["fields"] += [
+                {"name": f, "word_ids": page.find(t, n)} for f, t in (("value", "5.9"), ("unit", "mmol"))
+            ]
+            kept.append(fact)
+        refused = page.fact("result", test="Urea", value="7.1", unit="mmol")
+        return [*kept, {**refused, "record_anchor": "p9w999"}]
+
+    model = model_of(script)
+    async with world(model, lines) as h:
+        (report,) = reports(h)
+        assert report["lanes"][0]["reasons"] == [] and report["lane_reached"] == 1
+        assert len(facts_of(h)) >= len(TESTS)
+        (sent,) = pages_in(model.calls(1)[0].text)
+        assert set(sent.find("Urea")) <= set(report["lanes"][0]["flagged"])
+        (row,) = rows(
+            h,
+            "select a.refusal_codes from app.page_analysis a where a.bundle_id ="
+            " (select bundle_id from app.cases where id = %s)",
+            h.case_id,
+        )
+        assert row["refusal_codes"] == ["anchor_not_offered"]
 
 
 async def test_lane_2_finding_fewer_facts_loses_nothing(world: Opener) -> None:

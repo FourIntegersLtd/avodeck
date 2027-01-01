@@ -12,7 +12,8 @@ A fact printed more than once on a page is looked for at its own printing (`occu
 The run file, per page (`detail[str(page)]`): `words` (`id`, `text`, `struck`, `conf`), `answers` (the
 T-07b answers in the order asked: `origin` first, coverage or retry, and `facts` with `kind`, `value`,
 `word_ids`, `status` kept, refused or struck), `stood` (the index of the answer the job kept), `copy`,
-`reason` (the coverage reason stored), `unreadable`, `handwriting`. `facts` holds the stored facts.
+`reason` (the coverage reason stored), `unreadable`, `handwriting`, and the router's own numbers: `entry_share`,
+`open_regions`, and each answer's `sound` and `faulted` counts. `facts` holds the stored facts.
 
 A cause is assigned to each miss once, in this order: the page was set aside as a copy; no answer named
 the fact; the answer that stood was refused for provenance or dropped as struck; the answer that stood
@@ -34,7 +35,7 @@ from typing import Any
 from app.core.ai import mask
 from app.core.ai.provenance import atoms
 from app.evals import live_score
-from app.features.pipeline import coverage
+from app.features.pipeline import coverage, lanes
 
 ABSENT = "absent_from_recording"
 REJECTED = "rejected_by_provenance"
@@ -269,6 +270,11 @@ def _claims(
     return out
 
 
+def _stored_as_kept(f: Mapping[str, Any]) -> bool:
+    """Kept by the router's reading and by the recorded job's, which drops a fact with any crossed-out word."""
+    return f["status"] == "kept" and not f.get("dropped")
+
+
 def _cause(run: Mapping[str, Any], fact: Mapping[str, Any], matches: Sequence[tuple[int, Mapping[str, Any]]]) -> str:
     page = int(fact["page"])
     detail = _detail(run, page)
@@ -280,17 +286,17 @@ def _cause(run: Mapping[str, Any], fact: Mapping[str, Any], matches: Sequence[tu
         return ABSENT
     here = [f for i, f in matches if i == stood]
     stored = [f for f in run["facts"] if int(f["page"]) == page and str(f["kind"]) == str(fact["kind"])]
-    kept = [f for f in here if f["status"] == "kept"]
+    kept = [f for f in here if _stored_as_kept(f)]
     if kept:
         same = sum(1 for f in stored if _names(f, fact))
-        listed = [f for f in _standing(detail) if f["status"] == "kept" and _names(f, fact)]
+        listed = [f for f in _standing(detail) if _stored_as_kept(f) and _names(f, fact)]
         cited = collections.Counter((_value(f), frozenset(f["word_ids"])) for f in listed)
         if same and len(listed) > same and cited[_value(kept[0]), frozenset(kept[0]["word_ids"])] > 1:
             return MERGED
         if stored and not same:
             return NOT_MATCHED
         return OTHER
-    if any(f["status"] == "kept" for _, f in matches):
+    if any(_stored_as_kept(f) for _, f in matches):
         origin = answers[stood].get("origin") if stood < len(answers) else None
         return COVERAGE_RETRY if origin == "coverage" else REPLACED
     if any(f["status"] == "refused" for _, f in matches):
@@ -338,6 +344,23 @@ def annotation_errors(run: Mapping[str, Any], expected: Sequence[Mapping[str, An
     return out
 
 
+def _over_share(answer: Mapping[str, Any], rules: Rules) -> bool:
+    """The router's rejected share for one answer, on the counts the run stored; without them, from the statuses:
+    each refused fact once, crossed-out ones not offered."""
+    statuses = [f["status"] for f in answer.get("facts") or []]
+    sound = answer.get("sound", statuses.count("kept"))
+    faulted = answer.get("faulted", statuses.count("refused"))
+    return lanes.over_rejected_share(sound, faulted, rules.max_rejected_share)
+
+
+def _below_floor(detail: Mapping[str, Any]) -> bool:
+    """The router's coverage check on the stored reason. A run file with no entry share or open regions for a
+    page cannot show it was read, so `no_facts` then counts."""
+    reason = detail.get("reason")
+    share, regions = float(detail.get("entry_share") or 0.0), int(detail.get("open_regions") or 0)
+    return reason in COVERAGE_REASONS and lanes.coverage_failed(reason, share, regions)
+
+
 def signals_for(
     run: Mapping[str, Any], fact: Mapping[str, Any], rules: Rules, at: Collection[str] | None = None
 ) -> dict[str, bool | None]:
@@ -352,17 +375,13 @@ def signals_for(
     cited = {w for f in kept if set(f["word_ids"]) & at for w in f["word_ids"]} & at
     uncited = bool(at) and not cited
 
-    def rejected_share(a: Mapping[str, Any]) -> float:
-        facts = a.get("facts") or []
-        return sum(f["status"] == "refused" for f in facts) / len(facts) if facts else 0.0
-
     wrong = any(set(f["word_ids"]) & at and not _names(f, fact) for f in kept)
     conf = [float(w["conf"]) for w in words if w["id"] in at] or [float(w["conf"]) for w in words]
     low = bool(conf) and sum(conf) / len(conf) < rules.low_confidence
     page_words = {text[w].casefold() for w in text if not any(x["id"] == w and x.get("struck") for x in words)}
     return {
-        "provenance_rejection": any(rejected_share(a) > rules.max_rejected_share for a in answers),
-        "coverage_below_floor": detail.get("reason") in COVERAGE_REASONS,
+        "provenance_rejection": any(_over_share(a, rules) for a in answers),
+        "coverage_below_floor": _below_floor(detail),
         "refusal_on_fact_region": any(
             f["status"] == "refused" and set(f["word_ids"]) & at for a in answers for f in a.get("facts") or []
         ),
@@ -462,12 +481,9 @@ def signal_pages(run: Mapping[str, Any], rules: Rules) -> dict[str, int | None]:
         uncited = bool(coverage.countable_words(list(live.items()), cited))
         lower = {t.casefold() for t in live.values()}
         low = any(float(w["conf"]) < rules.low_confidence for w in words if str(w["id"]) in live)
-        shares = [
-            sum(f["status"] == "refused" for f in a["facts"]) / len(a["facts"]) for a in answers if a.get("facts")
-        ]
         hits = {
-            "provenance_rejection": any(v > rules.max_rejected_share for v in shares),
-            "coverage_below_floor": detail.get("reason") in COVERAGE_REASONS,
+            "provenance_rejection": any(_over_share(a, rules) for a in answers),
+            "coverage_below_floor": _below_floor(detail),
             "refusal_on_fact_region": any(f["status"] == "refused" for f in facts),
             "words_cited_by_nothing": uncited,
             "narrative_candidate": bool(lower & (rules.narrative_words or frozenset())),

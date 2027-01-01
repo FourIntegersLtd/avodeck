@@ -182,7 +182,7 @@ async def test_a_pause_stores_the_answers_already_received(
             f" join app.pages p on p.id = r.page_id where {bundle} and r.stage = 'lane1'",  # noqa: S608
             (cases[0],),
         ).fetchall()
-        assert [a for a, _ in found] == ["escalate"] and "refused_value" in found[0][1]
+        assert [a for a, _ in found] == ["escalate"] and "rejected_share" in found[0][1]
 
 
 # --- 4: a page break between two page batches --------------------------------------------------------
