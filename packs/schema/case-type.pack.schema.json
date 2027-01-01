@@ -97,6 +97,27 @@
       "uniqueItems": true,
       "default": ["named_expert"],
       "description": "Case roles who may verify a fact. named_expert must always be in this list for any pack where the named expert signs the report."
+    },
+    "ai_screening": {
+      "type": "object",
+      "description": "Which screening grades must be read before sign-off, and when to warn that a large share of pages was graded clear. A key left out takes its default; an overlay's key replaces the case type's.",
+      "properties": {
+        "requires_read": {
+          "type": "array",
+          "items": {
+            "enum": ["none", "may", "clear", "cannot_assess"]
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "default": ["clear"]
+        },
+        "clear_share_warning": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false,
