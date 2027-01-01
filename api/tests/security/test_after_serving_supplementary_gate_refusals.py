@@ -15,7 +15,7 @@ from psycopg import AsyncConnection
 
 from app.core.contracts import page_states
 from app.core.db import Database
-from tests.fixtures.report.manifest import disposition, region
+from tests.fixtures.report.manifest import disposition, needs, region
 from tests.fixtures.test_after_serving_world import (  # noqa: F401
     Scripted,
     World,
@@ -155,3 +155,87 @@ async def test_a_case_is_progressive_with_the_flag_and_a_processing_state(
     monkeypatch.setenv(FLAG, flag)
     processed(admin, served, state)
     assert await page_states.is_progressive(aconn, served.case) is expected
+
+
+# Review round 2: what is still open on a cited page refuses as it does for the first report (`report/manifest.py`).
+OPEN = [
+    ("conflict", "open_conflict"),
+    ("possible_duplicate", "open_duplicate"),
+    ("incomplete", "open_incomplete"),
+    ("late", "late_facts_unacknowledged"),
+]
+
+
+def open_item(admin: psycopg.Connection, w: World, page: int, what: str) -> None:
+    """Leave one fact on the page with `what` still to resolve."""
+    row = admin.execute("select id from app.facts where page_id = %s order by id limit 1", (w.pages[page],)).fetchone()
+    assert row is not None, "the page has a fact"
+    needs(admin, row[0], what)
+
+
+@pytest.mark.parametrize(("what", "code"), OPEN)
+async def test_something_still_open_on_a_cited_page_is_not_signed(
+    what: str,
+    code: str,
+    progressive: None,
+    make_path: Callable[[], Any],
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    served: World,
+) -> None:
+    path = await make_path()
+    put_state(admin, served, "checked")
+    processed(admin, served)
+    open_item(admin, served, path.page, what)
+    assert refusal(await sign(client_for, served, path)) == [item(code, path.page)]
+
+
+@pytest.mark.parametrize(("what", "code"), OPEN)
+async def test_something_open_on_a_page_not_cited_does_not_stop_signing(
+    what: str,
+    code: str,
+    progressive: None,
+    make_path: Callable[[], Any],
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    served: World,
+) -> None:
+    path = await make_path()
+    put_state(admin, served, "checked")
+    processed(admin, served)
+    open_item(admin, served, 2, what)  # neither path cites the third page
+    resp = await sign(client_for, served, path)
+    assert resp.status_code == 200, resp.text
+
+
+async def test_a_cited_page_whose_facts_changed_since_they_were_acknowledged_is_not_signed(
+    progressive: None,
+    make_path: Callable[[], Any],
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    served: World,
+) -> None:
+    path = await make_path()
+    put_state(admin, served, "checked")
+    processed(admin, served)
+    admin.execute(
+        "insert into app.late_fact_acknowledgements (case_id, page_id, person_id, revision, fact_ids, result_hash)"
+        " values (%s, %s, %s, 0, '{}', repeat('a', 64))",
+        (served.case, served.pages[path.page], served.expert),
+    )
+    assert refusal(await sign(client_for, served, path)) == [item("late_facts_unacknowledged", path.page)]
+
+
+async def test_a_cited_page_that_failed_and_was_then_set_aside_is_a_citation_problem(
+    progressive: None,
+    make_path: Callable[[], Any],
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    served: World,
+) -> None:
+    path = await make_path()
+    put_states(admin, served, path.page, "failed")
+    processed(admin, served)
+    admin.execute("update app.pages set quarantined = true where id = %s", (served.pages[path.page],))
+    resp = await sign(client_for, served, path)
+    assert resp.status_code == 409 and resp.json()["error"]["code"] == "citation_problems", resp.text

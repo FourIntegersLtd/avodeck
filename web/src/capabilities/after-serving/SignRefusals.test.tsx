@@ -43,6 +43,19 @@ describe.each(Object.keys(SCREENS) as Array<keyof typeof SCREENS>)("signing the 
     expect(screen.getByText("Page 9 has parts for you to check yourself. Open it, deal with them, then sign again.")).toBeInTheDocument();
   });
 
+  test("not_signable says what is still open on each page", async () => {
+    await SCREENS[name]({ open: [
+      { code: "open_conflict", count: 1, pages: [2] },
+      { code: "open_duplicate", count: 2, pages: [3, 5] },
+      { code: "open_incomplete", count: 1, pages: [6] },
+      { code: "late_facts_unacknowledged", count: 1, pages: [8] },
+    ] }, "not_signable");
+    expect(await screen.findByText("Page 2 has two readings that disagree. Open it and choose, then sign again.")).toBeInTheDocument();
+    expect(screen.getByText("Pages 3 and 5 may record the same thing twice. Open them and check, then sign again.")).toBeInTheDocument();
+    expect(screen.getByText("Page 6 has a fact with something missing. Open it and check, then sign again.")).toBeInTheDocument();
+    expect(screen.getByText("New information was found on page 8 since you read it. Open it and check, then sign again.")).toBeInTheDocument();
+  });
+
   test("citation_problems says a cited fact no longer stands", async () => {
     await SCREENS[name]({}, "citation_problems");
     expect(await screen.findByText("A fact you cite has changed, been rejected or is on a page you have set aside, so this has not been signed. Check your citations, then sign again.")).toBeInTheDocument();
