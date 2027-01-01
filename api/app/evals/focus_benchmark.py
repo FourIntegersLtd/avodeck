@@ -37,11 +37,12 @@ from app.core.ai import bedrock_live, pii
 from app.core.ai.bedrock import ModelCallFailure, ModelRequest, ModelUnavailable
 from app.core.ai.limiter import Reservation, TokenLimiter
 from app.core.ai.request_shape import model_family, request_shape
-from app.core.config import AiSettings, ConfigError, ai_settings
+from app.core.config import AiSettings, ConfigError, FocusBatchSettings, ai_settings, focus_batch_settings
 from app.core.packs import MergedPack
 from app.evals.focus_routes import bundle_files, load
 from app.features.pipeline import focus_read
 from app.features.pipeline.focus import Word
+from app.features.pipeline.focus_read_job import high_estimate
 
 TASK_NAME = "focus-benchmark"
 ROLES = ("sonnet", "haiku")  # the order the arms are run in
@@ -116,6 +117,7 @@ class Asked:
     accepts: Mapping[str, Any]
     estimated_input: int  # as the job estimates it: characters of the instructions and request, over four
     most_input: int  # an upper bound for the spend: a token a character, schema and pack context included
+    quota_input: int  # what the job admits the limiter on
 
 
 def build(about: Material, model_id: str, entries: int, repeat: int, max_tokens: int) -> Asked:
@@ -139,9 +141,9 @@ def build(about: Material, model_id: str, entries: int, repeat: int, max_tokens:
         task_id=task.task_id,
     )
     most = len(task.system) + len(text) + len(json.dumps(dict(context))) + len(json.dumps(dict(task.schema))) + 2000
-    return Asked(
-        request, items, len(about.issues), task.accepts or task.schema, (len(task.system) + len(text)) // 4, most
-    )
+    quota = high_estimate(task.system + text + json.dumps(task.schema) + json.dumps(context, default=str))
+    estimate = (len(task.system) + len(text)) // 4
+    return Asked(request, items, len(about.issues), task.accepts or task.schema, estimate, most, quota)
 
 
 # Money ---------------------------------------------------------------------------------------------------
@@ -234,6 +236,7 @@ class Row:
     max_tokens: int
     outcome: str = "error"
     estimated_input_tokens: int = 0
+    limiter_estimate_tokens: int = 0
     input_tokens: int | None = None
     output_tokens: int | None = None
     thinking_tokens: int | None = None
@@ -371,10 +374,12 @@ class Benchmark:
         budget: Budget,
         repeats: int,
         out: Path,
+        sizes: FocusBatchSettings,
     ) -> None:
         self.settings, self.client, self.about = settings, client, about
         self.models, self.prices, self.price_source = models, prices, price_source
         self.budget, self.repeats, self.out = budget, repeats, out
+        self.sizes = sizes
         self.client.client = _Watched(client.client)
         self.reasons = [reason.key for reason in about.pack.focus_raise_reasons()]
         self.rows: list[Row] = []
@@ -417,6 +422,7 @@ class Benchmark:
             issues=asked.issues,
             max_tokens=request.max_tokens,
             estimated_input_tokens=asked.estimated_input,
+            limiter_estimate_tokens=asked.quota_input,
             worst_usd=price.cost(asked.most_input, request.max_tokens),
         )
 
@@ -465,7 +471,7 @@ class Benchmark:
         self.budget.take(row.worst_usd)
         waiting = clock()
         while True:
-            admitted = limiter.admit(asked.estimated_input, asked.request.max_tokens, clock())
+            admitted = limiter.admit(asked.quota_input, asked.request.max_tokens, clock())
             if admitted.reservation is not None:
                 break
             if admitted.wait_seconds is None:
@@ -522,7 +528,7 @@ class Benchmark:
             raise bound
 
     async def model(self, role: str, model_id: str) -> None:
-        cap = focus_read.MAX_TOKENS
+        cap = self.sizes.output_cap
         limiter = TokenLimiter.from_settings(self.settings)  # each model has its own quota
         one = build(self.about, model_id, ARMS[0], 0, cap)
         try:
@@ -570,7 +576,7 @@ def add_arguments(group: argparse._ArgumentGroup) -> None:
     )
     group.add_argument("--price-source", help="where the prices were read, and when")
     group.add_argument("--repeats", type=int, default=REPEATS, help="requests an arm")
-    group.add_argument("--issues", type=int, default=focus_read.GROUP_SIZE, help="issues in a request, 1 to 10")
+    group.add_argument("--issues", type=int, help="issues in a request; default and most: the job's group size")
 
 
 def _prices(given: Sequence[str]) -> dict[str, Price]:
@@ -595,15 +601,15 @@ def _models(settings: AiSettings) -> dict[str, str | None]:
     return {"sonnet": settings.models.get("sonnet"), "haiku": haiku}
 
 
-def _plan(args: argparse.Namespace, prices: Mapping[str, Price]) -> None:
-    about = material(args.issues)
+def _plan(args: argparse.Namespace, prices: Mapping[str, Price], sizes: FocusBatchSettings, issues: int) -> None:
+    about = material(issues)
     total_calls, total_usd = 0, 0.0
     print(f"planned calls, {len(about.issues)} issues a request, no request sent:")
     for role in ROLES:
         price = prices.get(role)
         lines = [("token count probe", 0, 1, 1), (f"output cap probe {PROBE_CAP}", PROBE_CAP, 1, 1)]
-        lines += [(f"arm {n} entries", focus_read.MAX_TOKENS, n, args.repeats) for n in ARMS]
-        lines += [(f"burst of {BURST}, 1 entry", focus_read.MAX_TOKENS, 1, BURST)]
+        lines += [(f"arm {n} entries", sizes.output_cap, n, args.repeats) for n in ARMS]
+        lines += [(f"burst of {BURST}, 1 entry", sizes.output_cap, 1, BURST)]
         print(f"{role}:")
         for name, cap, entries, times in lines:
             sent = [build(about, role, entries, n % args.repeats, cap or 1) for n in range(times)]
@@ -624,12 +630,14 @@ def command(args: argparse.Namespace, env: Mapping[str, str] | None) -> int:
     source = dict(os.environ if env is None else env)
     try:
         prices = _prices(args.price)
-        if not 1 <= args.issues <= focus_read.GROUP_SIZE or args.repeats < 1:
-            raise ConfigError("--issues must be 1 to 10 and --repeats at least 1")
+        sizes = focus_batch_settings(source)
+        issues = sizes.group_size if args.issues is None else args.issues
+        if not 1 <= issues <= sizes.group_size or args.repeats < 1:
+            raise ConfigError(f"--issues must be 1 to {sizes.group_size} and --repeats at least 1")
         if args.scratch_dir is not None:
             raise ConfigError("it takes no database: --scratch-dir is not one of its options")
         if args.dry_run:
-            _plan(args, prices)
+            _plan(args, prices, sizes, issues)
             return 0
         if not args.confirm_paid:
             raise ConfigError("it makes paid model calls: it runs only with --confirm-paid")
@@ -650,7 +658,7 @@ def command(args: argparse.Namespace, env: Mapping[str, str] | None) -> int:
         models = _models(settings)
         if unpriced := [role for role, model in models.items() if model and role not in prices]:
             raise ConfigError(f"--price is not given for {' '.join(unpriced)}")
-        about = material(args.issues)
+        about = material(issues)
         client = live_client(settings, source)
     except (ConfigError, ValueError) as problem:
         print(f"{TASK_NAME} cannot run: {problem}", file=sys.stderr)
@@ -671,6 +679,7 @@ def command(args: argparse.Namespace, env: Mapping[str, str] | None) -> int:
         budget=Budget(args.max_calls, args.max_usd),
         repeats=args.repeats,
         out=out,
+        sizes=sizes,
     )
     asyncio.run(run.run())
     print(

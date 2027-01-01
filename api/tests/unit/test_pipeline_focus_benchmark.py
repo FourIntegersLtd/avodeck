@@ -439,9 +439,7 @@ def test_make_loads_the_env_file_as_start_does() -> None:
     assert "--task focus-benchmark $(ARGS)" in lines["bench-focus"]
 
 
-def test_the_arms_follow_the_jobs_own_sizes_and_limiter_estimate(
-    stand_in: Callable[..., Boto], tmp_path: Path
-) -> None:
+def test_the_arms_follow_the_jobs_own_sizes_and_limiter_estimate(stand_in: Callable[..., Boto], tmp_path: Path) -> None:
     stand_in()
     out = tmp_path / "b.json"
 
