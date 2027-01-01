@@ -78,3 +78,46 @@ async def test_a_run_stopped_at_the_limit_saves_what_it_paid_for(scratch: Scratc
     assert result["spent_pounds"] <= 0.30
     saved = [json.loads(line) for line in (tmp_path / "run.jsonl").read_text().splitlines()]
     assert saved[-1]["type"] == "report" and saved[-1]["partial"]
+
+
+def state_of(path: Path) -> dict[str, Any]:
+    return next(x for x in (json.loads(line) for line in path.read_text().splitlines()) if x["type"] == "state")
+
+
+async def test_the_recorded_answers_pass_coverage_and_completeness(scratch: Scratch, tmp_path: Path) -> None:
+    await recorded(scratch, tmp_path / "run.jsonl")
+    state = state_of(tmp_path / "run.jsonl")
+    first = [(r["page"], r["lanes"][0]) for r in state["reports"] if r["lanes"]]
+    assert first
+    uncovered = [page for page, lane in first if "coverage" in lane["reasons"] and lane["facts"]]
+    assert not uncovered, f"pages with facts failed coverage: {uncovered}"
+    incomplete = [page for page, lane in first if "refused_value" in lane["reasons"]]
+    assert len(incomplete) <= 2, f"recorded answers were refused or incomplete on pages {incomplete}"
+
+
+async def test_a_replay_that_asks_what_was_never_saved_is_partial(scratch: Scratch, tmp_path: Path) -> None:
+    await recorded(scratch, tmp_path / "run.jsonl", env={"LANE_QA_SAMPLE_RATE": "0"})
+    again = await recorded(
+        scratch, tmp_path / "again.jsonl", env={"LANE_QA_SAMPLE_RATE": "1"}, replay=tmp_path / "run.jsonl"
+    )
+    assert again["unanswered"] > 0 and again["partial"] and again["stopped"] == "unanswered_in_replay"
+
+
+async def test_a_run_stopped_half_way_and_resumed_scores_as_an_unbroken_one(
+    scratch: Scratch, tmp_path: Path
+) -> None:
+    whole = await recorded(scratch, tmp_path / "whole.jsonl")
+    half = whole["spent_pounds"] / 2
+    stopped = await recorded(scratch, tmp_path / "half.jsonl", limit_pounds=half)
+    assert stopped["stopped"] == "money_limit"
+    read = named(stopped)["pages_read"]
+    assert 0 < read["part"] < read["whole"] == len(subset_numbers())
+
+    resumed = await recorded(scratch, tmp_path / "rest.jsonl", resume=tmp_path / "half.jsonl")
+    assert not resumed["partial"], resumed["stopped"]
+    assert scores(resumed) == scores(whole)
+    assert resumed["spent_pounds"] == pytest.approx(
+        lanes_live.spent_usd(tmp_path / "rest.jsonl") / lanes_live.USD_PER_GBP
+    )
+    assert resumed["spent_pounds"] >= stopped["spent_pounds"], "what was already spent still counts"
+    assert resumed["spent_pounds"] == pytest.approx(whole["spent_pounds"], rel=0.25), "saved answers are not paid twice"

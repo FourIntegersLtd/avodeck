@@ -53,7 +53,8 @@ class Slow:
         self.widest = max(self.widest, self.open)
         self.first_sent.set()
         await self.release.wait()
-        await asyncio.sleep(0)
+        for _ in range(10):  # long enough in turns, not in time, for the other calls to be open too
+            await asyncio.sleep(0)
         self.open -= 1
         if self.fail is not None:
             raise self.fail
