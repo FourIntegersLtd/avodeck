@@ -1,0 +1,144 @@
+"""The sweep's one short question about a page's candidate regions, and the reading of its answer (decision 0049
+rules 1 and 3). Pure: no database, no model call, no logging.
+
+The model points and writes no value: for each region, whether it holds a fact and, if so, its kind, anchors and
+the word IDs of each field. The server builds the values later, from the cited words (rule 2).
+
+- `task_for(pack, max_tokens)`: the task, its answer shape generated from the case's packs.
+- `question(batch, page_text)`: `page_text` (already identifier-stripped, rule 7) and the regions by word ID,
+  with fixed labels only: no word of the page is added.
+- `read_answer(output, batch, words, pack)`: the pointed answers, and the regions still unresolved with a label.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
+from typing import Any
+
+from app.core.ai.kit import AiTask
+from app.core.packs import MergedPack
+from app.features.pipeline.extract import MODEL_ROLE
+from app.features.pipeline.lane_types import Candidate, PageWord, RegionReason, UnresolvedRegion
+
+TASK_ID = "T-07s"
+PROMPT_VERSION = "2027-01-01.1"
+REGIONS_MARK = "=== REGIONS ==="
+_ID = 40
+_MAX_ANSWERS = 64
+_MAX_CITED = 200
+
+
+@dataclass(frozen=True)
+class PointedAnswer:
+    candidate_id: str
+    kind: str
+    entry_anchor: str
+    record_anchor: str
+    fields: tuple[tuple[str, tuple[str, ...]], ...]  # (field name, word IDs)
+
+
+@dataclass(frozen=True)
+class SweepAnswer:
+    pointed: tuple[PointedAnswer, ...]
+    unresolved: tuple[UnresolvedRegion, ...]
+    refused: int  # answers about a region that was not asked
+
+
+@cache
+def _system() -> str:
+    return (Path(__file__).parent / "prompts" / "t07s.txt").read_text()
+
+
+def _closed(**properties: Any) -> dict[str, Any]:
+    return {"type": "object", "additionalProperties": False, "required": list(properties), "properties": properties}
+
+
+def task_for(pack: MergedPack, max_tokens: int) -> AiTask:
+    kinds = pack.fact_kinds()
+    names = sorted({name for kind in kinds for name in kind.get("fields", {})})
+    one_id = {"type": "string", "minLength": 1, "maxLength": _ID}
+    anchor = {"type": ["string", "null"], "maxLength": _ID}
+    cited = {"type": "array", "minItems": 1, "maxItems": _MAX_CITED, "items": one_id}
+    region = _closed(
+        candidate_id=one_id,
+        has_fact={"type": "boolean"},
+        kind={"enum": [*(k["key"] for k in kinds), None]},
+        entry_anchor=anchor,
+        record_anchor=anchor,
+        fields={"type": "array", "maxItems": len(names), "items": _closed(name={"enum": names}, word_ids=cited)},
+    )
+    return AiTask(
+        task_id=TASK_ID,
+        prompt_version=PROMPT_VERSION,
+        model=MODEL_ROLE,
+        system=_system(),
+        schema=_closed(regions={"type": "array", "maxItems": _MAX_ANSWERS, "items": region}),
+        max_tokens=max_tokens,
+    )
+
+
+def _line(candidate: Candidate) -> str:
+    parts = [candidate.candidate_id, "words " + " ".join(candidate.word_ids), "looks " + " ".join(candidate.classes)]
+    if candidate.kinds:
+        parts.append("may be " + " ".join(candidate.kinds))
+    if candidate.check:
+        parts.append(f"check {candidate.check}")
+    if candidate.context:
+        parts.append(" ".join(f"{k}={v}" for k, v in sorted(candidate.context.items())))
+    return " | ".join(parts)
+
+
+def question(batch: Sequence[Candidate], page_text: str) -> str:
+    return "\n".join([page_text, "", REGIONS_MARK, *(_line(c) for c in batch)])
+
+
+def _pointed(
+    answer: Mapping[str, Any], fields_of: Mapping[str, Mapping[str, Any]], words: Mapping[str, PageWord]
+) -> PointedAnswer | RegionReason:
+    kind, entry, record = answer.get("kind"), answer.get("entry_anchor"), answer.get("record_anchor")
+    if kind not in fields_of or entry not in words or record not in words:
+        return "not_asked"
+    fields = tuple(
+        (f["name"], tuple(f["word_ids"])) for f in answer.get("fields", []) if f["name"] in fields_of[str(kind)]
+    )
+    ids = [w for _, cited in fields for w in cited]
+    if not ids or any(w not in words for w in ids):
+        return "not_asked"
+    if any(words[w].struck for w in ids):
+        return "struck"
+    return PointedAnswer(str(answer["candidate_id"]), str(kind), str(entry), str(record), fields)
+
+
+def read_answer(
+    output: Mapping[str, Any] | None, batch: Sequence[Candidate], words: Sequence[PageWord], pack: MergedPack
+) -> SweepAnswer:
+    """A region left out, or answered in a way that cannot be used, is `not_asked`: never taken to hold no fact."""
+    by_id = {w.word_id: w for w in words}
+    fields_of = {k["key"]: k.get("fields", {}) for k in pack.fact_kinds()}
+    asked = {c.candidate_id for c in batch}
+    answers = list((output or {}).get("regions", []))
+    refused = sum(1 for a in answers if a.get("candidate_id") not in asked)
+    pointed: list[PointedAnswer] = []
+    unresolved: list[UnresolvedRegion] = []
+    for candidate in batch:
+        mine = [a for a in answers if a.get("candidate_id") == candidate.candidate_id]
+        said = {bool(a.get("has_fact")) for a in mine}
+        reason: RegionReason
+        if not mine:
+            reason = "not_asked"
+        elif len(said) > 1:
+            reason = "conflict"
+        elif said == {False}:
+            reason = "unreadable" if candidate.classes == ("low_confidence",) else "no_fact"
+        else:
+            read = [_pointed(a, fields_of, by_id) for a in mine]
+            usable = list(dict.fromkeys(r for r in read if isinstance(r, PointedAnswer)))
+            pointed += usable
+            if usable:
+                continue
+            reason = "struck" if "struck" in read else "not_asked"
+        unresolved.append(UnresolvedRegion(candidate.word_ids, reason))
+    return SweepAnswer(tuple(pointed), tuple(unresolved), refused)
