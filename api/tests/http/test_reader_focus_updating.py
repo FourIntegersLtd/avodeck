@@ -3,9 +3,9 @@
 A decision on a copy or on a page set aside queues a new sort of the same confirmed version. The order the last
 finished sort left still stands, so the lists, the counts and "the next entry" keep serving it, and
 `GET /v1/cases/{id}/entries` says so with `updating: true` (left out at any other time). An entry that sort did not
-have (its page was brought back, or split since) is listed as not sorted yet: no record drops out of the order. The
-first sort of a version has no order to show yet, and what must not rest on an order about to change (the spot check,
-what moved) still waits.
+have (its page was brought back, or split since) is listed on the last level: no record drops out of the order. The
+first sort of a version has no order to show yet, and what must not rest on an order about to change (the spot check)
+still waits.
 """
 
 from __future__ import annotations
@@ -17,9 +17,9 @@ import psycopg
 import pytest
 
 from app.features.reader import reading_order
-from tests.http.test_reader_focus_moved import confirm, sort
 from tests.http.test_reader_focus_piles_routes import (  # noqa: F401
     BANDS,
+    BEFORE,
     _scored,
     aconn,
     app,
@@ -27,10 +27,31 @@ from tests.http.test_reader_focus_piles_routes import (  # noqa: F401
     storage,
     world,
 )
+from tests.support.focus import add_focus_version
 from tests.support.page_versions import read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
+
+
+def confirm(admin: psycopg.Connection, w: dict[str, Any], version: int) -> uuid.UUID:
+    return add_focus_version(admin, w["case"], version, w["expert"], {"issues": [], "terms": []})
+
+
+def sort(
+    admin: psycopg.Connection,
+    w: dict[str, Any],
+    version: uuid.UUID,
+    bands: dict[int, str],
+    core: tuple[int, ...] = (),
+) -> None:
+    for n, band in bands.items():
+        admin.execute(
+            "insert into app.entry_focus_scores (entry_id, case_id, focus_version_id, band, score, matched, core,"
+            " core_reason) values (%s, %s, %s, %s, 1, '[]', %s, %s)",
+            (w["entries"][n], w["case"], version, band, n in core, "period" if n in core else None),
+        )
+
 
 SAME = dict(zip((1, 2, 3, 4, 5), BANDS, strict=True))
 
@@ -66,28 +87,24 @@ async def test_the_last_finished_order_is_served_while_the_records_are_sorted_ag
     path: tuple[str, ...],
     ends: tuple[str, ...],
 ) -> None:
-    admin.execute(
-        "update app.entry_focus_scores set core = true, core_reason = 'kind' where entry_id = %s",
-        (world["entries"][3],),
-    )
     client = await client_for(world["expert"])
-    asked: list[dict[str, Any]] = [{}, {"pile": "none"}, {"core": True}, {"limit": 2, "cursor": 2}]
+    asked: list[dict[str, Any]] = [{}, {"list": "other"}, {"limit": 2, "cursor": 2}]
     asked.append({"entry_id": str(world["entries"][2])})
     before = [await _get(client, world, **params) for params in asked]
-    first, core_entry = await _get(client, world, "entries/next"), str(world["entries"][3])
-    then = await _get(client, world, "entries/next", after=core_entry)
+    first, third = await _get(client, world, "entries/next"), str(world["entries"][3])
+    then = await _get(client, world, "entries/next", after=third)
     assert all(b["status"] == "ready" and b["entries"] and "updating" not in b for b in before)
 
     job = sort_again(admin, seed, world, *path)
     assert [await _get(client, world, **params) for params in asked] == [{**b, "updating": True} for b in before]
     assert await _get(client, world, "entries/next") == first and first["entry"] is not None
-    assert await _get(client, world, "entries/next", after=core_entry) == then
+    assert await _get(client, world, "entries/next", after=third) == then
 
     _step(admin, job, *ends)
     assert [await _get(client, world, **params) for params in asked] == before
 
 
-async def test_a_page_brought_back_and_a_page_split_since_are_listed_as_not_sorted_yet(
+async def test_a_page_brought_back_and_a_page_split_since_are_listed_on_the_last_level(
     client_for: Any,
     admin: psycopg.Connection,
     seed: Seed,
@@ -103,18 +120,21 @@ async def test_a_page_brought_back_and_a_page_split_since_are_listed_as_not_sort
     )
     sort_again(admin, seed, world)
     client = await client_for(world["expert"])
+    had = {str(world["entries"][n]) for n in SAME}
 
-    async def unsorted() -> list[str]:
-        got = await _get(client, world, pile="unsorted")
-        everything = await _get(client, world)
-        assert (got["status"], got["updating"], got["counts"]["unsorted"]) == ("partial", True, len(got["entries"]))
-        assert sum(got["counts"].values()) == len(everything["entries"]) == 5 + len(got["entries"])
-        return [e["id"] for e in got["entries"]]
+    async def late() -> list[str]:
+        got = await _get(client, world)
+        assert (got["status"], got["updating"]) == ("partial", True)
+        assert sum(got["counts"].values()) == len(got["entries"])
+        assert had <= {e["id"] for e in got["entries"]}
+        new = [e for e in got["entries"] if e["id"] not in had]
+        assert all(set(e) == BEFORE and e["sort_order"] == 5 for e in new)
+        return [e["id"] for e in new]
 
-    assert await unsorted() == [str(piece)]
+    assert await late() == [str(piece)]
     admin.execute("update app.page_analysis set duplicate_status = 'kept' where page_id = %s", (pages[6],))
     admin.execute("update app.pages set duplicate_of_page_id = null where id = %s", (pages[6],))
-    assert await unsorted() == [str(copy), str(piece)]
+    assert await late() == [str(copy), str(piece)]
     for n in SAME:
         assert (
             await client.post(f"{base(world)}/pages/{n}/read", json=read_body(world["case"], n, 9))
@@ -207,7 +227,7 @@ async def test_a_first_sort_that_ends_while_the_order_is_being_read_gives_the_or
     if what == "entries":
         assert (got["focus_version"], got["counts"], len(got["entries"])) == (
             2,
-            {**dict.fromkeys(BANDS, 1), "unsorted": 0},
+            {"to_read": 0, "other": 5},
             5,
         )
 
@@ -274,10 +294,7 @@ async def test_what_must_not_rest_on_an_order_about_to_change_still_waits(
 ) -> None:
     sort(admin, world, confirm(admin, world, 2), {**SAME, 1: "none"})
     client = await client_for(world["expert"])
-    moved = (await _get(client, world, "focus/searches"))["moved"]
-    assert (moved["earlier"], moved["later"]) == (0, 1)
     job = sort_again(admin, seed, world)
-    assert "moved" not in await _get(client, world, "focus/searches")
     refused = await client.post(f"{base(world)}/focus/spot-check")
     assert refused.status_code == 409 and refused.json()["error"]["code"] == "not_ready"
     _step(admin, job, "running", "done")
@@ -292,6 +309,6 @@ async def test_the_reasons_still_wait_for_the_read(
 ) -> None:
     sort_again(admin, seed, world)
     client = await client_for(world["expert"])
-    entry = (await _get(client, world, pile="match"))["entries"][0]
-    assert entry["locked"] is True and entry["raises"] == [] and entry["matched"][0]["word_ids"] == []
+    entry = (await _get(client, world))["entries"][0]
+    assert set(entry) == BEFORE
     assert (await client.get(f"{base(world)}/pages/1/facts")).status_code == 423

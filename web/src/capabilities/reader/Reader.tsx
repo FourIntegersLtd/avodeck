@@ -224,14 +224,16 @@ function ReadPage({ pageNo, find, lists: { queue, clipList, states } }: { pageNo
   const [clipBar, setClipBar] = useState<HTMLElement | null>(null);
   const openClip = searchParams.get("clip"); // opened from the tray: its box is outlined
   const entryId = focused ? searchParams.get("entry") : null; // opened from a group: "I've read this page" reads that entry
-  const { opened: openedEntry, settled: entryLookedFor } = useOpenedEntry(caseId, entryId, read); // why it is here, once its page is read
+  const [readRound, setReadRound] = useState(0);
+  const { opened: openedEntry, settled: entryLookedFor } = useOpenedEntry(caseId, entryId, read, readRound); // why it is here, once its page is read
+  const readAgain = read && openedEntry?.entry.read_again === true; // the earlier read did not count: the server still asks for it
   const openedFrom: unknown = useLocation().state;
   // Opened from the reading order, going forward means on in that order (or back to the check it came from), for the button
   // and the keys alike. An entry that is gone once its page is read leaves an ordinary page.
   const check = entryId ? checkPart(openedFrom) : null;
   const inOrder = entryId !== null && (check !== null || openedEntry !== null || !entryLookedFor);
   const [orderNote, setOrderNote] = useState<{ say: WordKey; ordered: boolean } | null>(null);
-  const matched = useMatchMarks(caseId, pageNo, read, openedEntry ? foundWords(openedEntry.entry) : []);
+  const matched = useMatchMarks(caseId, pageNo, read, openedEntry ? foundWords(openedEntry.entry) : [], openedEntry?.entry.matched ?? []);
   // From a group the server only accepts the read once it has sent this person the picture: wait for it (or its failure).
   const [pictureHere, setPictureHere] = useState(false);
   useEffect(() => {
@@ -367,7 +369,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList, states } }: { pageNo
   const [moving, setMoving] = useState<MoveDraft | null>(null);
 
   async function markRead() {
-    if (busy || read || (entryId && !pictureHere)) return;
+    if (busy || (read && !readAgain) || (entryId && !pictureHere)) return;
     setBusy(true);
     setNotice(null);
     try {
@@ -397,6 +399,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList, states } }: { pageNo
         return;
       }
       setRead(true);
+      setReadRound((n) => n + 1);
       noteRead(caseId, pageNo);
       caseProgressChanged(caseId);
       await loadFacts();
@@ -1279,11 +1282,12 @@ function ReadPage({ pageNo, find, lists: { queue, clipList, states } }: { pageNo
               </Button>
             </div>
           )}
+          {readAgain && <Notice tone="amber">{w("piles.read_again_why")}</Notice>}
           {matched.boxes.length > 0 && <Notice tone="info">{matched.term ? w("piles.marked", { term: matched.term }) : w("piles.marked_plain")}</Notice>}
-          {read && openedEntry && openedEntry.entry.raises.length > 0 && (
+          {read && openedEntry && ((openedEntry.entry.raises?.length ?? 0) > 0 || (openedEntry.entry.obligations?.length ?? 0) > 0) && (
             <section className="rd-opened-why">
               <h2>{w("piles.why")}</h2>
-              <Why entry={openedEntry.entry} terms={openedEntry.terms} />
+              <Why entry={openedEntry.entry} />
             </section>
           )}
           {reassigned && facts !== null && <Notice tone="info">{w("read.reassigned")}</Notice>}
@@ -1347,11 +1351,11 @@ function ReadPage({ pageNo, find, lists: { queue, clipList, states } }: { pageNo
             </>
           )}
         </div>
-        {read && inOrder ? (
+        {read && !readAgain && inOrder ? (
           <Button arrow={check === null} disabled={busy || (check === null && !openedEntry)} onClick={() => void goOnInOrder()}>
             {w(check === null ? "piles.next_entry" : "piles.spot_back")}
           </Button>
-        ) : read ? (
+        ) : read && !readAgain ? (
           <Button arrow disabled={nextPage === null} onClick={() => nextPage !== null && go(nextPage)}>
             {w("read.next")}
           </Button>

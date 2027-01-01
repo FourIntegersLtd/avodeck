@@ -831,6 +831,13 @@ class MergedPack:
             "days_around_index": int(data.get("days_around_index", 0)),
         }
 
+    def focus_priority_levels(self) -> tuple[tuple[dict[str, str], ...], ...]:
+        """The levels an entry is ordered by before its page is read, the first first (`priority_levels` in
+        `focus_topics.yaml`): each lists the evidence (`route`, `strength`, `grade`) that puts an entry on it.
+        () when the pack names none."""
+        levels = self._files.get("focus_topics.yaml", {}).get("priority_levels", [])
+        return tuple(tuple(dict(matcher) for matcher in level) for level in levels)
+
     def focus_unreadable(self) -> dict[str, Any]:
         """The OCR confidence below which a page is always shown, whatever the focus."""
         data = self._files.get("focus_topics.yaml", {}).get("unreadable", {})

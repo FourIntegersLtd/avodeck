@@ -1,9 +1,9 @@
-// Screen 9c, the reading order (decisions 0039 and 0048, when focused review is on for the case): the entries in groups,
-// in each one first those to read in full, then those a search raised, then the rest; a way into each entry's page
-// (where "I've read this page" is, after the page was opened); and the spot check of the entries with no link found. The
-// server sorts and records everything (which group, why, what was read, the draw and its answers); nothing is hidden and
-// page order is one tap away. Until a page is read only the names of the searches are shown (rule 3). The answers carry
-// ids and page numbers, never the words of a page, and the address carries term ids, never the expert's words (rule 6).
+// Screen 9c, the reading order (decisions 0039 and 0048, seventh review C), when focused review is on for the case:
+// two lists, "To read" (what the server says is still owed) and "Other pages", a way into each entry's page (where
+// "I've read this page" is, after the page was opened), and the spot check of the entries with no link found. The server
+// sorts and records everything; nothing is hidden and page order is one tap away. Until a page is read the server sends,
+// and the screen shows, only where it is, its list and its sort order (rule 3). The address carries term ids, never the
+// expert's words (rule 6).
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
@@ -20,13 +20,14 @@ import { ApplyWords } from "./ApplyWords";
 import { count } from "./data";
 import { Unsorted, useReadingState } from "./progressive";
 import { checkLink, fromCheck, nextEntry, NOT_IN_ORDER, orderLink, PAGE_ORDER, pageLink } from "./entryLinks";
-import { GROUPS, isList, listQuery, Why, type ListKey } from "./Why";
-import { w, type WordKey } from "./words";
+import { GROUPS, isList, Why, type Group, type ListKey } from "./Why";
+import { w } from "./words";
 
 type Entry = Schemas["PileEntry"];
 type Spot = Schemas["FocusSpotCheckOut"];
 type Pile = Schemas["PileList"];
 
+const GROUP_WORDS = { to_read: "piles.group_to_read", other: "piles.group_rest" } as const;
 const LIST_LIMIT = 500; // the most the server gives at once
 const SPOT_LIMIT = 20; // a part of the spot check that can be done in one sitting
 const WIDE = "(min-width: 960px)"; // where reader.css puts the groups beside the open one
@@ -43,19 +44,26 @@ function useWide(): boolean {
   );
 }
 
-function EntryHead({ entry, locale }: { entry: Pick<Entry, "kind" | "event_date" | "date_basis" | "first_page" | "last_page">; locale: string | null | undefined }) {
-  const { kind, event_date: date, date_basis: basis, first_page: first, last_page: last } = entry;
+/** Where an entry is, and, once its page is read, what it is and when. */
+function EntryHead({
+  entry,
+  locale,
+}: {
+  entry: { first_page: number; kind?: string | null; event_date?: string | null; date_basis?: string | null };
+  locale: string | null | undefined;
+}) {
+  const { kind, event_date: date, date_basis: basis, first_page: page } = entry;
   return (
     <div className="rd-pile-entry__head">
-      <span className="rd-pile-entry__kind">{humanise(kind)}</span>
+      {kind && <span className="rd-pile-entry__kind">{humanise(kind)}</span>}
       {date && <span className="rd-pile-entry__date">{formatDay(date, locale)}</span>}
       {date && basis === "please_check" && <span className="rd-entry__check">{w("transcript.date_unclear")}</span>}
-      <span className="rd-pile-entry__pages">{last > first ? w("piles.pages", { first, last }) : w("piles.page", { page: first })}</span>
+      <span className="rd-pile-entry__pages">{w("piles.page", { page })}</span>
     </div>
   );
 }
 
-function ReadBadge({ read }: { read: boolean }) {
+function ReadBadge({ read, again = false }: { read: boolean; again?: boolean }) {
   return (
     <span className={`rd-pile-entry__read${read ? "" : " rd-pile-entry__read--not"}`}>
       {read && (
@@ -63,33 +71,22 @@ function ReadBadge({ read }: { read: boolean }) {
           <path d="M5 13l4 4L19 7" />
         </svg>
       )}
-      {w(read ? "piles.is_read" : "piles.not_read")}
+      {w(again ? "piles.read_again" : read ? "piles.is_read" : "piles.not_read")}
     </span>
   );
 }
 
 const rowClass = (read: boolean) => `rd-pile-entry${read ? " rd-pile-entry--read" : ""}`;
 
-/** `next`: the first unread entry of the list, which gets the main button. */
-function EntryRow({
-  caseId,
-  entry,
-  terms,
-  locale,
-  next,
-}: {
-  caseId: string;
-  entry: Entry;
-  terms: Pile["terms"];
-  locale: string | null | undefined;
-  next: boolean;
-}) {
-  const names = [...new Set(entry.matched.map((m) => terms.find((x) => x.id === m.term_id)?.term).filter((n): n is string => !!n))];
+function EntryRow({ caseId, entry, locale }: { caseId: string; entry: Entry; locale: string | null | undefined }) {
+  const names = [...new Set((entry.matched ?? []).map((m) => m.term).filter((n): n is string => !!n))];
+  const done = entry.read && !entry.read_again;
   return (
     <li>
-      <article className={rowClass(entry.read)} aria-label={w("piles.entry_label", { page: entry.first_page })}>
+      <article className={rowClass(done)} aria-label={w("piles.entry_label", { page: entry.first_page })}>
         <EntryHead entry={entry} locale={locale} />
-        {entry.core && entry.core_reason && <p className="rd-pile-entry__core">{w(`piles.core_${entry.core_reason}`)}</p>}
+        <p className="rd-pile-entry__where">{w("piles.section_position", { position: count(entry.section_position, locale) })}</p>
+        {entry.list === "other" && <p className="rd-pile-entry__where">{w("piles.sort_order", { level: entry.sort_order })}</p>}
         {names.length > 0 && (
           <ul className="rd-chips">
             {names.map((n) => (
@@ -99,46 +96,16 @@ function EntryRow({
             ))}
           </ul>
         )}
-        <Why entry={entry} terms={terms} list />
+        <Why entry={entry} />
         <div className="rd-pile-entry__actions">
-          <LinkButton variant={next ? "primary" : "outline"} to={pageLink(caseId, entry)}>
+          <LinkButton variant="outline" to={pageLink(caseId, entry)}>
             {w("piles.read_page", { page: entry.first_page })}
           </LinkButton>
-          <ReadBadge read={entry.read} />
+          <ReadBadge read={done} again={entry.read_again} />
         </div>
       </article>
     </li>
   );
-}
-
-type Part = { key: "full" | "raised" | "rest"; entries: Entry[] };
-
-/** The entries under a heading each time what they are changes: to read in full, raised by a search, or the rest. They
- * stay in the order the server sent them. In the list of what must be read in full (`core`) the group's own heading
- * names that part, so it has none of its own. */
-function Parts({ caseId, entries, terms, locale, core }: { caseId: string; entries: Entry[]; terms: Pile["terms"]; locale: string | null | undefined; core: boolean }) {
-  const parts: Part[] = [];
-  for (const entry of entries) {
-    const key = entry.core ? "full" : entry.routes.length > 0 ? "raised" : "rest";
-    const last = parts[parts.length - 1];
-    if (last?.key === key) last.entries.push(entry);
-    else parts.push({ key, entries: [entry] });
-  }
-  const unread = entries.find((e) => !e.read)?.id;
-  return parts.map((p, i) => {
-    const headed = !(core && p.key === "full");
-    return (
-      <section key={i} className={`rd-part rd-part--${p.key}`} aria-labelledby={headed ? `rd-part-${i}` : "rd-group"}>
-        {headed && <h3 id={`rd-part-${i}`}>{w(`piles.part_${p.key}`)}</h3>}
-        {p.key !== "rest" && <p>{w(`piles.part_${p.key}_lead`)}</p>}
-        <ul className="rd-pile-list">
-          {p.entries.map((e) => (
-            <EntryRow key={e.id} caseId={caseId} entry={e} terms={terms} locale={locale} next={e.id === unread} />
-          ))}
-        </ul>
-      </section>
-    );
-  });
 }
 
 /** Words we had ticked for the expert and unticked: the list still rests on them until the issues are confirmed again. */
@@ -181,7 +148,7 @@ type Kept = { chosen: { attention: boolean; open: boolean } | null; choose: (cho
 
 /** How each search went, one line each. While nothing is recorded for one it is still running, unless the sort stopped.
  * One the server does not list was not part of this sort: it is switched off, and is said to be. */
-function Searches({ searches, kept, status, locale }: { searches: Resource<Schemas["FocusSearchesOut"] | null>; kept: Kept; status: Pile["status"]; locale: string | null | undefined }) {
+function Searches({ searches, kept, status }: { searches: Resource<Schemas["FocusSearchesOut"] | null>; kept: Kept; status: Pile["status"] }) {
   const { data, error } = searches;
   const summary = useRef<HTMLElement>(null);
   const { focused } = kept;
@@ -198,17 +165,13 @@ function Searches({ searches, kept, status, locale }: { searches: Resource<Schem
   const stopped = status === "failed" || status === "idle";
   if (error) return <p className="rd-note">{w("piles.searches_problem")}</p>;
   if (!data || data.searches.length === 0) return null;
-  const moved = data.moved; // left out when there is no earlier sort
-  const movedCount = moved ? moved.earlier + moved.later : 0;
-  // Said apart from the moves: the total of "Must read in full" is on the screen too, and an entry in it has a group as well.
-  const others = moved ? ([["piles.core_joined", moved.core_joined ?? 0], ["piles.core_left", moved.core_left ?? 0], ["piles.sort_added", moved.added ?? 0]] as const).filter(([, n]) => n > 0) : [];
   const statusOf = (route: (typeof SEARCHES)[number]) => data.searches.find((s) => s.route === route)?.status ?? "off";
   const outcome = (route: (typeof SEARCHES)[number]) => {
     const found = statusOf(route);
     return w(`piles.search_${found === "not_finished" && !stopped ? "running" : found}`);
   };
   // Folded away only when there is nothing the expert needs to see.
-  const attention = stopped || status === "partial" || movedCount > 0 || others.length > 0 || SEARCHES.some((route) => ["partial", "failed", "not_finished"].includes(statusOf(route)));
+  const attention = stopped || status === "partial" || SEARCHES.some((route) => ["partial", "failed", "not_finished"].includes(statusOf(route)));
   return (
     <section className="rd-searches" aria-labelledby="rd-searches">
       <details open={kept.chosen?.attention === attention ? kept.chosen.open : attention} onToggle={(e) => kept.choose({ attention, open: e.currentTarget.open })}>
@@ -220,11 +183,6 @@ function Searches({ searches, kept, status, locale }: { searches: Resource<Schem
             <li key={route}>{w("piles.why_detail", { search: w(`piles.route_${route}`), detail: outcome(route) })}</li>
           ))}
         </ul>
-        {moved && movedCount > 0 && <p>{w("piles.moved", { count: movedCount, earlier: count(moved.earlier, locale), later: count(moved.later, locale) })}</p>}
-        {others.map(([key, n]) => (
-          <p key={key}>{w(key, { count: n })}</p>
-        ))}
-        {moved && movedCount === 0 && others.length === 0 && <p>{w("piles.moved_none")}</p>}
       </details>
     </section>
   );
@@ -458,16 +416,15 @@ export function Piles() {
   const asked = isList(address) ? address : null;
   const choice = useFocusChoice(caseId); // the staff flag and the expert's choice for the case, resolved by the server
   const on = choice.data?.on === true;
-  const entriesOf = (list: ListKey, cursor?: number) =>
-    unwrap(api.GET("/v1/cases/{case_id}/entries", { params: { path: { case_id: caseId }, query: { ...listQuery(list), ...(cursor === undefined ? {} : { cursor }), limit: LIST_LIMIT } } }));
-  // What must be read in full opens first, when there is any. Every group says how much of it is read.
-  const core = useResource(() => entriesOf("core"), [caseId]);
-  const coreTotal = core.data?.core_total ?? 0;
-  const pile: ListKey | null = asked ?? (core.data ? (coreTotal > 0 ? "core" : "match") : null);
-  // A group's answer says which group it is for: the last one is still here while the next one loads.
-  const group = useResource(async () => (pile && pile !== "core" ? { pile, list: await entriesOf(pile) } : null), [caseId, pile]);
-  const current = pile === null || pile === "core" ? core.data : group.data?.pile === pile ? group.data.list : undefined;
-  const source = pile === null || pile === "core" ? core : group;
+  const entriesOf = (list: Group, cursor?: number) =>
+    unwrap(api.GET("/v1/cases/{case_id}/entries", { params: { path: { case_id: caseId }, query: { list, ...(cursor === undefined ? {} : { cursor }), limit: LIST_LIMIT } } }));
+  // "To read" opens first, when there is anything in it; its answer has the counts of both lists.
+  const owed = useResource(() => entriesOf("to_read"), [caseId]);
+  const pile: ListKey | null = asked ?? (owed.data ? ((owed.data.counts.to_read ?? 0) > 0 ? "to_read" : "other") : null);
+  // A list's answer says which list it is for: the last one is still here while the next one loads.
+  const group = useResource(async () => (pile === "other" ? { pile, list: await entriesOf(pile) } : null), [caseId, pile]);
+  const current = pile === "to_read" ? owed.data : pile === "other" && group.data?.pile === pile ? group.data.list : pile === "check" ? owed.data : undefined;
+  const source = pile === "other" ? group : owed;
   const shownPile = useRef(pile);
   shownPile.current = pile;
   const wide = useWide();
@@ -487,8 +444,8 @@ export function Piles() {
   const states = useReadingState(caseId);
   const reload = () => {
     states.reload();
-    core.reload();
-    if (pile !== "core") group.reload();
+    owed.reload();
+    if (pile === "other") group.reload();
     setChanged((n) => n + 1);
   };
   useOnCaseChange(on ? caseId : null, reload);
@@ -496,7 +453,7 @@ export function Piles() {
   if (!choice.data) return choice.error ? <Navigate to={`/cases/${caseId}/read`} replace /> : <Loading />;
   if (!on) return <Navigate to={`/cases/${caseId}/read`} replace />;
   // What belongs to no one group (the counts, how the sort stands) stays on screen while another group loads.
-  const data: Pile | undefined = current ?? group.data?.list ?? core.data;
+  const data: Pile | undefined = current ?? group.data?.list ?? owed.data;
   // Always there, even when the list cannot be loaded: the Read step opens here, and page order must stay within reach.
   const pageOrder = (
     <LinkButton variant="outline" to={`/cases/${caseId}/read`} state={PAGE_ORDER}>
@@ -523,14 +480,13 @@ export function Piles() {
     );
   }
 
-  const entries = [...(current?.entries ?? []), ...(more?.entries ?? [])];
+  const entries = pile === "check" ? [] : [...(current?.entries ?? []), ...(more?.entries ?? [])];
   const next = more ? more.next : (current?.next_cursor ?? null);
   const locale = pack.locale;
   const canSpotCheck = item.allowed_actions.includes("focus.spot_check");
-  const visible = GROUPS.filter((p) => p !== "unsorted" || (data.counts.unsorted ?? 0) > 0 || p === pile);
 
   async function showMore() {
-    if (next === null || !pile) return;
+    if (next === null || !pile || pile === "check") return;
     setMoreProblem(null);
     try {
       const page = await entriesOf(pile, next);
@@ -557,23 +513,20 @@ export function Piles() {
     }
   }
   const total = Object.values(data.counts).reduce((sum, n) => sum + n, 0);
-  const totals = { count: total, total: count(total, locale), core: count(coreTotal, locale), first: w("piles.group_match") };
+  const totals = { count: total, total: count(total, locale) };
   const notice = NOT_IN_ORDER[data.status];
 
-  const searches = <Searches searches={searched} kept={{ chosen, choose, focused }} status={data.status} locale={locale} />;
-  const coreProgress = core.data ? w("piles.core_progress", { read: count(core.data.core_read, locale), total: count(coreTotal, locale) }) : null;
-  // How far through the open group. What must be read in full has the server's own figures; another group is counted
-  // only when all of it is here, else its total is said.
-  const groupTotal = data.counts[pile as keyof Pile["counts"]] ?? 0;
+  const searches = <Searches searches={searched} kept={{ chosen, choose, focused }} status={data.status} />;
+  // How far through the open list: counted only when all of it is here, else its total is said. A page read leaves
+  // "To read", so that list says only how many are left in it.
+  const groupTotal = pile === "check" ? 0 : (data.counts[pile] ?? 0);
   const groupProgress =
-    pile === "core"
-      ? coreTotal > 0 && coreProgress
-      : next !== null
-        ? w("piles.group_total", { count: groupTotal, total: count(groupTotal, locale) })
-        : entries.length > 0 && w("piles.core_progress", { read: count(entries.filter((e) => e.read).length, locale), total: count(entries.length, locale) });
+    next !== null || (pile === "to_read" && groupTotal > 0)
+      ? w("piles.group_total", { count: groupTotal, total: count(groupTotal, locale) })
+      : entries.length > 0 && w("piles.progress", { read: count(entries.filter((e) => e.read).length, locale), total: count(entries.length, locale) });
   const extras = (
     <>
-      <p className="rd-piles__total">{w(coreTotal > 0 ? "piles.total_core" : "piles.total", totals)}</p>
+      <p className="rd-piles__total">{w("piles.total", totals)}</p>
       {searches}
     </>
   );
@@ -588,12 +541,12 @@ export function Piles() {
   return (
     <div className="rd-piles">
       {header(
-        !notice && pile !== "none" && (
+        !notice && pile !== "check" && (
           <Button disabled={starting} onClick={() => void start()}>
             {w("piles.start")}
           </Button>
         ),
-        !notice && pile !== "none" && canSpotCheck && (data.counts.none ?? 0) > 0 && (
+        !notice && pile !== "check" && canSpotCheck && (data.counts.other ?? 0) > 0 && (
           <LinkButton variant="outline" to={checkLink(caseId, 0)}>
             {w("piles.spot_heading")}
           </LinkButton>
@@ -616,36 +569,40 @@ export function Piles() {
         <>
           {data.updating && <Notice tone="info">{w("piles.updating")}</Notice>}
           {data.status === "partial" && <Notice tone="amber">{w("piles.partial")}</Notice>}
+          {data.checking && <Notice tone="info">{w("piles.checking")}</Notice>}
           <div className="rd-piles__cols">
             <div className="rd-piles__side">
               <nav aria-label={w("piles.groups")}>
                 <ul className="rd-piles__groups">
-                  {/* When it is the open one its heading says how much is read. */}
-                  {tab("core", w("piles.group_core"), pile === "core" ? null : coreProgress)}
-                  {visible.map((p) => tab(p, w(`piles.group_${p}` as WordKey), count(data.counts[p] ?? 0, locale)))}
+                  {GROUPS.map((p) => tab(p, w(GROUP_WORDS[p]), count(data.counts[p] ?? 0, locale)))}
                 </ul>
               </nav>
               {wide && extras}
             </div>
             <div className="rd-piles__main">
-              {pile === "none" && <SpotCheck caseId={caseId} locale={locale} changed={changed} canAnswer={canSpotCheck} onApplied={reload} />}
-              {!current ? (
+              {pile === "check" ? (
+                <SpotCheck caseId={caseId} locale={locale} changed={changed} canAnswer={canSpotCheck} onApplied={reload} />
+              ) : !current ? (
                 source.error ? <LoadError onRetry={source.reload} /> : <Loading inline />
               ) : (
                 <>
                   <div className="rd-piles__group">
-                    <h2 id="rd-group">{w(`piles.group_${pile}` as WordKey)}</h2>
+                    <h2 id="rd-group">{w(GROUP_WORDS[pile as Group])}</h2>
                     {groupProgress && <p>{groupProgress}</p>}
                   </div>
                   {entries.length === 0 ? (
                     <p className="rd-note">{w("piles.empty")}</p>
                   ) : (
-                    <Parts caseId={caseId} entries={entries} terms={current.terms} locale={locale} core={pile === "core"} />
+                    <ul className="rd-pile-list" aria-labelledby="rd-group">
+                      {entries.map((e) => (
+                        <EntryRow key={e.id} caseId={caseId} entry={e} locale={locale} />
+                      ))}
+                    </ul>
                   )}
                   {moreProblem && <Notice tone="error">{moreProblem}</Notice>}
                   {next !== null && (
                     <>
-                      <p>{w(pile === "core" ? "piles.more_core" : "piles.more_waiting")}</p>
+                      <p>{w("piles.more_waiting")}</p>
                       <Button variant="outline" onClick={showMore}>
                         {w("piles.more")}
                       </Button>
@@ -653,7 +610,7 @@ export function Piles() {
                   )}
                 </>
               )}
-              {pile === "unreadable" && (
+              {pile === "to_read" && (
                 <LinkButton variant="outline" to={`/cases/${caseId}/read/couldnt-read`}>
                   {w("piles.couldnt_read_flow")}
                 </LinkButton>

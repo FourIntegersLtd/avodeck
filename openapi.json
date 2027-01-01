@@ -4169,38 +4169,6 @@
         "title": "Confirmed",
         "type": "object"
       },
-      "ConflictOut": {
-        "properties": {
-          "field": {
-            "title": "Field",
-            "type": "string"
-          },
-          "first_word_ids": {
-            "items": {
-              "type": "string"
-            },
-            "title": "First Word Ids",
-            "type": "array"
-          },
-          "other_word_ids": {
-            "items": {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "title": "Other Word Ids",
-            "type": "array"
-          }
-        },
-        "required": [
-          "field",
-          "first_word_ids",
-          "other_word_ids"
-        ],
-        "title": "ConflictOut",
-        "type": "object"
-      },
       "ConflictQuestion": {
         "properties": {
           "answer": {
@@ -5450,32 +5418,6 @@
         "title": "Directions",
         "type": "object"
       },
-      "DispositionIn": {
-        "properties": {
-          "disposition": {
-            "enum": [
-              "fact_extracted",
-              "no_fact",
-              "illegible",
-              "duplicate_or_struck",
-              "unresolved_disclosed"
-            ],
-            "title": "Disposition",
-            "type": "string"
-          },
-          "result_hash": {
-            "pattern": "^[0-9a-f]{64}$",
-            "title": "Result Hash",
-            "type": "string"
-          }
-        },
-        "required": [
-          "result_hash",
-          "disposition"
-        ],
-        "title": "DispositionIn",
-        "type": "object"
-      },
       "Document": {
         "description": "A file in the bundle; `media_type` and `part_of` are left out until the file is sniffed.",
         "properties": {
@@ -5617,12 +5559,6 @@
         "title": "DocumentStatus",
         "type": "object"
       },
-      "Done": {
-        "description": "Recorded. The page's review says what is still open.",
-        "properties": {},
-        "title": "Done",
-        "type": "object"
-      },
       "Download": {
         "properties": {
           "case_id": {
@@ -5757,52 +5693,6 @@
           "same_instructing_party"
         ],
         "title": "DuplicateMatch",
-        "type": "object"
-      },
-      "DuplicateOut": {
-        "description": "The other fact of a possible pair. All null while its page is unread (rule 3).",
-        "properties": {
-          "fact_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fact Id"
-          },
-          "page_no": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Page No"
-          },
-          "result_version": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Send it back: 409 when the fact has changed.",
-            "title": "Result Version"
-          }
-        },
-        "required": [
-          "fact_id",
-          "page_no"
-        ],
-        "title": "DuplicateOut",
         "type": "object"
       },
       "DuplicatePage": {
@@ -5980,40 +5870,6 @@
           "uri"
         ],
         "title": "Enrolment",
-        "type": "object"
-      },
-      "EntriesMoved": {
-        "description": "Entries in another group than under the last version that was sorted: counts only (rule 6). An entry of the\nmust-read core moves with its own group, as in the counts of the groups; joining or leaving the core is apart.",
-        "properties": {
-          "added": {
-            "default": 0,
-            "title": "Added",
-            "type": "integer"
-          },
-          "core_joined": {
-            "default": 0,
-            "title": "Core Joined",
-            "type": "integer"
-          },
-          "core_left": {
-            "default": 0,
-            "title": "Core Left",
-            "type": "integer"
-          },
-          "earlier": {
-            "title": "Earlier",
-            "type": "integer"
-          },
-          "later": {
-            "title": "Later",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "earlier",
-          "later"
-        ],
-        "title": "EntriesMoved",
         "type": "object"
       },
       "Entry": {
@@ -6476,6 +6332,123 @@
           "summary"
         ],
         "title": "Evidence",
+        "type": "object"
+      },
+      "EvidenceOut": {
+        "description": "One thing that links the entry to an issue: where it came from, and the words it rests on (ids only).",
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "mention": {
+            "anyOf": [
+              {
+                "enum": [
+                  "negated",
+                  "historical",
+                  "family"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mention"
+          },
+          "reason_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Key"
+          },
+          "route": {
+            "enum": [
+              "words",
+              "codes",
+              "meaning",
+              "rules",
+              "ai_read"
+            ],
+            "title": "Route",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "word",
+              "rule",
+              "ai"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "strength": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strength"
+          },
+          "term": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Term"
+          },
+          "term_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Term Id"
+          },
+          "word_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Word Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "route",
+          "strength",
+          "reason_key",
+          "label",
+          "mention",
+          "term_id",
+          "term",
+          "word_ids"
+        ],
+        "title": "EvidenceOut",
         "type": "object"
       },
       "Exhibit": {
@@ -6974,16 +6947,6 @@
             },
             "title": "Passed Checks",
             "type": "array"
-          },
-          "processing": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SigningState"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "ready": {
             "default": false,
@@ -7790,20 +7753,8 @@
         "type": "object"
       },
       "FocusSearchOut": {
-        "description": "How one search of the version went, in counts of entries. `nothing`: the version froze it and it had\nnothing to look for; `off`: the version did not freeze it; `not_finished`: nothing is recorded for it yet.",
+        "description": "How one search of the version went, never how much it found: a count could say why an unread page is listed\n(seventh review C.1). `nothing`: the version froze it and it had nothing to look for; `off`: the version did not\nfreeze it; `not_finished`: nothing is recorded for it yet.",
         "properties": {
-          "considered": {
-            "title": "Considered",
-            "type": "integer"
-          },
-          "not_covered": {
-            "title": "Not Covered",
-            "type": "integer"
-          },
-          "raised": {
-            "title": "Raised",
-            "type": "integer"
-          },
           "route": {
             "enum": [
               "words",
@@ -7830,10 +7781,7 @@
         },
         "required": [
           "route",
-          "status",
-          "considered",
-          "raised",
-          "not_covered"
+          "status"
         ],
         "title": "FocusSearchOut",
         "type": "object"
@@ -7850,16 +7798,6 @@
               }
             ],
             "title": "Focus Version"
-          },
-          "moved": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/EntriesMoved"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "searches": {
             "items": {
@@ -7977,25 +7915,6 @@
         "title": "FocusSuggestedOut",
         "type": "object"
       },
-      "FocusTermOut": {
-        "properties": {
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "term": {
-            "title": "Term",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "term"
-        ],
-        "title": "FocusTermOut",
-        "type": "object"
-      },
       "ForeignPage": {
         "properties": {
           "language": {
@@ -8083,6 +8002,71 @@
           "label_key"
         ],
         "title": "Gap",
+        "type": "object"
+      },
+      "GradeOut": {
+        "description": "The screening's latest grade of the entry, and the words it was given on. `issue_id` is None until the screening\nanswers issue by issue.",
+        "properties": {
+          "grade": {
+            "title": "Grade",
+            "type": "string"
+          },
+          "issue_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "reason_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Key"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "word_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Word Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "issue_id",
+          "grade",
+          "reason_key",
+          "label",
+          "word_ids",
+          "run_id"
+        ],
+        "title": "GradeOut",
         "type": "object"
       },
       "Guidance": {
@@ -9463,6 +9447,48 @@
         "title": "InvoicesOut",
         "type": "object"
       },
+      "IssueLinkOut": {
+        "description": "`issue_id` is None for evidence that names no issue (every search but the one for a word).",
+        "properties": {
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceOut"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "issue_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Id"
+          },
+          "issue_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Number"
+          }
+        },
+        "required": [
+          "issue_id",
+          "issue_number",
+          "evidence"
+        ],
+        "title": "IssueLinkOut",
+        "type": "object"
+      },
       "IssueTermOut": {
         "properties": {
           "auto": {
@@ -10784,6 +10810,17 @@
             "title": "Page No",
             "type": "integer"
           },
+          "term": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Term"
+          },
           "term_id": {
             "format": "uuid",
             "title": "Term Id",
@@ -10799,6 +10836,7 @@
         },
         "required": [
           "term_id",
+          "term",
           "page_no",
           "word_ids"
         ],
@@ -12979,45 +13017,40 @@
         "title": "Notifications",
         "type": "object"
       },
-      "OpenItem": {
+      "ObligationOut": {
+        "description": "Why the page was to be read. `label` is the case pack's words for `label_key` when it has them; the screen has\nits own for the others.",
         "properties": {
-          "conflicts": {
-            "items": {
-              "$ref": "#/components/schemas/ConflictOut"
-            },
-            "title": "Conflicts",
-            "type": "array"
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
           },
-          "duplicates": {
-            "items": {
-              "$ref": "#/components/schemas/DuplicateOut"
-            },
-            "title": "Duplicates",
-            "type": "array"
-          },
-          "fact_id": {
-            "format": "uuid",
-            "title": "Fact Id",
+          "label_key": {
+            "title": "Label Key",
             "type": "string"
           },
-          "needs": {
-            "items": {
-              "enum": [
-                "incomplete",
-                "conflict",
-                "possible_duplicate"
-              ],
-              "type": "string"
-            },
-            "title": "Needs",
-            "type": "array"
+          "origin": {
+            "enum": [
+              "core",
+              "processing_exception",
+              "ai_positive"
+            ],
+            "title": "Origin",
+            "type": "string"
           }
         },
         "required": [
-          "fact_id",
-          "needs"
+          "origin",
+          "label_key",
+          "label"
         ],
-        "title": "OpenItem",
+        "title": "ObligationOut",
         "type": "object"
       },
       "OpenedRequest": {
@@ -14381,131 +14414,6 @@
         "title": "OwnCheck",
         "type": "object"
       },
-      "OwnEyesIn": {
-        "properties": {
-          "fact_ids": {
-            "items": {
-              "format": "uuid",
-              "type": "string"
-            },
-            "maxItems": 200,
-            "title": "Fact Ids",
-            "type": "array"
-          },
-          "limitation": {
-            "anyOf": [
-              {
-                "maxLength": 2000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Limitation"
-          },
-          "outcome": {
-            "enum": [
-              "legible",
-              "partly_legible",
-              "illegible",
-              "no_relevant_information"
-            ],
-            "title": "Outcome",
-            "type": "string"
-          },
-          "region_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Region Id"
-          },
-          "region_ids": {
-            "items": {
-              "format": "uuid",
-              "type": "string"
-            },
-            "maxItems": 200,
-            "title": "Region Ids",
-            "type": "array"
-          },
-          "result_hash": {
-            "pattern": "^[0-9a-f]{64}$",
-            "title": "Result Hash",
-            "type": "string"
-          }
-        },
-        "required": [
-          "result_hash",
-          "outcome"
-        ],
-        "title": "OwnEyesIn",
-        "type": "object"
-      },
-      "OwnEyesOut": {
-        "properties": {
-          "at": {
-            "format": "date-time",
-            "title": "At",
-            "type": "string"
-          },
-          "by_named_expert": {
-            "title": "By Named Expert",
-            "type": "boolean"
-          },
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "outcome": {
-            "enum": [
-              "legible",
-              "partly_legible",
-              "illegible",
-              "no_relevant_information"
-            ],
-            "title": "Outcome",
-            "type": "string"
-          },
-          "region_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Region Id"
-          },
-          "scope": {
-            "enum": [
-              "page",
-              "region"
-            ],
-            "title": "Scope",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "at",
-          "scope",
-          "region_id",
-          "outcome",
-          "by_named_expert"
-        ],
-        "title": "OwnEyesOut",
-        "type": "object"
-      },
       "OwnParagraph": {
         "properties": {
           "para_no": {
@@ -15232,59 +15140,6 @@
         "title": "PageReplacement",
         "type": "object"
       },
-      "PageReviewOut": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/OpenItem"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "late_facts": {
-            "items": {
-              "format": "uuid",
-              "type": "string"
-            },
-            "title": "Late Facts",
-            "type": "array"
-          },
-          "new_information": {
-            "description": "Facts arrived or changed after the page was read.",
-            "title": "New Information",
-            "type": "boolean"
-          },
-          "own_eyes": {
-            "items": {
-              "$ref": "#/components/schemas/OwnEyesOut"
-            },
-            "title": "Own Eyes",
-            "type": "array"
-          },
-          "regions": {
-            "items": {
-              "$ref": "#/components/schemas/RegionOut"
-            },
-            "title": "Regions",
-            "type": "array"
-          },
-          "result_hash": {
-            "description": "Send it back with an action: 409 when the page's facts have moved on.",
-            "title": "Result Hash",
-            "type": "string"
-          }
-        },
-        "required": [
-          "result_hash",
-          "new_information",
-          "late_facts",
-          "items",
-          "regions",
-          "own_eyes"
-        ],
-        "title": "PageReviewOut",
-        "type": "object"
-      },
       "PageShortfall": {
         "description": "A file whose own page count is higher than the pages that were numbered from it (PV-11).",
         "properties": {
@@ -15313,87 +15168,6 @@
           "found"
         ],
         "title": "PageShortfall",
-        "type": "object"
-      },
-      "PageStateCounts": {
-        "properties": {
-          "checked": {
-            "default": 0,
-            "title": "Checked",
-            "type": "integer"
-          },
-          "cut": {
-            "default": 0,
-            "title": "Cut",
-            "type": "integer"
-          },
-          "extracted": {
-            "default": 0,
-            "title": "Extracted",
-            "type": "integer"
-          },
-          "failed": {
-            "default": 0,
-            "title": "Failed",
-            "type": "integer"
-          },
-          "words_available": {
-            "default": 0,
-            "title": "Words Available",
-            "type": "integer"
-          }
-        },
-        "title": "PageStateCounts",
-        "type": "object"
-      },
-      "PageStateItem": {
-        "properties": {
-          "page_no": {
-            "title": "Page No",
-            "type": "integer"
-          },
-          "state": {
-            "enum": [
-              "cut",
-              "words_available",
-              "extracted",
-              "checked",
-              "failed"
-            ],
-            "title": "State",
-            "type": "string"
-          }
-        },
-        "required": [
-          "page_no",
-          "state"
-        ],
-        "title": "PageStateItem",
-        "type": "object"
-      },
-      "PageStates": {
-        "properties": {
-          "counts": {
-            "$ref": "#/components/schemas/PageStateCounts"
-          },
-          "pages": {
-            "items": {
-              "$ref": "#/components/schemas/PageStateItem"
-            },
-            "title": "Pages",
-            "type": "array"
-          },
-          "revision": {
-            "title": "Revision",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "revision",
-          "counts",
-          "pages"
-        ],
-        "title": "PageStates",
         "type": "object"
       },
       "PageSummary": {
@@ -15956,40 +15730,8 @@
         "type": "object"
       },
       "PileEntry": {
+        "description": "An entry in the reading order. Until the person asking has read its page's current picture only the first six\nfields are sent, whatever put it in its list (rule 3, seventh review C.1). `id` is the\npage's own for a page to be read that has no entry.",
         "properties": {
-          "band": {
-            "enum": [
-              "match",
-              "possible",
-              "always",
-              "unreadable",
-              "none",
-              "unsorted"
-            ],
-            "title": "Band",
-            "type": "string"
-          },
-          "core": {
-            "title": "Core",
-            "type": "boolean"
-          },
-          "core_reason": {
-            "anyOf": [
-              {
-                "enum": [
-                  "period",
-                  "undated",
-                  "kind",
-                  "source"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Core Reason"
-          },
           "date_basis": {
             "anyOf": [
               {
@@ -16017,31 +15759,75 @@
             "title": "First Page",
             "type": "integer"
           },
+          "grades": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/GradeOut"
+            },
+            "title": "Grades",
+            "type": "array"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
             "type": "string"
           },
+          "issues": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/IssueLinkOut"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
           "kind": {
-            "title": "Kind",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "list": {
+            "enum": [
+              "to_read",
+              "other"
+            ],
+            "title": "List",
             "type": "string"
           },
-          "last_page": {
-            "title": "Last Page",
-            "type": "integer"
-          },
-          "locked": {
-            "title": "Locked",
-            "type": "boolean"
-          },
           "matched": {
+            "default": [],
             "items": {
               "$ref": "#/components/schemas/MatchedOut"
             },
             "title": "Matched",
             "type": "array"
           },
+          "obligations": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ObligationOut"
+            },
+            "title": "Obligations",
+            "type": "array"
+          },
+          "processing_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Processing State"
+          },
           "raises": {
+            "default": [],
             "items": {
               "$ref": "#/components/schemas/RaiseOut"
             },
@@ -16052,50 +15838,37 @@
             "title": "Read",
             "type": "boolean"
           },
-          "routes": {
-            "items": {
-              "enum": [
-                "words",
-                "codes",
-                "meaning",
-                "rules",
-                "ai_read"
-              ],
-              "type": "string"
-            },
-            "title": "Routes",
-            "type": "array"
+          "read_again": {
+            "default": false,
+            "title": "Read Again",
+            "type": "boolean"
+          },
+          "section_position": {
+            "title": "Section Position",
+            "type": "integer"
+          },
+          "sort_order": {
+            "title": "Sort Order",
+            "type": "integer"
           }
         },
         "required": [
           "id",
-          "kind",
-          "event_date",
-          "band",
           "first_page",
-          "last_page",
-          "read",
-          "matched",
-          "core",
-          "core_reason",
-          "routes",
-          "locked",
-          "raises"
+          "section_position",
+          "list",
+          "sort_order",
+          "read"
         ],
         "title": "PileEntry",
         "type": "object"
       },
       "PileList": {
         "properties": {
-          "core_read": {
-            "default": 0,
-            "title": "Core Read",
-            "type": "integer"
-          },
-          "core_total": {
-            "default": 0,
-            "title": "Core Total",
-            "type": "integer"
+          "checking": {
+            "default": false,
+            "title": "Checking",
+            "type": "boolean"
           },
           "counts": {
             "additionalProperties": {
@@ -16145,13 +15918,6 @@
             "title": "Status",
             "type": "string"
           },
-          "terms": {
-            "items": {
-              "$ref": "#/components/schemas/FocusTermOut"
-            },
-            "title": "Terms",
-            "type": "array"
-          },
           "unticked_for_you": {
             "default": 0,
             "title": "Unticked For You",
@@ -16167,7 +15933,6 @@
           "status",
           "focus_version",
           "counts",
-          "terms",
           "entries",
           "next_cursor"
         ],
@@ -17875,6 +17640,17 @@
             "title": "Route",
             "type": "string"
           },
+          "term": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Term"
+          },
           "term_id": {
             "anyOf": [
               {
@@ -18083,90 +17859,34 @@
         "title": "Readiness",
         "type": "object"
       },
-      "ReadingState": {
+      "ReadingLeftOut": {
+        "description": "What is left before sign-off: pages read, counted by why they were owed, and the numbers only of those still to\nread. No origin or issue of a page not read yet (rule 3).",
         "properties": {
-          "complete": {
-            "default": true,
-            "title": "Complete",
+          "checking": {
+            "default": false,
+            "title": "Checking",
             "type": "boolean"
           },
-          "enabled": {
-            "description": "False while `PIPELINE_PROGRESSIVE_READY` is off; the rest is then empty.",
-            "title": "Enabled",
-            "type": "boolean"
-          },
-          "pages": {
+          "open_pages": {
             "items": {
-              "$ref": "#/components/schemas/ReadingStatePage"
+              "type": "integer"
             },
-            "title": "Pages",
+            "title": "Open Pages",
             "type": "array"
           },
-          "pages_with_facts": {
-            "default": 0,
-            "title": "Pages With Facts",
-            "type": "integer"
-          },
-          "processed": {
-            "default": 0,
-            "title": "Processed",
-            "type": "integer"
-          },
-          "total": {
-            "default": 0,
-            "title": "Total",
-            "type": "integer"
-          },
-          "unsorted_pages": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "integer"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Pages the sorting has not finished with; absent where nothing is to be sorted.",
-            "title": "Unsorted Pages"
+          "read_by_origin": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Read By Origin",
+            "type": "object"
           }
         },
         "required": [
-          "enabled"
+          "read_by_origin",
+          "open_pages"
         ],
-        "title": "ReadingState",
-        "type": "object"
-      },
-      "ReadingStatePage": {
-        "properties": {
-          "checked_by_you": {
-            "title": "Checked By You",
-            "type": "boolean"
-          },
-          "page_no": {
-            "title": "Page No",
-            "type": "integer"
-          },
-          "state": {
-            "enum": [
-              "cut",
-              "words_available",
-              "extracted",
-              "checked",
-              "failed"
-            ],
-            "title": "State",
-            "type": "string"
-          }
-        },
-        "required": [
-          "page_no",
-          "state",
-          "checked_by_you"
-        ],
-        "title": "ReadingStatePage",
+        "title": "ReadingLeftOut",
         "type": "object"
       },
       "Recipient": {
@@ -18304,72 +18024,6 @@
           "y1"
         ],
         "title": "Region",
-        "type": "object"
-      },
-      "RegionOut": {
-        "properties": {
-          "checked_by_you": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "You recorded your own look at this part of the picture.",
-            "title": "Checked By You"
-          },
-          "disposition": {
-            "anyOf": [
-              {
-                "enum": [
-                  "fact_extracted",
-                  "no_fact",
-                  "illegible",
-                  "duplicate_or_struck",
-                  "unresolved_disclosed"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Disposition"
-          },
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "reason": {
-            "enum": [
-              "no_fact",
-              "unreadable",
-              "struck",
-              "not_asked",
-              "conflict",
-              "unresolved_after_escalation"
-            ],
-            "title": "Reason",
-            "type": "string"
-          },
-          "word_ids": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Word Ids",
-            "type": "array"
-          }
-        },
-        "required": [
-          "id",
-          "word_ids",
-          "reason",
-          "disposition"
-        ],
-        "title": "RegionOut",
         "type": "object"
       },
       "RelatedFact": {
@@ -19048,85 +18702,6 @@
           "new_password"
         ],
         "title": "Reset",
-        "type": "object"
-      },
-      "ResolveIn": {
-        "properties": {
-          "choice": {
-            "enum": [
-              "keep_first",
-              "keep_other",
-              "both_stand",
-              "same_record",
-              "complete_as_is"
-            ],
-            "title": "Choice",
-            "type": "string"
-          },
-          "field": {
-            "anyOf": [
-              {
-                "maxLength": 40,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Field"
-          },
-          "item": {
-            "enum": [
-              "incomplete",
-              "conflict",
-              "possible_duplicate"
-            ],
-            "title": "Item",
-            "type": "string"
-          },
-          "other_fact_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Other Fact Id"
-          },
-          "other_result_version": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Other Result Version"
-          },
-          "result_hash": {
-            "pattern": "^[0-9a-f]{64}$",
-            "title": "Result Hash",
-            "type": "string"
-          },
-          "word_ids": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 400,
-            "title": "Word Ids",
-            "type": "array"
-          }
-        },
-        "required": [
-          "result_hash",
-          "item",
-          "choice"
-        ],
-        "title": "ResolveIn",
         "type": "object"
       },
       "RetentionChange": {
@@ -20058,20 +19633,6 @@
           "version"
         ],
         "title": "SectionText",
-        "type": "object"
-      },
-      "Seen": {
-        "properties": {
-          "result_hash": {
-            "pattern": "^[0-9a-f]{64}$",
-            "title": "Result Hash",
-            "type": "string"
-          }
-        },
-        "required": [
-          "result_hash"
-        ],
-        "title": "Seen",
         "type": "object"
       },
       "SeenIn": {
@@ -21141,64 +20702,6 @@
         "title": "SignedVersion",
         "type": "object"
       },
-      "SigningItem": {
-        "properties": {
-          "code": {
-            "enum": [
-              "processing_incomplete",
-              "failed_page_unchecked",
-              "failed_page_cited",
-              "open_conflict",
-              "open_duplicate",
-              "open_incomplete",
-              "late_facts_unacknowledged",
-              "region_undecided"
-            ],
-            "title": "Code",
-            "type": "string"
-          },
-          "count": {
-            "title": "Count",
-            "type": "integer"
-          },
-          "pages": {
-            "items": {
-              "type": "integer"
-            },
-            "title": "Pages",
-            "type": "array"
-          }
-        },
-        "required": [
-          "code",
-          "count",
-          "pages"
-        ],
-        "title": "SigningItem",
-        "type": "object"
-      },
-      "SigningState": {
-        "description": "The page manifest's view of the case (ADR 0050): `open` is what still stops a signature.",
-        "properties": {
-          "open": {
-            "items": {
-              "$ref": "#/components/schemas/SigningItem"
-            },
-            "title": "Open",
-            "type": "array"
-          },
-          "revision": {
-            "title": "Revision",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "revision",
-          "open"
-        ],
-        "title": "SigningState",
-        "type": "object"
-      },
       "SnapshotOut": {
         "properties": {
           "content": {
@@ -21729,6 +21232,7 @@
         "type": "object"
       },
       "SpotEntry": {
+        "description": "`kind` and the date are sent only once the person asking has read the page (rule 3).",
         "properties": {
           "answer": {
             "anyOf": [
@@ -21778,8 +21282,15 @@
             "type": "string"
           },
           "kind": {
-            "title": "Kind",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
           },
           "last_page": {
             "title": "Last Page",
@@ -25234,57 +24745,6 @@
           "total"
         ],
         "title": "UnreadableQueue",
-        "type": "object"
-      },
-      "UnresolvedRegion": {
-        "properties": {
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "reason": {
-            "enum": [
-              "no_fact",
-              "unreadable",
-              "struck",
-              "not_asked",
-              "conflict",
-              "unresolved_after_escalation"
-            ],
-            "title": "Reason",
-            "type": "string"
-          },
-          "word_ids": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Word Ids",
-            "type": "array"
-          }
-        },
-        "required": [
-          "id",
-          "word_ids",
-          "reason"
-        ],
-        "title": "UnresolvedRegion",
-        "type": "object"
-      },
-      "UnresolvedRegions": {
-        "properties": {
-          "regions": {
-            "items": {
-              "$ref": "#/components/schemas/UnresolvedRegion"
-            },
-            "title": "Regions",
-            "type": "array"
-          }
-        },
-        "required": [
-          "regions"
-        ],
-        "title": "UnresolvedRegions",
         "type": "object"
       },
       "Upload": {
@@ -29924,7 +29384,7 @@
     },
     "/v1/cases/{case_id}/entries": {
       "get": {
-        "description": "One pile in the order it is to be read or, with `core`, the must-read core whatever the pile, in page order with\nhow much of it is read (`reading_order`).\nWith `entry_id`, that entry alone (none when it is not in the list asked for), with the same reasons and locks.",
+        "description": "The entries in the order they are to be read, or one of the two lists (`reading_order`). With `entry_id`, that\nentry alone (none when it is not in the list asked for), with the same locks. No filter picks entries by why they\nare listed.",
         "operationId": "list_piles_v1_cases__case_id__entries_get",
         "parameters": [
           {
@@ -29939,18 +29399,14 @@
           },
           {
             "in": "query",
-            "name": "pile",
+            "name": "list",
             "required": false,
             "schema": {
               "anyOf": [
                 {
                   "enum": [
-                    "match",
-                    "possible",
-                    "always",
-                    "unreadable",
-                    "none",
-                    "unsorted"
+                    "to_read",
+                    "other"
                   ],
                   "type": "string"
                 },
@@ -29958,17 +29414,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Pile"
-            }
-          },
-          {
-            "in": "query",
-            "name": "core",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Core",
-              "type": "boolean"
+              "title": "List"
             }
           },
           {
@@ -30052,7 +29498,7 @@
     },
     "/v1/cases/{case_id}/entries/next": {
       "get": {
-        "description": "The first entry the person asking has not read, going on from `after` in the order the lists are sent in.",
+        "description": "The first entry the person asking has not read (or, for the named expert, still has to read), going on from\n`after` in the order the lists are sent in.",
         "operationId": "next_entry_v1_cases__case_id__entries_next_get",
         "parameters": [
           {
@@ -30123,6 +29569,7 @@
     },
     "/v1/cases/{case_id}/entries/{entry_id}/read": {
       "post": {
+        "description": "Record the entry's page as read. `entry_id` is the page's own for one listed with no entry (`PlacedEntry.id`).",
         "operationId": "read_entry_v1_cases__case_id__entries__entry_id__read_post",
         "parameters": [
           {
@@ -31781,79 +31228,6 @@
         ]
       }
     },
-    "/v1/cases/{case_id}/facts/{fact_id}/resolve": {
-      "post": {
-        "operationId": "resolve_v1_cases__case_id__facts__fact_id__resolve_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "case_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Case Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "fact_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Fact Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ResolveIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Done"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Error: the `code` says which (architecture 5.1)"
-          }
-        },
-        "summary": "Resolve",
-        "tags": [
-          "reader"
-        ]
-      }
-    },
     "/v1/cases/{case_id}/facts/{fact_id}/undo": {
       "post": {
         "description": "Take the last decision back. A check (decision 0042): verified to suggested, while nothing written rests on\nthe fact. \"Not right\": rejected to the status the check log says the fact had before.",
@@ -32974,7 +32348,7 @@
     },
     "/v1/cases/{case_id}/focus/searches": {
       "get": {
-        "description": "How each search the current version froze went; one with no run recorded yet is `not_finished`, never left out.\nA version confirmed before runs were recorded lists none, so nothing untrue is said of it. `moved` counts the\nentries a new sort put in another group than the last one; it is left out when there is nothing to compare.",
+        "description": "How each search the current version froze went; one with no run recorded yet is `not_finished`, never left out.\nA version confirmed before runs were recorded lists none, so nothing untrue is said of it.",
         "operationId": "list_searches_v1_cases__case_id__focus_searches_get",
         "parameters": [
           {
@@ -36798,59 +36172,6 @@
         ]
       }
     },
-    "/v1/cases/{case_id}/page-states": {
-      "get": {
-        "operationId": "page_states_v1_cases__case_id__page_states_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "case_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Case Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PageStates"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Error: the `code` says which (architecture 5.1)"
-          }
-        },
-        "summary": "Page States",
-        "tags": [
-          "pipeline"
-        ]
-      }
-    },
     "/v1/cases/{case_id}/pages": {
       "get": {
         "operationId": "list_pages_v1_cases__case_id__pages_get",
@@ -37944,78 +37265,6 @@
         ]
       }
     },
-    "/v1/cases/{case_id}/pages/{page_no}/late-facts/acknowledge": {
-      "post": {
-        "operationId": "acknowledge_late_facts_v1_cases__case_id__pages__page_no__late_facts_acknowledge_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "case_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Case Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "page_no",
-            "required": true,
-            "schema": {
-              "title": "Page No",
-              "type": "integer"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Seen"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Done"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Error: the `code` says which (architecture 5.1)"
-          }
-        },
-        "summary": "Acknowledge Late Facts",
-        "tags": [
-          "reader"
-        ]
-      }
-    },
     "/v1/cases/{case_id}/pages/{page_no}/my-note": {
       "put": {
         "description": "The person's own bookmark and private note for the page; only they see it. Separate from the\nrecord: not reading, never sent to AI, never logged.",
@@ -38089,78 +37338,6 @@
         ]
       }
     },
-    "/v1/cases/{case_id}/pages/{page_no}/own-eyes": {
-      "post": {
-        "operationId": "record_own_eyes_v1_cases__case_id__pages__page_no__own_eyes_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "case_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Case Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "page_no",
-            "required": true,
-            "schema": {
-              "title": "Page No",
-              "type": "integer"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/OwnEyesIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OwnEyesOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Error: the `code` says which (architecture 5.1)"
-          }
-        },
-        "summary": "Record Own Eyes",
-        "tags": [
-          "reader"
-        ]
-      }
-    },
     "/v1/cases/{case_id}/pages/{page_no}/read": {
       "post": {
         "operationId": "mark_read_v1_cases__case_id__pages__page_no__read_post",
@@ -38228,212 +37405,6 @@
           }
         },
         "summary": "Mark Read",
-        "tags": [
-          "reader"
-        ]
-      }
-    },
-    "/v1/cases/{case_id}/pages/{page_no}/regions": {
-      "get": {
-        "operationId": "page_regions_v1_cases__case_id__pages__page_no__regions_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "case_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Case Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "page_no",
-            "required": true,
-            "schema": {
-              "title": "Page No",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UnresolvedRegions"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Error: the `code` says which (architecture 5.1)"
-          }
-        },
-        "summary": "Page Regions",
-        "tags": [
-          "pipeline"
-        ]
-      }
-    },
-    "/v1/cases/{case_id}/pages/{page_no}/regions/{region_id}/disposition": {
-      "post": {
-        "operationId": "settle_region_v1_cases__case_id__pages__page_no__regions__region_id__disposition_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "case_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Case Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "page_no",
-            "required": true,
-            "schema": {
-              "title": "Page No",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "path",
-            "name": "region_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Region Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DispositionIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Done"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Error: the `code` says which (architecture 5.1)"
-          }
-        },
-        "summary": "Settle Region",
-        "tags": [
-          "reader"
-        ]
-      }
-    },
-    "/v1/cases/{case_id}/pages/{page_no}/review": {
-      "get": {
-        "operationId": "page_review_v1_cases__case_id__pages__page_no__review_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "case_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Case Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "page_no",
-            "required": true,
-            "schema": {
-              "title": "Page No",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PageReviewOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Error: the `code` says which (architecture 5.1)"
-          }
-        },
-        "summary": "Page Review",
         "tags": [
           "reader"
         ]
@@ -40759,9 +39730,10 @@
         ]
       }
     },
-    "/v1/cases/{case_id}/reading-state": {
+    "/v1/cases/{case_id}/reading-left": {
       "get": {
-        "operationId": "reading_state_v1_cases__case_id__reading_state_get",
+        "description": "What the named expert has still to read before signing: counts by origin of pages read, and only the numbers of\nthose still open (seventh review C.3).",
+        "operationId": "reading_left_v1_cases__case_id__reading_left_get",
         "parameters": [
           {
             "in": "path",
@@ -40779,7 +39751,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ReadingState"
+                  "$ref": "#/components/schemas/ReadingLeftOut"
                 }
               }
             },
@@ -40806,7 +39778,7 @@
             "description": "Error: the `code` says which (architecture 5.1)"
           }
         },
-        "summary": "Reading State",
+        "summary": "Reading Left",
         "tags": [
           "reader"
         ]
