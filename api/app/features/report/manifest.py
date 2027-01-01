@@ -19,7 +19,6 @@ from typing import Literal
 from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict
 
-from app.core.config import pipeline_progressive_ready
 from app.core.contracts import page_reviews, page_states
 from app.core.contracts.fact_values import CryptoSource
 from app.core.contracts.facts import citable_facts
@@ -110,14 +109,7 @@ def _hash(rows: Sequence[Row]) -> str:
     return hashlib.sha256(json.dumps(rows_json(rows), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-async def progressive(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
-    """Whether the manifest applies to this case: the flag is on and the case has been processed progressively.
-    Otherwise everything behaves exactly as with the flag off."""
-    if not pipeline_progressive_ready():
-        return False
-    cur = await conn.execute("select processing_state is not null from app.cases where id = %s", (case_id,))
-    row = await cur.fetchone()
-    return bool(row and row[0])
+progressive = page_states.is_progressive  # whether the manifest applies: one rule, shared with slice G
 
 
 async def checked_by_eye(conn: AsyncConnection, case_id: uuid.UUID) -> set[uuid.UUID]:

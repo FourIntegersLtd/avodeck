@@ -9,13 +9,14 @@ import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
 import { BackLink, Button, Checkbox, ChoicePills, DictationBox, LoadError, Loading, Notice, SectionIcon } from "../../foundation/ui";
 import { TickGreenIcon } from "./icons";
-import { declarationParts, longDate, Select, useLocale, useOpenedForm, useWaiting } from "./shared";
+import { declarationParts, longDate, Select, signRefusal, useLocale, useOpenedForm, useWaiting } from "./shared";
 import { w } from "./words";
 
 const KINDS = ["correction", "change_of_opinion"] as const;
 const ERRORS: Record<string, string> = {
   stale: "after_serving.error.stale",
   invalid: "after_serving.error.invalid",
+  citation_problems: "after_serving.error.citation_problems",
   no_changes: "after_serving.change.error.no_changes",
   already_signed: "after_serving.change.error.already_signed",
   locked: "after_serving.change.error.locked",
@@ -205,9 +206,10 @@ function AddChange({ caseId, paras, onDone, onClose }: { caseId: string; paras: 
 
 function Sign({ caseId, sup, declarations, onDone }: { caseId: string; sup: NonNullable<Schemas["ReportChanges"]["supplementary"]>; declarations: Schemas["CasePack"]["declarations"]; onDone: () => void }) {
   const stepUp = useStepUp();
+  const locale = useLocale();
   const [confirmed, setConfirmed] = useState(false);
   const [signed, setSigned] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string[] | null>(null);
   const locked = sup.status === "locked";
   const sign = async () => {
     setError(null);
@@ -215,7 +217,7 @@ function Sign({ caseId, sup, declarations, onDone }: { caseId: string; sup: NonN
       const out = await stepUp(() => unwrap(api.POST("/v1/cases/{case_id}/report/versions/{version_id}/sign", { params: { path: { case_id: caseId, version_id: sup.id } }, body: { declaration_confirmed: true } })));
       if (out) { setSigned(true); onDone(); }
     } catch (err) {
-      setError(errorMessage(err, ERRORS));
+      setError(signRefusal(err, ERRORS, locale));
     }
   };
   return (
@@ -229,7 +231,7 @@ function Sign({ caseId, sup, declarations, onDone }: { caseId: string; sup: NonN
           <p>{w("change.declaration_note")}</p>
           {declarationParts(declarations).map((part) => <p key={part} className="av-after-words">{part}</p>)}
           <Checkbox label={w("change.confirm")} checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-          {error && <Notice tone="error"><p>{error}</p></Notice>}
+          {error && <Notice tone="error">{error.map((line) => <p key={line}>{line}</p>)}</Notice>}
           <div className="av-after-footer"><Button disabled={!confirmed} onClick={sign}>{w("change.sign")}</Button></div>
         </>
       )}
