@@ -381,7 +381,8 @@ def test_a_429_is_kept_apart_from_other_busy_errors(stand_in: Callable[..., Boto
     stand_in(busy)
     out = tmp_path / "b.json"
 
-    assert bench(out) == 0
+    assert bench(out) == 1
+    assert report(out)["incomplete"] == "sonnet: no answer at 1 entry"
     first, second = rows(out, "arm")[:2]
     assert first["outcome"] == "429" and first["error_code"] == "ThrottlingException" and first["cost_usd"] == 0
     assert second["outcome"] == "busy" and second["error_code"] == "ServiceUnavailableException"
@@ -724,3 +725,19 @@ def test_a_model_lost_partway_is_incomplete_and_still_says_it_ran(
     assert len(rows(out, "arm")) == 3 and len(rows(out, "arm", "haiku")) == len(ARMS) * 2
     table = out.with_suffix(".md").read_text()
     assert f"sonnet: run, family sonnet-5-6, then stopped: {why}" in table
+
+
+def test_an_arm_with_no_answer_is_named_as_incomplete(stand_in: Callable[..., Boto], tmp_path: Path) -> None:
+    def too_big(n: int, params: dict[str, Any]) -> None:
+        if len(re.findall("=== ENTRY e", params["messages"][0]["content"][1]["text"])) in (5, 10):
+            raise _error("ValidationException", 400)
+
+    stand_in(too_big)
+    out = tmp_path / "b.json"
+
+    assert bench(out) == 1
+
+    found = report(out)
+    assert found["partial"] is True
+    assert found["incomplete"] == "; ".join(f"{role}: no answer at 5, 10 entries" for role in ("sonnet", "haiku"))
+    assert found["incomplete"] in out.with_suffix(".md").read_text()
