@@ -27,7 +27,6 @@ from tests.repository.test_pipeline_lane_wiring import (
     lane_env,
     model_of,
     result_fact,
-    rows,
 )
 from tests.repository.test_pipeline_support import facts_of
 
@@ -94,10 +93,12 @@ async def test_two_different_results_on_one_page_stay_two_facts(world: Opener) -
 def entry_over_pages(lane: int, page: wiring.Page) -> list[dict[str, Any]]:
     if "Amlodipine" in page.text:
         return findings.over_the_break(lane, page)
-    return [page.fact("prescription", quantity="56" if "56" in page.text else "28")]
+    if "10 mg" in page.text:  # a field page 2 does not hold, so nothing is held differently
+        return [page.fact("prescription", dose="10 mg")]
+    return [page.fact("prescription", quantity="28")]
 
 
-THREE = [*findings.OVER, ["supply of 56 tablets"]]
+THREE = [*findings.OVER, ["strength 10 mg"]]
 TYPED_FIRST = "Surgery note 12 Mar 2021 seen today Amlodipine 5 mg daily"
 
 
