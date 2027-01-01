@@ -11,8 +11,8 @@ Migration `0183`, written by the `read_focus_entries` job. A write that fails ne
 | Mark | Meaning |
 |---|---|
 | `sorted_at` | The sort this job follows finished (the latest finish among that sort's search records) |
-| `first_ai_answer_at` | This job stored its first batch with an answer |
-| `screened_at` | This job ended with every entry it is for answered, out of tries, or with no words. Empty if any is still to ask |
+| `first_ai_answer_at` | This job stored its first batch with an answer (an answer whose entry changed meanwhile is not stored, and does not count) |
+| `screened_at` | This job ended with every entry it is for answered, out of tries, or with no words. Empty if any is still to ask, or another job is still asking about it |
 | `core_graded_at` | Core grading finished. Never written: core grading does not exist |
 
 `focus_batch_usage`, one row per batch asked:
@@ -23,12 +23,12 @@ Migration `0183`, written by the `read_focus_entries` job. A write that fails ne
 | `calls` | Answers the kit recorded, a second ask included |
 | `input_tokens`, `output_tokens` | Summed over those answers; null with no answer |
 | `thinking_tokens` | Always null: no model client reports them, and thinking is switched off |
-| `estimated_input_tokens` | Characters of the instructions and request, divided by four, for each ask. Not the pack context or the schema |
+| `estimated_input_tokens` | Characters of the instructions and request, divided by four, counted once for each answer in `calls`, so that it compares with the billed figure. Null with no answer. Not the pack context or the schema |
 | `limiter_wait_ms` | Time waiting for a request slot, not the pauses between busy retries |
-| `rate_limited` | Sends refused as busy: 429 and temporary outages, which the clients do not tell apart |
+| `rate_limited` | Sends that failed as busy: a 429, a temporary outage, a timeout or a dropped connection, which all reach the kit as one error. An upper bound on the 429 count, not the count itself |
 | `wall_ms` | The whole batch, retries and pauses included |
 
-The report adds `input_factor` (billed input over estimated) and `output_per_entry` / `output_per_issue` (even shares of the batch's output, shown as a range when it does not divide). They are averages, not a figure for any one entry. The request count is the number of batch rows plus second asks (`calls`), plus busy refusals.
+The report adds `input_factor` (billed input over estimated) and `output_per_entry` / `output_per_issue` (even shares of the batch's output, shown as a range when it does not divide). They are averages, not a figure for any one entry. The request count is `calls` plus `rate_limited`; a send refused for another reason is not counted. On the temporary direct API (ADR 0036, synthetic data only) billed input leaves out cached tokens, so `input_factor` reads low there.
 
 ## The numbers ninth review 6.1 to 6.3 name
 

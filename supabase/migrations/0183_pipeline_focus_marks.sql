@@ -3,8 +3,8 @@
 --
 -- * `focus_job_marks`: one row per `read_focus_entries` job, each mark written once (`coalesce`). A rerun is a new
 --   job, so a new row. `core_graded_at` has no writer yet: core grading does not exist.
--- * `focus_batch_usage`: one row per batch asked. Null means not measured, never zero: tokens when no answer was
---   recorded, `thinking_tokens` while the model clients report none.
+-- * `focus_batch_usage`: one row per batch asked. Null means not measured, never zero: tokens (the estimate too) when no answer
+--   was recorded, `thinking_tokens` while the model clients report none.
 -- * Neither table has a `case_id`: they hang off `app.jobs`, and go with the job when a case is purged (cascade).
 -- * The worker writes inside a job on the same case; people read with `case.view_content` and never write.
 
@@ -29,7 +29,7 @@ create table app.focus_batch_usage (
   input_tokens integer check (input_tokens >= 0),
   output_tokens integer check (output_tokens >= 0),
   thinking_tokens integer check (thinking_tokens >= 0),
-  estimated_input_tokens integer not null check (estimated_input_tokens >= 0),
+  estimated_input_tokens integer check (estimated_input_tokens >= 0),
   limiter_wait_ms integer not null check (limiter_wait_ms >= 0),
   rate_limited integer not null check (rate_limited >= 0),
   wall_ms integer not null check (wall_ms >= 0),

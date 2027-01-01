@@ -277,8 +277,8 @@ def tap_usage(kit: AiKit) -> None:
 
 @dataclass
 class CallCost:
-    """What the kit's sends cost one batch: time waiting for a request slot, and refusals for a busy service
-    (429 or a temporary outage; the clients do not tell them apart)."""
+    """What the kit's sends cost one batch: time waiting for a request slot, and sends that failed as
+    `ServiceBusy`: a 429, a temporary outage, a timeout or a dropped connection."""
 
     wait_s: float = 0.0
     rate_limited: int = 0

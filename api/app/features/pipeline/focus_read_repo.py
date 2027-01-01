@@ -272,7 +272,7 @@ class BatchCost:
     input_tokens: int | None
     output_tokens: int | None
     thinking_tokens: int | None
-    estimated_input_tokens: int
+    estimated_input_tokens: int | None
     limiter_wait_ms: int
     rate_limited: int
     wall_ms: int
@@ -299,18 +299,32 @@ async def store_usage(conn: AsyncConnection, job_id: uuid.UUID, cost: BatchCost)
     )
 
 
-async def screened(
-    conn: AsyncConnection, case_id: uuid.UUID, focus_version_id: uuid.UUID, wordless: Collection[uuid.UUID]
-) -> bool:
-    """Whether every entry this search is for has a terminal state: answered, out of tries, or with no words to ask
-    about (`wordless`). One not asked yet, being asked about, or with a try left is not."""
+async def answered(conn: AsyncConnection, case_id: uuid.UUID, batch_id: uuid.UUID) -> bool:
+    """Whether an answer of this batch was stored: one whose entry changed while it was asked about is not."""
     cur = await conn.execute(
-        "select not exists (select 1" + _ASKED_ABOUT + " and not s.entry_id = any(%(wordless)s)"
-        " and (a.id is null or not (a.status = 'read' or a.times_asked >= %(most)s)))",
-        {"case": case_id, "version": focus_version_id, "wordless": list(wordless), "most": MOST_SORTS},
+        "select exists (select 1 from app.focus_ai_reads where case_id = %s and batch_id = %s and status = 'read')",
+        (case_id, batch_id),
     )
     row = await cur.fetchone()
     return bool(row and row[0])
+
+
+async def left_to_screen(
+    conn: AsyncConnection, case_id: uuid.UUID, focus_version_id: uuid.UUID, job_id: uuid.UUID
+) -> set[uuid.UUID] | None:
+    """The entries this search is for that have no answer and no try used: screened only if they have no words. None
+    when an entry is certainly not screened: not reached, with a try left, or being asked about by another job that
+    runs. One left as `asking` by a run that ended, this job's own earlier run included, is out of tries."""
+    cur = await conn.execute(
+        "select s.entry_id, a.id is null or a.times_asked > 0"
+        + _ASKED_ABOUT
+        + " and (a.id is null or (a.status <> 'read' and (a.times_asked < %(most)s or (a.status = 'asking'"
+        " and a.job_id <> %(job)s and exists (select 1 from app.jobs j where j.id = a.job_id"
+        " and j.status = 'running')))))",
+        {"case": case_id, "version": focus_version_id, "job": job_id, "most": MOST_SORTS},
+    )
+    rows = await cur.fetchall()
+    return None if any(open_ for _, open_ in rows) else {entry_id for entry_id, _ in rows}
 
 
 async def measurements(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
