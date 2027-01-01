@@ -74,3 +74,29 @@ def test_a_faint_or_handwritten_page_with_few_words_is_not_empty(changes: dict[s
 
 def test_a_page_with_one_result_is_not_empty() -> None:
     assert not lane_zero.is_empty(words("zzsection Hb 112"), look())
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "zzsection 12 / 03 / 24",
+        "zzsection 12 03 98",
+        "zzpage 140 / 90",
+        "zzsection 7 %",
+        "zzconfidential +++",
+        "zzconfidential \u2191",
+        "zzcover sheet zzconfidential 3 4",
+    ],
+)
+def test_a_date_or_value_split_by_spaces_or_a_lone_sign_is_not_empty(text: str) -> None:
+    assert not lane_zero.is_empty(words(text), look(image_blank=True))
+
+
+def test_a_number_away_from_the_wording_is_not_a_page_number() -> None:
+    assert not lane_zero.is_empty(words("zzpage zzdrugless 3"), look())
+    assert lane_zero.is_empty(words("zzpage - 3"), look())
+
+
+def test_ink_the_words_do_not_account_for_keeps_the_page() -> None:
+    page = lane_zero.PageLook(rules=Rules(), ink_outside_words=True)
+    assert not lane_zero.is_empty(words("zzpage 3"), page)

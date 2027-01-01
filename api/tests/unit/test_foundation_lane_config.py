@@ -131,3 +131,21 @@ def test_lane_models_are_allowed_only_while_lanes_are_on() -> None:
     off = ai_settings({**BASE, **lane_env(1)})
     with pytest.raises(ModelNotAllowed):
         check_model(off, "anthropic.zz-lane-1")
+
+
+@pytest.mark.parametrize("purpose", ["BATCH", "SWEEP", "RETRY"])
+@pytest.mark.parametrize("limit", ["MAX_RESERVATION", "MAX_IN_FLIGHT", "INPUT_TPM"])
+def test_an_output_allowance_that_no_call_could_reserve_is_refused_at_start_up(purpose: str, limit: str) -> None:
+    env = {"PIPELINE_LANES": "1", **lane_env(1)}
+    env.update({f"BEDROCK_LANE1_{name}": "12000" for name in NEEDED})
+    lane_settings(env)
+    env[f"BEDROCK_LANE1_{limit}"] = "8000"
+    for other in {"BATCH", "SWEEP", "RETRY"} - {purpose}:
+        env[f"BEDROCK_LANE1_MAX_TOKENS_{other}"] = "100"
+    with pytest.raises(ConfigError, match=f"BEDROCK_LANE1_MAX_TOKENS_{purpose}"):
+        lane_settings(env)
+
+
+def test_lanes_switched_on_with_no_lane_are_refused_at_start_up() -> None:
+    with pytest.raises(ConfigError, match="PIPELINE_LANES"):
+        lane_settings({"PIPELINE_LANES": "1"})
