@@ -1,6 +1,9 @@
 # Pipeline v4 preflight: CI web and red-then-green
 
-Run 2027-01-01 on `build/pipeline-v4` at ff641404 (base `origin/main` d5e80ae3). No live model calls.
+Run 2027-01-01, base `origin/main` d5e80ae3. No live model calls.
+
+**Latest result, on `build/pipeline-v4` at 3d677637 (with P2a and P2c merged): both parts pass.** The branch moved
+during the first run (at ff641404), so everything was run again; the second run is below the first.
 
 ## Part 1: ci-web.yml, run by hand: all blocking checks pass
 
@@ -38,4 +41,17 @@ feat commits."** It took 8 minutes.
 
 Differences from CI: the embedder and reranker model files could not be fetched (huggingface.co is blocked
 here); no test run by this check skipped for it. The script ran on the branch head, not on a pull request's
-merge commit. Any later `feat` commit on `build/pipeline-v4` (after ff641404) is not covered.
+merge commit. 
+
+## Second run, at 3d677637 (web on Node 20.20.2)
+
+| Check | Result |
+|---|---|
+| lint, typecheck, timeline test, build, host check | pass |
+| `make api-client`, no difference in the client or `openapi.json` | pass |
+| Unit shards 1–4 | 917 + 840 + 781 + 972 = 3510 passed |
+| `check_web_tests_ran.py`, merged coverage | pass: 381 files, 3564/3564 |
+| Playwright (Chromium 1243, as above) | 170 passed, 10 skipped |
+| `check_red_green.py origin/main` | pass: "19 feat commits", 4 of them the `EXCUSED` ones above, so 15 run; no rejections |
+
+`pnpm audit` was not run again (not blocking).
