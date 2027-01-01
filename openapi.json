@@ -4169,6 +4169,38 @@
         "title": "Confirmed",
         "type": "object"
       },
+      "ConflictOut": {
+        "properties": {
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "first_word_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "First Word Ids",
+            "type": "array"
+          },
+          "other_word_ids": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Other Word Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "field",
+          "first_word_ids",
+          "other_word_ids"
+        ],
+        "title": "ConflictOut",
+        "type": "object"
+      },
       "ConflictQuestion": {
         "properties": {
           "answer": {
@@ -5418,6 +5450,32 @@
         "title": "Directions",
         "type": "object"
       },
+      "DispositionIn": {
+        "properties": {
+          "disposition": {
+            "enum": [
+              "fact_extracted",
+              "no_fact",
+              "illegible",
+              "duplicate_or_struck",
+              "unresolved_disclosed"
+            ],
+            "title": "Disposition",
+            "type": "string"
+          },
+          "result_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Result Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result_hash",
+          "disposition"
+        ],
+        "title": "DispositionIn",
+        "type": "object"
+      },
       "Document": {
         "description": "A file in the bundle; `media_type` and `part_of` are left out until the file is sniffed.",
         "properties": {
@@ -5559,6 +5617,12 @@
         "title": "DocumentStatus",
         "type": "object"
       },
+      "Done": {
+        "description": "Recorded. The page's review says what is still open.",
+        "properties": {},
+        "title": "Done",
+        "type": "object"
+      },
       "Download": {
         "properties": {
           "case_id": {
@@ -5693,6 +5757,52 @@
           "same_instructing_party"
         ],
         "title": "DuplicateMatch",
+        "type": "object"
+      },
+      "DuplicateOut": {
+        "description": "The other fact of a possible pair. All null while its page is unread (rule 3).",
+        "properties": {
+          "fact_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fact Id"
+          },
+          "page_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page No"
+          },
+          "result_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Send it back: 409 when the fact has changed.",
+            "title": "Result Version"
+          }
+        },
+        "required": [
+          "fact_id",
+          "page_no"
+        ],
+        "title": "DuplicateOut",
         "type": "object"
       },
       "DuplicatePage": {
@@ -12841,6 +12951,47 @@
         "title": "Notifications",
         "type": "object"
       },
+      "OpenItem": {
+        "properties": {
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/ConflictOut"
+            },
+            "title": "Conflicts",
+            "type": "array"
+          },
+          "duplicates": {
+            "items": {
+              "$ref": "#/components/schemas/DuplicateOut"
+            },
+            "title": "Duplicates",
+            "type": "array"
+          },
+          "fact_id": {
+            "format": "uuid",
+            "title": "Fact Id",
+            "type": "string"
+          },
+          "needs": {
+            "items": {
+              "enum": [
+                "incomplete",
+                "conflict",
+                "possible_duplicate"
+              ],
+              "type": "string"
+            },
+            "title": "Needs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "fact_id",
+          "needs"
+        ],
+        "title": "OpenItem",
+        "type": "object"
+      },
       "OpenedRequest": {
         "description": "The email the expert opened and has not yet said they sent, as they had it.",
         "properties": {
@@ -14202,6 +14353,131 @@
         "title": "OwnCheck",
         "type": "object"
       },
+      "OwnEyesIn": {
+        "properties": {
+          "fact_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Fact Ids",
+            "type": "array"
+          },
+          "limitation": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limitation"
+          },
+          "outcome": {
+            "enum": [
+              "legible",
+              "partly_legible",
+              "illegible",
+              "no_relevant_information"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "region_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region Id"
+          },
+          "region_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Region Ids",
+            "type": "array"
+          },
+          "result_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Result Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result_hash",
+          "outcome"
+        ],
+        "title": "OwnEyesIn",
+        "type": "object"
+      },
+      "OwnEyesOut": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "by_named_expert": {
+            "title": "By Named Expert",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "legible",
+              "partly_legible",
+              "illegible",
+              "no_relevant_information"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "region_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region Id"
+          },
+          "scope": {
+            "enum": [
+              "page",
+              "region"
+            ],
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "scope",
+          "region_id",
+          "outcome",
+          "by_named_expert"
+        ],
+        "title": "OwnEyesOut",
+        "type": "object"
+      },
       "OwnParagraph": {
         "properties": {
           "para_no": {
@@ -14926,6 +15202,59 @@
           "new_page_no"
         ],
         "title": "PageReplacement",
+        "type": "object"
+      },
+      "PageReviewOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OpenItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "late_facts": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Late Facts",
+            "type": "array"
+          },
+          "new_information": {
+            "description": "Facts arrived or changed after the page was read.",
+            "title": "New Information",
+            "type": "boolean"
+          },
+          "own_eyes": {
+            "items": {
+              "$ref": "#/components/schemas/OwnEyesOut"
+            },
+            "title": "Own Eyes",
+            "type": "array"
+          },
+          "regions": {
+            "items": {
+              "$ref": "#/components/schemas/RegionOut"
+            },
+            "title": "Regions",
+            "type": "array"
+          },
+          "result_hash": {
+            "description": "Send it back with an action: 409 when the page's facts have moved on.",
+            "title": "Result Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result_hash",
+          "new_information",
+          "late_facts",
+          "items",
+          "regions",
+          "own_eyes"
+        ],
+        "title": "PageReviewOut",
         "type": "object"
       },
       "PageShortfall": {
@@ -17713,6 +18042,92 @@
         "title": "Readiness",
         "type": "object"
       },
+      "ReadingState": {
+        "properties": {
+          "complete": {
+            "default": true,
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "False while `PIPELINE_PROGRESSIVE_READY` is off; the rest is then empty.",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/ReadingStatePage"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "pages_with_facts": {
+            "default": 0,
+            "title": "Pages With Facts",
+            "type": "integer"
+          },
+          "processed": {
+            "default": 0,
+            "title": "Processed",
+            "type": "integer"
+          },
+          "total": {
+            "default": 0,
+            "title": "Total",
+            "type": "integer"
+          },
+          "unsorted_pages": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pages the sorting has not finished with; absent where nothing is to be sorted.",
+            "title": "Unsorted Pages"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "ReadingState",
+        "type": "object"
+      },
+      "ReadingStatePage": {
+        "properties": {
+          "checked_by_you": {
+            "title": "Checked By You",
+            "type": "boolean"
+          },
+          "page_no": {
+            "title": "Page No",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "cut",
+              "words_available",
+              "extracted",
+              "checked",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "page_no",
+          "state",
+          "checked_by_you"
+        ],
+        "title": "ReadingStatePage",
+        "type": "object"
+      },
       "Recipient": {
         "properties": {
           "email": {
@@ -17848,6 +18263,72 @@
           "y1"
         ],
         "title": "Region",
+        "type": "object"
+      },
+      "RegionOut": {
+        "properties": {
+          "checked_by_you": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "You recorded your own look at this part of the picture.",
+            "title": "Checked By You"
+          },
+          "disposition": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fact_extracted",
+                  "no_fact",
+                  "illegible",
+                  "duplicate_or_struck",
+                  "unresolved_disclosed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disposition"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "no_fact",
+              "unreadable",
+              "struck",
+              "not_asked",
+              "conflict",
+              "unresolved_after_escalation"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "word_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Word Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "word_ids",
+          "reason",
+          "disposition"
+        ],
+        "title": "RegionOut",
         "type": "object"
       },
       "RelatedFact": {
@@ -18526,6 +19007,85 @@
           "new_password"
         ],
         "title": "Reset",
+        "type": "object"
+      },
+      "ResolveIn": {
+        "properties": {
+          "choice": {
+            "enum": [
+              "keep_first",
+              "keep_other",
+              "both_stand",
+              "same_record",
+              "complete_as_is"
+            ],
+            "title": "Choice",
+            "type": "string"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          },
+          "item": {
+            "enum": [
+              "incomplete",
+              "conflict",
+              "possible_duplicate"
+            ],
+            "title": "Item",
+            "type": "string"
+          },
+          "other_fact_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Other Fact Id"
+          },
+          "other_result_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Other Result Version"
+          },
+          "result_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Result Hash",
+            "type": "string"
+          },
+          "word_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 400,
+            "title": "Word Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "result_hash",
+          "item",
+          "choice"
+        ],
+        "title": "ResolveIn",
         "type": "object"
       },
       "RetentionChange": {
@@ -19457,6 +20017,20 @@
           "version"
         ],
         "title": "SectionText",
+        "type": "object"
+      },
+      "Seen": {
+        "properties": {
+          "result_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Result Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result_hash"
+        ],
+        "title": "Seen",
         "type": "object"
       },
       "SeenIn": {
@@ -31108,6 +31682,79 @@
         ]
       }
     },
+    "/v1/cases/{case_id}/facts/{fact_id}/resolve": {
+      "post": {
+        "operationId": "resolve_v1_cases__case_id__facts__fact_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "fact_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Fact Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Resolve",
+        "tags": [
+          "reader"
+        ]
+      }
+    },
     "/v1/cases/{case_id}/facts/{fact_id}/undo": {
       "post": {
         "description": "Take the last decision back. A check (decision 0042): verified to suggested, while nothing written rests on\nthe fact. \"Not right\": rejected to the status the check log says the fact had before.",
@@ -37198,6 +37845,78 @@
         ]
       }
     },
+    "/v1/cases/{case_id}/pages/{page_no}/late-facts/acknowledge": {
+      "post": {
+        "operationId": "acknowledge_late_facts_v1_cases__case_id__pages__page_no__late_facts_acknowledge_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_no",
+            "required": true,
+            "schema": {
+              "title": "Page No",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Seen"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Acknowledge Late Facts",
+        "tags": [
+          "reader"
+        ]
+      }
+    },
     "/v1/cases/{case_id}/pages/{page_no}/my-note": {
       "put": {
         "description": "The person's own bookmark and private note for the page; only they see it. Separate from the\nrecord: not reading, never sent to AI, never logged.",
@@ -37266,6 +37985,78 @@
           }
         },
         "summary": "Keep My Note",
+        "tags": [
+          "reader"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/pages/{page_no}/own-eyes": {
+      "post": {
+        "operationId": "record_own_eyes_v1_cases__case_id__pages__page_no__own_eyes_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_no",
+            "required": true,
+            "schema": {
+              "title": "Page No",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnEyesIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnEyesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Record Own Eyes",
         "tags": [
           "reader"
         ]
@@ -37402,6 +38193,150 @@
         "summary": "Page Regions",
         "tags": [
           "pipeline"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/pages/{page_no}/regions/{region_id}/disposition": {
+      "post": {
+        "operationId": "settle_region_v1_cases__case_id__pages__page_no__regions__region_id__disposition_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_no",
+            "required": true,
+            "schema": {
+              "title": "Page No",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "region_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Region Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DispositionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Settle Region",
+        "tags": [
+          "reader"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/pages/{page_no}/review": {
+      "get": {
+        "operationId": "page_review_v1_cases__case_id__pages__page_no__review_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_no",
+            "required": true,
+            "schema": {
+              "title": "Page No",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageReviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Page Review",
+        "tags": [
+          "reader"
         ]
       }
     },
@@ -39722,6 +40657,59 @@
         "summary": "Put Reply",
         "tags": [
           "trial"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/reading-state": {
+      "get": {
+        "operationId": "reading_state_v1_cases__case_id__reading_state_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadingState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Reading State",
+        "tags": [
+          "reader"
         ]
       }
     },

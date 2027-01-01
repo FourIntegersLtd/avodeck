@@ -31,6 +31,7 @@ alter table app.page_stage_results
   drop column if exists failed,
   drop column if exists lane_reached;
 alter table app.pages drop column if exists reading;
+alter table app.facts drop column if exists opening_anchor;
 drop type if exists app.lane_action;
 drop type if exists app.lane_reason;
 drop type if exists app.lane_reason_group;
