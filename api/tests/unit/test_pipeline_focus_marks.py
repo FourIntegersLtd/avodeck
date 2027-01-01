@@ -107,9 +107,7 @@ def test_the_input_factor_needs_a_billed_figure() -> None:
     assert focus_measure.input_factor(None, 150) is None
 
 
-async def test_the_report_holds_no_text_word_ids_or_fingerprints(
-    h: Any, admin: psycopg.Connection, seed: Seed
-) -> None:
+async def test_the_report_holds_no_text_word_ids_or_fingerprints(h: Any, admin: psycopg.Connection, seed: Seed) -> None:
     await seeded(admin, seed, h, "zzsecretword zzclear", "zz zz")
     await run(h)
     async with h.worker_db.job(h.case_id) as conn:
@@ -118,3 +116,16 @@ async def test_the_report_holds_no_text_word_ids_or_fingerprints(
     assert "zz" not in text
     assert re.search(r"\bp?\d*w\d+\b", text) is None, "no word id"
     assert re.search(r"[0-9a-f]{8}-?[0-9a-f]{4}", text) is None, "no id or fingerprint"
+
+
+def test_a_recorded_run_says_what_cannot_be_measured_on_recordings() -> None:
+    row: dict[str, Any] = dict.fromkeys(
+        ("thinking_tokens",), None
+    ) | {
+        "job": 1, "entries": 3, "issues": 1, "calls": 1, "input_tokens": 777, "output_tokens": 555,
+        "estimated_input_tokens": 300, "limiter_wait_ms": 4444, "rate_limited": 0, "wall_ms": 8888,
+    }  # fmt: skip
+    text = focus_measure.render([], [row], recorded=True)
+    cells = [cell.strip() for cell in text.splitlines()[-1].split("|")[1:-1]]
+    unmeasurable = "not measurable on recordings"
+    assert cells == ["1", "3", "1", "1", *[unmeasurable] * 3, "300", *[unmeasurable] * 6]

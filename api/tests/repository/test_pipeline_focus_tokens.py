@@ -17,6 +17,7 @@ from tests.repository.test_pipeline_focus_read_job import (  # noqa: F401  (fixt
     freeze,
     h,
     reader,
+    recorded,
     storage,
 )
 from tests.support.seed import Seed
@@ -77,7 +78,15 @@ async def test_a_batch_with_no_answer_has_null_tokens(
 async def test_the_api_role_cannot_write_a_measurement(h: Any, admin: psycopg.Connection) -> None:
     for table in ("focus_job_marks", "focus_batch_usage"):
         for right in ("insert", "update", "delete"):
-            found = admin.execute(
-                "select has_table_privilege('app_api', %s, %s)", (f"app.{table}", right)
-            ).fetchone()
+            found = admin.execute("select has_table_privilege('app_api', %s, %s)", (f"app.{table}", right)).fetchone()
             assert found == (False,), f"{table} {right}"
+
+
+async def test_the_report_over_a_recorded_answer(h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader) -> None:
+    """The run `evals/focus-measurement.md` reports (`-s` prints its case id for the command)."""
+    await seeded(admin, seed, h, 2)
+    reader.script = [recorded("valid")]
+    await run(h)
+    [row] = batch_rows(admin, h)
+    assert (row["entries"], row["issues"], row["calls"]) == (2, 1, 1)
+    print(f"case_id={h.case_id}")  # noqa: T201 - an id only
