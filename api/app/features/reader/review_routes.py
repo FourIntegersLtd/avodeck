@@ -20,7 +20,7 @@ from app.core import audit
 from app.core.auth.access import CaseAccess, require_case_access
 from app.core.config import pipeline_progressive_ready
 from app.core.contracts import page_reviews as reviews
-from app.core.contracts import page_states
+from app.core.contracts import page_states, served
 from app.core.contracts.document_words import apply_corrections
 from app.core.contracts.reading import blind_read
 from app.core.errors import ApiError
@@ -278,6 +278,8 @@ async def _take(
 ) -> None:
     """The expert kept the other reading: the fact takes what those words say, built here from the page's words,
     under the same checks as a change typed by hand (rule 2). A checked fact becomes `edited`, with its log row."""
+    if await served.cited_in_served(conn, case_id, before["id"]):
+        raise reader._served()  # rule 8, as a change typed by hand
     crypto = reader._crypto(request)
     words, corrections = await repo.page_reading(conn, crypto, case_id, before["page_id"])
     read_now = apply_corrections(words, corrections, cited=chosen)
