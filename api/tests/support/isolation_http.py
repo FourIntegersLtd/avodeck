@@ -300,6 +300,9 @@ _FOREIGN_VALUE: dict[str, tuple[str, str]] = {
     "document_ids": ("id", "document"),
     "fact_id": ("id", "fact"),
     "fact_ids": ("id", "fact"),
+    "other_fact_id": ("id", "fact"),
+    "region_id": ("id", "region"),
+    "region_ids": ("id", "region"),
     "question_id": ("id", "question"),
     "question_ids": ("id", "question"),
     "hearing_id": ("id", "hearing"),
@@ -658,16 +661,19 @@ def _b_told_of_quarantine(admin: psycopg.Connection, seed: Seed, t: Tenant) -> O
 
 # --- the page-review routes (`features/reader/review_routes.py`, ADR 0050) --------------------------------------------
 
-# They answer 404 while the flag is off, so it is on for their requests, and only for those (see `iso_send`).
+# All but `reading-state` answer 404 while the flag is off (that one answers a stub), so it is on for their requests,
+# and only for those (see `iso_send`).
 _REVIEW_ROUTE = re.compile(
-    r"/v1/cases/(?P<case>[^/]+)/(facts/[^/]+/resolve|pages/[^/]+/(review|own-eyes|late-facts/acknowledge|regions/[^/]+/disposition))"
+    r"/v1/cases/(?P<case>[^/]+)/(reading-state|facts/[^/]+/resolve"
+    r"|pages/[^/]+/(review|own-eyes|late-facts/acknowledge|regions/[^/]+/disposition))"
 )
 _PICTURES_TO_STORE: dict[str, bytes] = {}  # storage path -> sealed bytes, put by `iso_send` before the next request
 
 
 def _read_page_one(admin: psycopg.Connection, case: uuid.UUID | str, person: uuid.UUID) -> None:
-    """The case's named expert has read page 1 (these routes answer 423 until then). Not part of the world: the
-    other routes' tests meet page 1 unread. Does nothing for anyone else."""
+    """The case's named expert has read page 1 (these routes answer 423 until then). Not seeded with the world, but
+    it stays once written: after a review GET on a module's shared world, later tests there meet page 1 read. Does
+    nothing for anyone else."""
     admin.execute(
         "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds)"
         " select c.id, p.id, c.named_expert_id, 20 from app.cases c join app.pages p using (bundle_id)"
@@ -688,14 +694,34 @@ def _seen(admin: psycopg.Connection, t: Tenant) -> str:
 
 @_own("POST", _CASE + "/facts/{fact_id}/resolve")
 def _b_resolve(admin: psycopg.Connection, seed: Seed, t: Tenant) -> OwnContext:
-    """A fact on page 1 noted as incomplete, answered "complete as it is"."""
-    fact = add_fact(admin, t.case, uuid.UUID(t.ids["page"]), word_ids=["w1"])
-    admin.execute("update app.facts set needs_resolution = '{incomplete}' where id = %s", (fact,))
+    """Two facts on page 1 noted as a possible duplicate, answered "both stand"."""
+    page = uuid.UUID(t.ids["page"])
+    fact, other = (add_fact(admin, t.case, page, word_ids=["w1"]) for _ in range(2))
+    admin.execute("update app.facts set needs_resolution = '{possible_duplicate}' where id in (%s, %s)", (fact, other))
+    admin.execute(
+        "insert into app.fact_possible_duplicates (case_id, fact_id, other_fact_id) values (%s, %s, %s)",
+        (t.case, fact, other),
+    )
     _read_page_one(admin, t.case, t.expert)
     return OwnContext(
-        body={"result_hash": _seen(admin, t), "item": "incomplete", "choice": "complete_as_is"},
+        body={
+            "result_hash": _seen(admin, t),
+            "item": "possible_duplicate",
+            "choice": "both_stand",
+            "other_fact_id": str(other),
+            "other_result_version": _one(admin, "select result_version from app.facts where id = %s", other),
+        },
         path={"fact_id": str(fact)},
     )
+
+
+@_own("POST", _CASE + "/pages/{page_no}/late-facts/acknowledge")
+def _b_acknowledge(admin: psycopg.Connection, seed: Seed, t: Tenant) -> OwnContext:
+    """A fact that reached page 1 after it was read."""
+    _read_page_one(admin, t.case, t.expert)
+    fact = add_fact(admin, t.case, uuid.UUID(t.ids["page"]), word_ids=["w1"])
+    admin.execute("update app.facts set needs_resolution = '{late}' where id = %s", (fact,))
+    return OwnContext(body={"result_hash": _seen(admin, t)})
 
 
 @_own("POST", _CASE + "/pages/{page_no}/regions/{region_id}/disposition")
@@ -876,7 +902,9 @@ def iso_send(iso_app: FastAPI, iso_seed: Seed) -> Sender:
         transport = httpx.ASGITransport(app=target, raise_app_exceptions=False)
         async with httpx.AsyncClient(transport=transport, base_url="https://test", headers=sent) as client:
             with anyio.fail_after(timeout), waiting:
-                if method == "GET" and (review := _REVIEW_ROUTE.fullmatch(url)):  # no builder: nothing to send
+                if (
+                    method == "GET" and url.endswith("/review") and (review := _REVIEW_ROUTE.fullmatch(url))
+                ):  # no builder: nothing to send
                     _read_page_one(iso_seed.admin, review["case"], person)
                 while _PICTURES_TO_STORE:
                     await iso_app.state.storage.put(*_PICTURES_TO_STORE.popitem())
