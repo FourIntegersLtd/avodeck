@@ -718,6 +718,7 @@ class _Run:
             self.pack,
             self.who,
             self.received,
+            from_lanes=True,
         )
         # Compared as it would be stored: a field the checks leave out is not in a held fact either.
         matched: set[int] = set()
@@ -896,9 +897,11 @@ class _Run:
     async def still_read_so(self, conn: Any, page: _Page) -> bool:
         """Whether the page's words are still the ones its answers cite. When it was read again meanwhile, the job that
         read it extracts it, so nothing of the old reading is written. Asked under the revision lock, which a new
-        reading takes too; every reading seals its words anew."""
+        reading takes too; every reading seals its words anew. Readings without words differ by why."""
         now = await repo.words_of(conn, page.page_id)
-        return [(w.word_id, w.sealed) for w in now] == [(w.word_id, w.sealed) for w in page.loaded.stored]
+        if [(w.word_id, w.sealed) for w in now] != [(w.word_id, w.sealed) for w in page.loaded.stored]:
+            return False
+        return bool(await repo.read_failure(conn, page.page_id) == page.loaded.read_failure)
 
     async def mark_unwritten(self, conn: Any, page_ids: Sequence[uuid.UUID]) -> None:
         """A page moved on in this transaction whose write was rolled back is not left looking extracted."""
