@@ -1,4 +1,4 @@
--- 0170 pipeline: how far a case's obligations are built (ninth review 4.3), and stale AI answers (section 5).
+-- 0182 pipeline: how far a case's obligations are built (ninth review 4.3), and stale AI answers (section 5).
 --
 -- * `case_review_ledgers`: written only by the worker's reconciliation. A missing row, or no `reconciled_at`, means
 --   "not reconciled", never "nothing to read".

@@ -1,4 +1,4 @@
-"""The version histories of a page (migration 0168, ninth review 1): its picture and its words.
+"""The version histories of a page (migration 0180, ninth review 1): its picture and its words.
 
 Every writer is the worker's, inside a job on the case that reads the page. A write is idempotent through
 `(page_id, source_event)`: the same event with the same content changes nothing. The same event with other content
@@ -18,7 +18,7 @@ from app.core.crypto import CaseCrypto, DataKey
 from app.core.words_fingerprint import WordForFingerprint, words_fingerprint
 from app.features.pipeline import paths, review_obligations
 
-BACKFILL = "backfill:0168"
+BACKFILL = "backfill:0180"
 
 
 @dataclass(frozen=True)

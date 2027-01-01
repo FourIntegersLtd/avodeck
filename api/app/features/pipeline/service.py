@@ -2222,7 +2222,7 @@ async def extract_entries(ctx: JobContext) -> None:
 async def compare_copies(ctx: JobContext) -> None:
     """Compares the pages that were marked compared though they had no picture hash (PR 395; queued by
     `app.pipeline_queue_copy_compare`, migration 0167), then reconciles the case's page versions and obligations
-    (migration 0170: also queued once for each case that existed then, and after a focus sort). Code only: stored
+    (migration 0182: also queued once for each case that existed then, and after a focus sort). Code only: stored
     pictures and words, no model or reading service."""
     await _hold_for_run(ctx)
     services = current()

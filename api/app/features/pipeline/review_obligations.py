@@ -1,4 +1,4 @@
-"""The ledger of what the named expert has to read (migration 0169, ninth review 2). Append-only; ids and keys only.
+"""The ledger of what the named expert has to read (migration 0181, ninth review 2). Append-only; ids and keys only.
 
 An obligation is open while it has no disposition and the named expert has no read of its picture. When the picture is
 replaced, cut in two or set aside as a confirmed copy, the open ones are copied to where the words now are, one

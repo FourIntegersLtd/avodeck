@@ -1,5 +1,5 @@
 """Brings a case's page versions and obligations up to what its pages hold now, and records how far they are
-(migration 0170, ninth review 4.3). Runs in a job on the case; a second run with nothing new changes nothing.
+(migration 0182, ninth review 4.3). Runs in a job on the case; a second run with nothing new changes nothing.
 
 Writes the obligations that need no AI: `core` for each entry the expert reads in full (the period of the focus and what
 the pack always shows, `core_reason`), and `processing_exception` for a wordless entry, a page whose reading failed and
