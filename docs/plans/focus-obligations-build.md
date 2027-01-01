@@ -41,9 +41,9 @@ Statuses: not started, running, in review, merged, blocked.
 | Package | Branch | Owner | Needs | Status |
 |---|---|---|---|---|
 | P1a page versions and obligation tables | `slice/a-page-versions` | pipeline-owner, foundation-owner for the named files | none | running (cloud session started 2027-01-01) |
-| P2a screening measurement | `slice/a-focus-marks` | pipeline-owner | none | in review (PR #504) |
+| P2a screening measurement | `slice/a-focus-marks` | pipeline-owner | none | merged (PR #504, `21875331`) |
 | P1b version-bound reads | `slice/b-version-reads` | reader-owner | P1a (stacked) | running (cloud session started 2027-01-01) |
-| P1c obligations contract and blind-read gate | `slice/0-obligations-contract` | foundation-owner | P1b | not started |
+| P1c obligations contract and blind-read gate | `slice/0-obligations-contract` | foundation-owner | P1b | running (cloud session started 2027-01-01) |
 | P1d report check behind the flag | `slice/f-obligations-check` | report-owner | P1c | not started |
 | P2b run identity | `slice/a-focus-runs` | pipeline-owner | P1a (stacked) | in review (PR #507, merges after P1a) |
 | P2c per-issue contract and `ai_positive` writer | `slice/a-issue-contract` | pipeline-owner | P1c, P2a, P2b, P4a, P4b | not started |
@@ -173,3 +173,4 @@ Your job, from .claude/CLAUDE.md and that plan: dispatch, review, fix small find
 ## Merge log
 
 - 2027-01-01, P3a, PR #505, `fd4f15b0`. Review fixed: a word two topics share showed twice and unticking one left it searched; a reword could drop a ticked shared word; a spot-check word typed elsewhere at once failed; a moved word kept its old topic's guards; the backfill had no test. Left for P3b: `ApplyWords.tsx` lists a shared word twice.
+- 2027-01-01, P2a, PR #504, `21875331`. Renumbered to `0183`. Review fixed: `screened_at` was set too early, or never after a restart; the input estimate was counted per ask and not per billed answer; the cost row was written before the paid answer and could wait on a lock without limit; `first_ai_answer_at` was set for an answer that could not be stored. Left for P2c: `core_graded_at` has no writer, and `failure-modes.md` has no row for a failed measurement write. `rate_limited` counts every busy answer, so it is an upper bound on 429s. Also on this branch, `3cb99275`: a P3a test sorted two rows by the same timestamp; it now sorts by topic and is as strict.
