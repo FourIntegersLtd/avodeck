@@ -995,6 +995,7 @@ async def _stored(h: Any, numbers: Sequence[int]) -> dict[str, Any]:
     failed = {r["page"] for r in reports if r["failed"]}
     pages: dict[str, Any] = {}
     regions: list[str] = []
+    number_of = {page["id"]: numbers[int(page["bundle_page_no"]) - 1] for page in h.pages()}
     for page in h.pages():
         number = numbers[int(page["bundle_page_no"]) - 1]
         analysis = cursor.execute(
@@ -1015,6 +1016,7 @@ async def _stored(h: Any, numbers: Sequence[int]) -> dict[str, Any]:
             "unreadable": bool(page["unreadable"]),
             "handwriting": bool(page["handwriting"]),
             "copy": page["duplicate_of_page_id"] is not None,
+            "copy_of": number_of.get(page["duplicate_of_page_id"]),
         }
         regions += [
             r["reason"]

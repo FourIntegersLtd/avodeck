@@ -15,6 +15,8 @@ Definitions the run fixes, because B9 leaves them open:
   fact (the risk list and the blind sample are not the router catching anything), p the share of sampled pages
   (passed every check) on which the second lane found more, N the pages no check or sweep escalated. Under
   `MIN_SAMPLE` sampled pages it is not measured;
+- a copy settled before any model call (ADR 0050) was not read: it is no failed page and has no source type of its
+  own, and a fact expected on it is expected on the page it copies, so a page wrongly taken for a copy is a miss;
 - detector precision needs a person to judge each candidate, so it is not measured.
 """
 
@@ -345,8 +347,12 @@ def _lanes(
 
 def _pages(state: Mapping[str, Any]) -> list[Figure]:
     pages = state.get("pages") or {}
-    failed = [p for p in pages.values() if p.get("failed")]
-    out = [figure("pages_failed", len(failed), len(pages), of="pages")]
+    copies = _unread_copies(pages)
+    failed = [p for n, p in pages.items() if p.get("failed") and n not in copies]
+    out = [
+        figure("pages_failed", len(failed), len(pages), of="pages"),
+        figure("pages_copies_not_read", len(copies), len(pages), of="pages"),
+    ]
     for reason, n in sorted(collections.Counter(str(p.get("reason")) for p in failed).items()):
         out.append(figure(f"pages_failed.{reason}", n, len(failed), of="failed pages"))
     out.append(figure("unreadable_pages", sum(bool(p.get("unreadable")) for p in pages.values()), len(pages)))
@@ -359,6 +365,33 @@ def _pages(state: Mapping[str, Any]) -> list[Figure]:
     out.append(figure("time_to_first_use", 0, 0))
     out.append(figure("capacity_simulation", 0, 0))
     return out
+
+
+def _unread_copies(pages: Mapping[str, Any]) -> dict[str, int]:
+    """Each copy the job never sent to a model, and the page it copies."""
+    return {n: int(p["copy_of"]) for n, p in pages.items() if p.get("copy_of") is not None and p.get("failed")}
+
+
+def _expected_on_originals(state: Mapping[str, Any], truth: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The truth with each fact of an unread copy on the page it copies, once."""
+    copies = _unread_copies(state.get("pages") or {})
+    if not copies:
+        return truth
+
+    def same(fact: Mapping[str, Any], page: int) -> tuple[Any, ...]:
+        return page, fact["kind"], fact["value"], repr(sorted((fact.get("fields") or {}).items()))
+
+    facts = [f for f in truth.get("facts") or [] if str(f["page"]) not in copies]
+    already = {same(f, int(f["page"])) for f in facts}
+    for fact in truth.get("facts") or []:
+        original = copies.get(str(fact["page"]))
+        if original is not None and same(fact, original) not in already:
+            facts.append({**fact, "page": original})
+    return {
+        **truth,
+        "facts": facts,
+        "pages": [p for p in truth.get("pages") or [] if str(p["page"]) not in copies],
+    }
 
 
 def _only(state: Mapping[str, Any], truth: Mapping[str, Any]) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
@@ -386,7 +419,7 @@ def figures(
 ) -> list[Figure]:
     every = len(state.get("pages") or {})
     spent_over, waiting = _spent_over(state), len(state.get("not_finished") or ())
-    state, truth = _only(state, truth)
+    state, truth = _only(state, _expected_on_originals(state, truth))
     return [
         figure("pages_read", len(state.get("pages") or {}), every, of="pages"),
         figure("pages_not_finished", waiting, every, of="pages"),
