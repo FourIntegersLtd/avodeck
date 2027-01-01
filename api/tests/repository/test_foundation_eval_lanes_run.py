@@ -5,6 +5,7 @@ model's accuracy. Messages name pages and counts only (rule 6).
 
 from __future__ import annotations
 
+import collections
 import json
 import logging
 from pathlib import Path
@@ -80,6 +81,15 @@ async def test_a_run_stopped_at_the_limit_saves_what_it_paid_for(scratch: Scratc
     assert saved[-1]["type"] == "report" and saved[-1]["partial"]
 
 
+def answers(path: Path) -> list[dict[str, Any]]:
+    return [x for x in (json.loads(line) for line in path.read_text().splitlines()) if x["type"] == "answer"]
+
+
+def asked(saved: list[dict[str, Any]]) -> collections.Counter[str]:
+    """Each page's question, or the whole request's where it has no pages."""
+    return collections.Counter(key for x in saved for key in ([k for _, k in x["pages"]] or [x["key"]]))
+
+
 def state_of(path: Path) -> dict[str, Any]:
     return next(x for x in (json.loads(line) for line in path.read_text().splitlines()) if x["type"] == "state")
 
@@ -118,4 +128,9 @@ async def test_a_run_stopped_half_way_and_resumed_scores_as_an_unbroken_one(scra
         lanes_live.spent_usd(tmp_path / "rest.jsonl") / lanes_live.USD_PER_GBP
     )
     assert resumed["spent_pounds"] >= stopped["spent_pounds"], "what was already spent still counts"
-    assert resumed["spent_pounds"] == pytest.approx(whole["spent_pounds"], rel=0.25), "saved answers are not paid twice"
+    first, rest, unbroken = (answers(tmp_path / n) for n in ("half.jsonl", "rest.jsonl", "whole.jsonl"))
+    new = [x for x in rest if not x.get("served")]
+    assert not (asked(first) + asked(new)) - asked(unbroken), "no saved request is sent again"
+    new_pounds = sum(x["pounds"] for x in new)
+    assert resumed["spent_pounds"] == pytest.approx(stopped["spent_pounds"] + new_pounds)
+    assert named(resumed)["time_to_complete_seconds"]["value"] is None
