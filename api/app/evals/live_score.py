@@ -57,7 +57,8 @@ def _needed(value: tuple[str, ...]) -> tuple[str, ...]:
     figures = [i for i, atom in enumerate(value) if _figure(atom)]
     if not figures or _figure(value[0]):
         return value
-    return value[: figures[-1] + 2]
+    unit = 0 if value[figures[-1]].endswith("%") else 1
+    return value[: figures[-1] + 1 + unit]
 
 
 def split_fits(fact: Mapping[str, Any], wanted: Mapping[str, Any]) -> bool:
@@ -85,7 +86,8 @@ def split_fits(fact: Mapping[str, Any], wanted: Mapping[str, Any]) -> bool:
             return False
         if within:
             together += words
-    return bool(value) and not collections.Counter(_needed(value)) - together
+    quote = _text(wanted.get("quote"))  # what is printed: the value may say more than the page does
+    return any(need and not collections.Counter(need) - together for need in (_needed(value), _needed(quote)))
 
 
 def match_facts(
