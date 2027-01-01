@@ -39,7 +39,6 @@ from app.features.pipeline import (
     lanes,
     merge,
     occurrences,
-    page_states_repo,
     paths,
     point,
     repo,
@@ -156,6 +155,11 @@ class _Page:
     def unanswered(self) -> bool:
         """It has words, and neither a model's answer nor an earlier stored result accounts for them."""
         return bool(self.loaded.stored) and not (self.answers or self.empty or self.held)
+
+    @property
+    def failed(self) -> bool:
+        """No reader could account for its words."""
+        return (bool(self.report) or self.unanswered) and not self.answers
 
     @property
     def order(self) -> dict[str, int]:
@@ -773,7 +777,7 @@ class _Run:
     async def write(self, conn: Any, page: _Page) -> None:
         """One page's rows, inside the group's transaction."""
         answered = bool(page.answers)
-        failed = (bool(page.report) or page.unanswered) and not answered
+        failed = page.failed
         stage = FAILED_STAGE if failed else STAGE
         if await repo.has_stage_result(conn, page.page_id, STAGE, STAGE_VERSION):
             await repo.mark_extracted(conn, page.page_id)
@@ -890,9 +894,9 @@ class _Run:
 
     async def finish(self, conn: Any, page: _Page) -> None:
         """Lanes and sweep are done and the rows are stored: the page is `checked`, unless no lane could read it."""
-        if page.loaded.read_failure or page.unanswered or (page.report and not page.answers):
+        if page.loaded.read_failure or page.failed:
             return  # already `failed`
-        await page_states_repo.walk(conn, {page.page_id: ("checked", None)})
+        await repo.walk(conn, {page.page_id: ("checked", None)})
 
     async def still_read_so(self, conn: Any, page: _Page) -> bool:
         """Whether the page's words are still the ones its answers cite. When it was read again meanwhile, the job that
@@ -922,7 +926,7 @@ class _Run:
             state = states.get(page.page_id)
             if page.loaded.read_failure or state is None:
                 continue  # its reading of words, not its extraction, says where this page is
-            if page.unanswered or (page.report and not page.answers):
+            if page.failed:
                 if state != "failed":
                     moves.append(page_states.PageMove(page.page_id, "failed", "extraction_failed"))
                 continue

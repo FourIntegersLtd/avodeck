@@ -83,7 +83,6 @@ from app.features.pipeline import (
     language,
     masked,
     missing,
-    page_states_repo,
     parser_calls,
     parsing,
     paths,
@@ -1032,9 +1031,7 @@ async def _read_words(
             elif page.words and (lanes_on or pipeline_progressive_ready()):
                 await repo.forget_extraction(conn, [page_id])  # its first words: it has not been extracted yet
             if pipeline_progressive_ready():
-                await page_states_repo.walk(
-                    conn, {page_id: ("failed", "ocr_failed") if failure else ("words_available", None)}
-                )
+                await repo.walk(conn, {page_id: ("failed", "ocr_failed") if failure else ("words_available", None)})
 
     async def read_unless_halted(page_id: uuid.UUID) -> None:
         if halted is None or not halted.is_set():
@@ -1593,7 +1590,7 @@ async def _extract(
                         failure = "ocr_failed"
                     elif stored and output is None:
                         failure = "extraction_failed"
-                    await page_states_repo.walk(conn, {page_id: ("failed" if failure else "checked", failure)})
+                    await repo.walk(conn, {page_id: ("failed" if failure else "checked", failure)})
             done += 1
 
         async def finish_alone(item: tuple[uuid.UUID, int]) -> None:
