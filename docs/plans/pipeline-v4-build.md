@@ -38,12 +38,12 @@ Statuses: not started, running, in review, merged, blocked.
 | P1c merge, never replace | `slice/a-merge-rules` | pipeline-owner | P1e's slot names | merged into build/pipeline-v4 (PR 486) |
 | P1d lane router | `slice/a-lane-router` | pipeline-owner, foundation-owner for config | P1e's slot names | merged into build/pipeline-v4 (PR 487) |
 | P1g lane calls in the AI kit | `slice/0-lane-calls` | foundation-owner | P1d | merged into build/pipeline-v4 (PR 492) |
-| P1f wiring | `slice/a-lane-wiring` | pipeline-owner, foundation-owner for named files | P1a to P1e, P2s | #495 open, second round of fixes running (P1f-fixes-2.md) |
-| P1h the paid run's command | `slice/0-lane-run` | foundation-owner | P1f, P1g | #498 open, in review |
+| P1f wiring | `slice/a-lane-wiring` | pipeline-owner, foundation-owner for named files | P1a to P1e, P2s | #495 open; fourth round running (P1f-fixes-4.md); router rule on `slice/a-router-share` (P1f-fixes-3.md) |
+| P1h the paid run's command | `slice/0-lane-run` | foundation-owner | P1f, P1g | #498 open, fixes running (P1h-fixes.md) |
 | P2s storage and page-state contract | `slice/a-page-state-contract` | pipeline-owner, foundation-owner for named files | none | merged into build/pipeline-v4 (PR 493) |
-| P2a one pass from scan to page files | `slice/a-streaming` | pipeline-owner, foundation-owner for named files | P2s | #494 second round of fixes (P2a-fixes-2.md) |
+| P2a one pass from scan to page files | `slice/a-streaming` | pipeline-owner, foundation-owner for named files | P2s | #494 third round of fixes running (P2a-fixes-3.md) |
 | P2e pages read and extracted as they arrive | `slice/a-page-events` | pipeline-owner | P1f, P2a | cloud session running on both open branches |
-| P2b reader states | `slice/b-page-states` | reader-owner | P2s | #497 open, second round of fixes (P2b-fixes-2.md) |
+| P2b reader states | `slice/b-page-states` | reader-owner | P2s | **Merged**, #497 |
 | P2c report manifest | `slice/f-page-manifest` | report-owner | P2s, and step 1 of P2b | #496 open, reviewed, fixes running (P2c-fixes.md) |
 | P2d capacity simulation | `slice/0-capacity-sim` | foundation-owner | none | merged (PR 491) |
 
@@ -152,3 +152,4 @@ Into `build/pipeline-v4`, in order. Every finding listed was fixed before the me
 | 492 | P1g lane calls | 8: a temperature Haiku 5.5 refuses, a grant leaked on cancellation, a charge given back when unsure, the never-fits check duplicated. Known limits: the bytes-per-token margin is unproven (measure it in the paid run); deleted jobs drop their usage from the windows; a lane sharing the Sonnet model ID is not counted together with it; a waiting call whose job has ended polls for ever |
 | 485 | P0a miss profile | 7: signals reported as measured that the run file cannot show, base rates missing, headline figures without the misses that could not be located. 764 of 773 misses come from how the recordings are written, so the paid run must re-measure |
 | 493 | P2s page states | Three rounds: sibling cases' jobs could deadlock over pages, facts and revisions (fixed by one lock order, enforced by triggers), held facts could be cited, region changes missed sibling cases. Migration 0175 (validate the checks on stored rows) was withdrawn because an older test asserts they stay NOT VALID; new writes are checked. Before a feature puts a second case on an existing bundle mid-job, take one bundle lock before the per-case ones |
+| 497 | P2b reader states | 17, 13, then 3: choices applied twice or to the wrong reading, words out of page order, refusals not shown, words far apart read as one value. A fact kept with its words apart is now accepted unchanged when its value is all its cited words in page order (a reading of rule 2, only with v4 on; `provenance.py` unchanged) |
