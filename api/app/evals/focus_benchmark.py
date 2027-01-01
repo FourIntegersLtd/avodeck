@@ -234,7 +234,8 @@ class _Watched:
 
 @dataclass
 class Row:
-    """One request. `outcome`: accepted, refused_by_check, cut_short, 429, busy, error or never_admitted."""
+    """One request. `outcome`: accepted, refused_by_check, cut_short, 429, busy,
+    timed_out, error or never_admitted."""
 
     kind: str  # arm, probe_token_count, probe_output_cap or burst
     role: str
@@ -287,6 +288,7 @@ def _count(rows: Sequence[Row]) -> dict[str, int]:
         "cut_short": outcomes["cut_short"],
         "rate_limited": outcomes["429"],
         "busy": outcomes["busy"],
+        "timed_out": outcomes["timed_out"],
         "errors": outcomes["error"] + outcomes["never_admitted"],
     }
 
@@ -299,13 +301,15 @@ def _summary(rows: Sequence[Row]) -> list[dict[str, Any]]:
             if not arm:
                 continue
             answered = [r for r in arm if r.input_tokens is not None]
+            # a request that timed out took at least this long, so leaving it out would flatter the worst
+            timed = [r.latency_s for r in arm if r.input_tokens is not None or r.outcome == "timed_out"]
             thinking = [r.thinking_tokens for r in answered if r.thinking_tokens is not None]
             found.append(
                 {
                     "role": role,
                     "entries": entries,
                     **_count(arm),
-                    "latency_s": _spread([r.latency_s for r in answered]),
+                    "latency_s": _spread(timed),
                     "limiter_wait_s": _spread([r.limiter_wait_s for r in arm]),
                     "input_tokens": _spread([r.input_tokens or 0 for r in answered]),
                     "output_tokens": _spread([r.output_tokens or 0 for r in answered]),
@@ -360,7 +364,7 @@ def _markdown(report: Mapping[str, Any]) -> str:
         for role in ROLES
         if (found := [Row(**r) for r in report["requests"] if r["kind"] == "burst" and r["role"] == role])
     ]
-    lines += _table(bursts, ["role", "requests", "accepted", "rate_limited", "busy", "errors"])
+    lines += _table(bursts, ["role", "requests", "accepted", "rate_limited", "busy", "timed_out", "errors"])
     return "\n".join(lines) + "\n"
 
 
@@ -458,6 +462,8 @@ class Benchmark:
             row.error_code, row.status = seen.get("error_code"), seen.get("status")
             if row.error_code == "ThrottlingException" or row.status == 429:
                 row.outcome = "429"
+            elif failure.timed_out:  # it may have run: the read timeout, the model's own, or a dropped connection
+                row.outcome = "timed_out"
             elif type(failure).__name__ == "ServiceBusy":
                 row.outcome = "busy"
             if not failure.timed_out:
@@ -560,7 +566,7 @@ class Benchmark:
         probe = await self.limited("probe_output_cap", role, build(self.about, model_id, 1, 0, PROBE_CAP), limiter)
         if probe.error_class == ModelUnavailable.__name__:
             return self.not_run(role, NOT_OFFERED)
-        if probe.outcome not in ("429", "busy", "error", "never_admitted"):
+        if probe.outcome not in ("429", "busy", "timed_out", "error", "never_admitted"):
             probe.outcome = "accepted"  # the question was whether the cap is taken, not what the answer said
             self.write()
         for entries in ARMS:

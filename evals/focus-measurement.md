@@ -105,7 +105,7 @@ make -C api bench-focus ARGS="--confirm-paid --max-calls 60 --max-usd 10 \
 - Sonnet is `BEDROCK_SONNET_MODEL_ID`. There is no Haiku setting: Haiku runs when an in-region Haiku ID is a model lane's (`BEDROCK_LANE<n>_MODEL_ID`, ADR 0049) and lanes are on (`PIPELINE_LANES`, with that lane's quota settings), since the cell may call a lane's model only then. Set them for this run only if production is not to use lanes. Without a Haiku ID the command says so and runs Sonnet.
 - The direct API (ADR 0036) is not measured, whatever `AI_PRIMARY_PROVIDER` says.
 - `thinking_tokens` is empty unless the service reports them; Converse names none today, and they are billed inside the output tokens.
-- `429` counts only a throttling code or status; other busy answers are counted apart. A request the service refused is counted at no cost, and one that timed out at its worst case.
+- `429` counts only a throttling code or status; other busy answers are counted apart. A request the service refused is counted at no cost, and one that timed out at its worst case. A timeout (a dropped connection that may have run included) is counted as `timed_out`, and the time until it gave up counts in the median and worst latency.
 
 ### Results
 
