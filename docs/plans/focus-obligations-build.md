@@ -32,6 +32,7 @@ The single source of truth for building the review-obligation model agreed in `d
 
 10. **P3a keeps the snapshot to one entry per distinct word per issue** (parent decision, 2027-01-01). `focus_terms` rows are per topic; `focus_versions.snapshot.terms` still lists each ticked word once per issue, taking the row first in pack order with its attributes, so the word search and every raise are unchanged. Per-row raises come with P3b and P5b.
 11. **Stacking and splits** (parent decisions, 2027-01-01). P1b and P2b start from P1a's branch before it merges. P4a is split: P4a is the request shape and limiter, P4b the pure batch sizer; P2c wires both. P5a is split: P5a is the pack settings, P5b the appendix rows.
+12. **When the build branch moves** (parent decision, 2027-01-01). It moves every few minutes, and a full rerun each time never ends. A builder runs the full checks once on its finished work and opens its PR at once. After a later merge of the build branch, rerun only lint, types, `make check-spec`, and the tests of files both sides changed. A commit that touches only `docs/plans/` needs no rerun. CI runs the whole suite on every PR, in six parallel jobs, and a PR merges only when CI is green on its last commit, so nothing goes in unchecked. Use CI as the full run on the merged result.
 12. **`ai_screening` defaults** (parent decision, 2027-01-01). A pack without the block gets the defaults; a block that is present and wrong fails to load with a clear error. This replaces "a pack without the settings fails" in P5a below.
 
 ## Stages and packages
