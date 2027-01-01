@@ -38,12 +38,12 @@ Statuses: not started, running, in review, merged, blocked.
 | P1c merge, never replace | `slice/a-merge-rules` | pipeline-owner | P1e's slot names | merged into build/pipeline-v4 (PR 486) |
 | P1d lane router | `slice/a-lane-router` | pipeline-owner, foundation-owner for config | P1e's slot names | merged into build/pipeline-v4 (PR 487) |
 | P1g lane calls in the AI kit | `slice/0-lane-calls` | foundation-owner | P1d | merged into build/pipeline-v4 (PR 492) |
-| P1f wiring | `slice/a-lane-wiring` | pipeline-owner, foundation-owner for named files | P1a to P1e, P2s | #495 open, fixes running (P1f-fixes.md) |
-| P1h the paid run's command | `slice/0-lane-run` | foundation-owner | P1f, P1g | running |
+| P1f wiring | `slice/a-lane-wiring` | pipeline-owner, foundation-owner for named files | P1a to P1e, P2s | #495 open, second round of fixes running (P1f-fixes-2.md) |
+| P1h the paid run's command | `slice/0-lane-run` | foundation-owner | P1f, P1g | #498 open, in review |
 | P2s storage and page-state contract | `slice/a-page-state-contract` | pipeline-owner, foundation-owner for named files | none | merged into build/pipeline-v4 (PR 493) |
-| P2a one pass from scan to page files | `slice/a-streaming` | pipeline-owner, foundation-owner for named files | P2s | #494 reviewed, fixes running (P2a-fixes.md) |
-| P2e pages read and extracted as they arrive | `slice/a-page-events` | pipeline-owner | P1f, P2a | not started |
-| P2b reader states | `slice/b-page-states` | reader-owner | P2s | reviewed before its PR, fixes running (P2b-fixes.md) |
+| P2a one pass from scan to page files | `slice/a-streaming` | pipeline-owner, foundation-owner for named files | P2s | #494 second round of fixes (P2a-fixes-2.md) |
+| P2e pages read and extracted as they arrive | `slice/a-page-events` | pipeline-owner | P1f, P2a | cloud session running on both open branches |
+| P2b reader states | `slice/b-page-states` | reader-owner | P2s | #497 open, second round of fixes (P2b-fixes-2.md) |
 | P2c report manifest | `slice/f-page-manifest` | report-owner | P2s, and step 1 of P2b | #496 open, reviewed, fixes running (P2c-fixes.md) |
 | P2d capacity simulation | `slice/0-capacity-sim` | foundation-owner | none | merged (PR 491) |
 
