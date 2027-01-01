@@ -308,7 +308,13 @@ async def settle_facts(
         " where page_id = %s and status = 'suggested' and not " + cited_in_served_sql(),
         (page_id,),
     )
-    await conn.execute("update app.page_analysis set extracted_at = null where page_id = %s", (page_id,))
+    await forget_extraction(conn, [page_id])
+
+
+async def forget_extraction(conn: AsyncConnection, page_ids: Sequence[uuid.UUID]) -> None:
+    """The pages wait to be extracted, and what the lanes stored about their old reading no longer stands."""
+    await conn.execute("update app.page_analysis set extracted_at = null where page_id = any(%s)", (list(page_ids),))
+    await conn.execute("delete from app.page_stage_results where page_id = any(%s)", (list(page_ids),))
 
 
 async def document_to_read(conn: AsyncConnection, document_id: uuid.UUID) -> Document:
@@ -968,18 +974,12 @@ async def store_extraction(
         crypto = crypto or CaseCrypto(key_provider_from_env())
         column = "value_sealed"
         values = [await seal_value(conn, crypto, case_id, i, f.value) for i, f in new]
-    lane_columns = (
-        ", occurrence_id, entry_anchor, field_word_ids, alternate_word_ids, conflict_word_ids, answer_ids,"
-        " needs_resolution"
-        if any(f.lane for _, f in new)
-        else ""
-    )
     async with conn.cursor() as cur:
         await cur.executemany(
             f"insert into app.facts (id, case_id, page_id, kind, fields, {column}, word_ids, bbox, event_date,"  # noqa: S608
-            f" date_basis, date_word_ids, model_task, model_id, prompt_version{lane_columns})"
-            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s"
-            + (", %s, %s, %s, %s, %s, %s, %s)" if lane_columns else ")"),
+            " date_basis, date_word_ids, model_task, model_id, prompt_version, occurrence_id, entry_anchor,"
+            " field_word_ids, alternate_word_ids, conflict_word_ids, answer_ids, needs_resolution)"
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             [
                 (
                     fact_id,
@@ -996,7 +996,7 @@ async def store_extraction(
                     task,
                     f.lane.model_id if f.lane else model_id,
                     prompt_version,
-                    *_lane_values(f.lane, lane_columns),
+                    *_lane_values(f.lane),
                 )
                 for (fact_id, f), value in zip(new, values, strict=True)
             ],
@@ -1033,10 +1033,10 @@ async def store_extraction(
     return [fact_id for fact_id, _ in new]
 
 
-def _lane_values(lane: LaneColumns | None, columns: str) -> tuple[Any, ...]:
-    if not columns:
-        return ()
-    assert lane is not None, "a page's facts all come from the lanes or none does"
+def _lane_values(lane: LaneColumns | None) -> tuple[Any, ...]:
+    """How a lane read the fact; on the one-call path, the columns' own empty values."""
+    if lane is None:
+        return None, None, Jsonb({}), Jsonb({}), Jsonb({}), [], []
     return (
         lane.occurrence_id,
         lane.entry_anchor,
@@ -2065,7 +2065,7 @@ async def reset_for_reprocess(conn: AsyncConnection, case_id: uuid.UUID) -> int:
             " where page_id = any(%s) and status = 'suggested' and not " + cited_in_served_sql(),
             (stale,),
         )
-        await conn.execute("update app.page_analysis set extracted_at = null where page_id = any(%s)", (stale,))
+        await forget_extraction(conn, stale)
     return len(stale)
 
 
@@ -2086,6 +2086,7 @@ async def reset_unread(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.U
             " where page_id = any(%s)",
             (job_id, ids),
         )
+        await conn.execute("delete from app.page_stage_results where page_id = any(%s)", (ids,))
     return len(ids)
 
 
@@ -2815,7 +2816,9 @@ _HELD = "f.kind, f.status, f.occurrence_id, f.entry_anchor, f.fields, f.field_wo
 
 async def held_facts(conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID) -> list[HeldFact]:
     cur = await conn.execute(
-        f"select {_HELD} from app.facts f where f.case_id = %s and f.page_id = %s order by f.created_at, f.id",  # noqa: S608
+        f"select {_HELD} from app.facts f where f.case_id = %s and f.page_id = %s"  # noqa: S608
+        " and coalesce(f.withdrawn_reason, '') not in ('reread', 'replaced')"  # the machine's own withdrawals
+        " order by f.created_at, f.id",
         (case_id, page_id),
     )
     return [HeldFact(*r) for r in await cur.fetchall()]
@@ -2831,6 +2834,35 @@ async def previous_page_facts(conn: AsyncConnection, case_id: uuid.UUID, page_id
         (page_id, case_id),
     )
     return [HeldFact(*r) for r in await cur.fetchall()]
+
+
+async def following_anchored_pages(conn: AsyncConnection, page_ids: Sequence[uuid.UUID]) -> list[tuple[uuid.UUID, int]]:
+    """The pages that follow one of `page_ids` in its document and hold a fact with an entry anchor."""
+    cur = await conn.execute(
+        "select q.id, q.bundle_page_no from app.pages p join app.pages q on q.document_id = p.document_id"
+        " and q.bundle_page_no = p.bundle_page_no + 1 where p.id = any(%s) and not q.quarantined"
+        " and exists (select 1 from app.facts f where f.page_id = q.id and f.entry_anchor is not null)",
+        (list(page_ids),),
+    )
+    return [(r[0], r[1]) for r in await cur.fetchall()]
+
+
+async def anchored_facts(
+    conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID
+) -> list[tuple[uuid.UUID, HeldFact]]:
+    cur = await conn.execute(
+        f"select f.id, {_HELD} from app.facts f where f.case_id = %s and f.page_id = %s"  # noqa: S608
+        " and f.entry_anchor is not null and f.status <> 'rejected' order by f.created_at, f.id",
+        (case_id, page_id),
+    )
+    return [(r[0], HeldFact(*r[1:])) for r in await cur.fetchall()]
+
+
+async def set_entry_anchor(conn: AsyncConnection, fact_ids: Sequence[uuid.UUID], anchor: str) -> None:
+    await conn.execute(
+        "update app.facts set entry_anchor = %s where id = any(%s) and status = 'suggested'",
+        (anchor, list(fact_ids)),
+    )
 
 
 async def page_states_of(conn: AsyncConnection, page_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, str]:

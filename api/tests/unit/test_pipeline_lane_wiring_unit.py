@@ -4,13 +4,18 @@ picture, the masked picture for lane 3 and the figures read from the stored lane
 from __future__ import annotations
 
 import io
+import uuid
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from PIL import Image, ImageDraw
 
 from app.core.ai.ocr import OcrWord
+from app.core.config import LaneConfig, LaneSettings
 from app.core.packs import default_library
-from app.features.pipeline import lane_extract, lane_report, lane_rules
+from app.features.pipeline import lane_extract, lane_report, lane_rules, lanes
+from app.features.pipeline.lane_types import Occurrence, PageWord
 from tests.support.packs import BOTH, Combo
 
 BOX = (0.5, 0.5, 1.5, 0.5, 1.5, 0.75, 0.5, 0.75)  # inches
@@ -91,3 +96,36 @@ def test_the_rates_are_read_from_stored_rows_and_leave_failed_pages_out() -> Non
 
 def test_no_pages_give_no_rates() -> None:
     assert lane_report.summarise([])["rates"] == {}
+
+
+@pytest.mark.anyio
+async def test_the_picture_lane_is_never_asked_a_text_question(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real kit refuses a lane 3 call without a picture, so the sweep after its answer asks nothing and what it
+    raises stays not asked."""
+    combo = BOTH[0]
+    pack = default_library().combine(*combo.codes)
+    run = object.__new__(lane_extract._Run)
+    run.pack, run.rules = pack, lane_rules.adapt(pack.extraction_rules())
+    run.config = LaneSettings(enabled=True, lanes={3: LaneConfig(3, "anthropic.claude-test-v1:0", 5)})
+    for name, value in (("ctx", SimpleNamespace(case_id=uuid.uuid4())), ("received", None),
+                        ("who", SimpleNamespace(dates_of_birth=()))):  # fmt: skip
+        monkeypatch.setattr(run, name, value, raising=False)
+    monkeypatch.setattr(lanes.HashSampler, "__call__", lambda self, purpose, rate: False)
+
+    async def asked(*args: object) -> Any:
+        raise AssertionError("the picture lane was sent a text question")
+
+    monkeypatch.setattr(run, "ask_regions", asked)
+    words = [PageWord("p1w1", "12/03/2021", (0.1, 0.1, 0.9, 0.1, 0.9, 0.3, 0.1, 0.3), 0.99)]
+    loaded = SimpleNamespace(
+        ordered=[("p1w1", "12/03/2021")], struck=set(), masked=SimpleNamespace(restore=lambda a: a)
+    )
+    page = lane_extract._Page(
+        uuid.uuid4(), 1, loaded, words, (Occurrence("p1w1", "line", ("p1w1",)),), "> p1w1 12/03/2021",
+        "p1w1 12/03/2021", "", [], True,
+    )  # fmt: skip
+    answer: dict[str, Any] = {"page_no": 1, "source_type": None, "facts": [], "entries": []}
+    await run.lane_on(3, page, answer)
+    (line,) = page.report
+    assert line["regions_raised"] == line["regions_open"] == 1
+    assert [r.reason for r in page.asked[0][1]] == ["not_asked"]
