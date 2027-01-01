@@ -128,7 +128,7 @@ Migration numbers: P0b 0168 and 9024; P2s 0169, 0170 and 9025; P1f 0171; P2a 017
 - **It must report:** recall and precision, per kind, per lane and blended; source type; field association; router recall from the blind sample; sweep recall; escalation rate; tokens, cost and latency per lane. One run must save every count needed, because it will not be repeated.
 - **What we give up:** the baseline refresh (run 1) and the separate prompt arms (run 2). B9's gates are fixed numbers, so they can still be judged. The comparisons with run 1 cannot, and a failure is harder to pin on one part.
 - **Before it:** the same command passes end to end on recorded answers. Router observability is reported from the recordings only, and is re-measured on this run's own misses.
-- **Still needed:** the founder's answer on loading `api/.env` into the command.
+- **Key:** asked whether the command may load `api/.env`, the founder answered that the key is there (2027-01-01). Load it for this one run only; never open or print it. If the load is refused, leave the run for the founder.
 - Direct API results show accuracy and cost. They do not show Bedrock London speed or quotas.
 
 Then tuning (step 7) from the saved results, without new paid calls.
