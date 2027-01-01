@@ -12,7 +12,7 @@ from tests.repository import test_pipeline_lane_fixes as fixes
 from tests.repository import test_pipeline_lane_fourth as fourth
 from tests.repository import test_pipeline_lane_second as second
 from tests.repository import test_pipeline_lane_wiring as wiring
-from tests.repository.test_pipeline_lane_wiring import RESULT, Opener, lane_env, model_of
+from tests.repository.test_pipeline_lane_wiring import RESULT, Opener, lane_env, model_of, rows
 from tests.repository.test_pipeline_reread import sealed_typing
 from tests.repository.test_pipeline_support import facts_of
 from tests.support.db import scope_for
@@ -27,7 +27,7 @@ typed = second.typed
 
 
 async def test_a_refused_fact_does_not_swallow_one_with_a_field_added(world: Opener) -> None:
-    unit: dict[str, str] = {}
+    unit: dict[str, Any] = {}
 
     def script(lane: int, page: wiring.Page) -> list[dict[str, Any]]:
         return [page.fact("result", test="Potassium", value="5.9", **unit)] if "5.9" in page.text else []
@@ -53,13 +53,15 @@ async def test_an_edited_fact_whose_words_stand_apart_moves_and_stays_one(world:
             " where status = 'suggested' and case_id = %s",
             (h.case_id,),
         )
+        marked = "select f.flagged_for::text as flagged_for from app.fact_flags f where f.case_id = %s order by 1"
+        h.admin.execute("delete from app.fact_flags where case_id = %s", (h.case_id,))  # checked, so unmarked
         await typed(h, again)
         now = [f for f in facts_of(h) if f["status"] != "rejected"]
         assert [(f["status"], f["fields"]["value"]) for f in now] == [("edited", "5.8")]
         assert now[0]["field_word_ids"]["value"] == now[0]["word_ids"][1:2]
         shift = len(again.split()) - len(APART.split())
         assert now[0]["word_ids"] == [f"e{n + shift}" for n in (6, 8, 9)]
-        assert not second.rows(h, "select 1 as x from app.fact_flags where fact_id = %s", now[0]["id"])
+        assert not rows(h, marked, h.case_id)  # nothing to "Please check": the words are still there
 
 
 async def test_a_page_whose_previous_page_is_quarantined_gets_its_own_anchor_back(world: Opener) -> None:
