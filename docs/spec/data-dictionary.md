@@ -1117,6 +1117,14 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 |---|---|
 | results / passed / at | Each check's result, whether all passed, and when. A result may carry how much it looked at (a number, an optional total and a unit word such as fact, quote, page, question or guideline) and, for a pack check, the pack's one-line explanation |
 | rules_sha | A marker (no words) of the required contents and page limits the check used. A check with an older marker, or none, is out of date until it is run again. A signed report is never compared |
+| processing_revision / manifest_hash | With `PIPELINE_PROGRESSIVE_READY` on: the case's processing revision and the fingerprint of the page manifest the check ran on. Empty otherwise |
+
+### report_page_manifests
+| Field | In plain words |
+|---|---|
+| report_version_id / case_id | The signed version and its case |
+| revision_number / manifest_hash | The processing revision at signing and the fingerprint of the rows |
+| manifest_rows | One entry for each page: its number and state, who has read it, how many facts and open items, region decisions, checks by eye, and whether the report relies on it, leaves it out or carries it as a limitation. No page text |
 
 ### spot_checks
 | Field | In plain words |

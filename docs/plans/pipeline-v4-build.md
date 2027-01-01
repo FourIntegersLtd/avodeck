@@ -39,12 +39,13 @@ Statuses: not started, running, in review, merged, blocked.
 | P1d lane router | `slice/a-lane-router` | pipeline-owner, foundation-owner for config | P1e's slot names | merged into build/pipeline-v4 (PR 487) |
 | P1g lane calls in the AI kit | `slice/0-lane-calls` | foundation-owner | P1d | merged into build/pipeline-v4 (PR 492) |
 | P1f wiring | `slice/a-lane-wiring` | pipeline-owner, foundation-owner for named files | P1a to P1e, P2s | #495 open; fifth round running (P1f-fixes-5.md); router rule on `slice/a-router-share` (P1f-fixes-3.md) |
-| P1h the paid run's command | `slice/0-lane-run` | foundation-owner | P1f, P1g | #498 open, fixes running (P1h-fixes.md) |
+| P1h the paid run's command | `slice/0-lane-run` | foundation-owner | P1f, P1g | #498 open, third round of fixes running (P1h-fixes-3.md) |
 | P2s storage and page-state contract | `slice/a-page-state-contract` | pipeline-owner, foundation-owner for named files | none | merged into build/pipeline-v4 (PR 493) |
 | P2a one pass from scan to page files | `slice/a-streaming` | pipeline-owner, foundation-owner for named files | P2s | Merged (#494) |
 | P2e pages read and extracted as they arrive | `slice/a-page-events` | pipeline-owner | P1f, P2a | first round of fixes running (P2e-fixes-1.md) |
 | P2b reader states | `slice/b-page-states` | reader-owner | P2s | **Merged**, #497 |
-| P2c report manifest | `slice/f-page-manifest` | report-owner | P2s, and step 1 of P2b | #496 open, reviewed, fixes running (P2c-fixes.md) |
+| P2c report manifest | `slice/f-page-manifest` | report-owner | P2s, and step 1 of P2b | Merged (#496) |
+| P2c-supplementary the same gate for supplementary reports | `slice/g-supplementary-gate` | after-serving-owner | P2c | #499 open, fixes running (P2c-supplementary-fixes.md) |
 | P2d capacity simulation | `slice/0-capacity-sim` | foundation-owner | none | merged (PR 491) |
 
 P1a to P1d are pure modules that touch no shared file, so they run at the same time, coded against the slot names in P1e's brief. P2s owns every database change. P1f then connects them in `service.py` behind `PIPELINE_LANES`. Where the file lists below differ from a brief, the brief is right.
@@ -134,6 +135,19 @@ Written after their inputs merged; their briefs are the whole description. P1g g
 
 Then tuning (step 7) from the saved results, without new paid calls.
 
+## Before and after the merge to main
+
+From the rehearsal (`pipeline-v4-briefs/migration-rehearsal.md`). Merging to `main` runs the migrations on production.
+
+- **Founder, before the merge:** run the report's read-only query for duplicate pages on production. 0172's unique index fails if it finds any.
+- **Founder, before the merge:** merge at a quiet time with the workers drained. 0173 holds page writes for about 1.4 s at 40,000 pages and 18 s at 400,000. On error 55P03 or 40P01 run the workflow again.
+- **Before `PIPELINE_PROGRESSIVE_READY` is switched on:** repeat 0173's update in a later migration. Pages the old code processed after 0173 have stale states.
+- After any down run: `supabase migration repair --status reverted <versions>`.
+
+## Stopped for the founder
+
+- **P1f, one test.** `test_facts_of_words_read_again_meanwhile_are_not_stored` (`api/tests/repository/test_pipeline_lane_sixth.py`) looks wrong. To imitate a new reading it damages the stored text, and the next job cannot open it, so no code can pass. It needs a set-up that seals new words properly; its assertions stand. The fix it covers is written. Everything stacked on P1f (router share, P1h, P2e, the paid run) can be finished and reviewed, and merges once this is decided.
+
 ## Merge log
 
 Into `build/pipeline-v4`, in order. Every finding listed was fixed before the merge.
@@ -154,3 +168,4 @@ Into `build/pipeline-v4`, in order. Every finding listed was fixed before the me
 | 493 | P2s page states | Three rounds: sibling cases' jobs could deadlock over pages, facts and revisions (fixed by one lock order, enforced by triggers), held facts could be cited, region changes missed sibling cases. Migration 0175 (validate the checks on stored rows) was withdrawn because an older test asserts they stay NOT VALID; new writes are checked. Before a feature puts a second case on an existing bundle mid-job, take one bundle lock before the per-case ones |
 | 497 | P2b reader states | 17, 13, then 3: choices applied twice or to the wrong reading, words out of page order, refusals not shown, words far apart read as one value. A fact kept with its words apart is now accepted unchanged when its value is all its cited words in page order (a reading of rule 2, only with v4 on; `provenance.py` unchanged) |
 | 494 | P2a one pass from scan to page files | Three rounds: pages of an infected file could stay visible, memory charged wrongly, altered files redrawn over stored pages, verdict and numbering locking in opposite orders. Files too big for the memory limit now use private scratch files on the worker, removed after use. One test still fails until P1f merges (the list of model tasks lacks `T-07s`). 0172's unique index fails if `app.pages` already holds duplicates |
+| 496 | P2c page manifest and the signing gate | 19: a case never processed this way was gated, a cited fact on a failed page was not open, a change between the final check and the seal could be signed, a failed page checked by eye was still called unread, a half-broken signature left a signed file. Left: a page change can still commit between the last rebuild and the signing commit |

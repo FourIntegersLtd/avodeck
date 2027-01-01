@@ -375,7 +375,8 @@ Built reports, what was frozen at signing, and who received them.
 | `report_paragraphs` | The paragraphs of a built report, so changes can be traced. | report_version_id, para_no, section, content_control_id, text, question_id |
 | `citations` | Each page reference in a report, with a frozen copy of the fact as it was when cited. | paragraph_id, fact_id, fact_version, value_snapshot, quote_verbatim, page_id |
 | `report_servings` | Who each served document was sent to, when and how (several recipients for a joint expert). | report_version_id, recipient_party_id, served_on, sent_via |
-| `final_check_runs` | Results of the final check before signing, with a marker of the pack's required contents and page limits it used (an older one must be run again). | case_id, report_version_id, results, passed, rules_sha, at |
+| `final_check_runs` | Results of the final check before signing, with a marker of the pack's required contents and page limits it used (an older one must be run again), and, with `PIPELINE_PROGRESSIVE_READY` on, the processing revision and manifest hash it ran on. | case_id, report_version_id, results, passed, rules_sha, processing_revision, manifest_hash, at |
+| `report_page_manifests` | The page manifest a version was signed with (ADR 0050, flag `PIPELINE_PROGRESSIVE_READY`): one row for each page, ids, states, counts and codes only, never page text. Never changes. | report_version_id, case_id, revision_number, manifest_hash, manifest_rows |
 | `spot_checks` | A colleague's check of a sample of cited facts through an expiring link. | case_id, reviewer_email, fact_ids[], token_hash, code_hash, code_attempts, expires_at, responses |
 | `spot_check_address_tries` | How many times one address has tried any spot-check link in the last 15 minutes (20 are allowed); the address kept only as a hash, the row deleted after a day. | address_hash, tries, window_started_at |
 | `report_settings` | The case's report choices: citation style and the declaration version the expert acknowledged. | case_id, citation_style, acknowledged_declaration_version |
@@ -745,7 +746,7 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 | Method | Path | Does |
 |---|---|---|
 | POST | `/cases/{case_id}/report/final-check` | Run 28 checks (26 code + T-17) → `final_check_runs`; `?build=true` first makes a new draft, only if the report would now print something else |
-| GET | `/cases/{case_id}/report/final-check/latest` | Results with "fix it" targets; `new_draft_no` names a draft made by a check that no finished check has reported yet; outcomes `passed`, `failed`, `not_run` and `warning` (a warning is listed apart in `warned` and never blocks signing) |
+| GET | `/cases/{case_id}/report/final-check/latest` | Results with "fix it" targets; `new_draft_no` names a draft made by a check that no finished check has reported yet; outcomes `passed`, `failed`, `not_run` and `warning` (a warning is listed apart in `warned` and never blocks signing); with `PIPELINE_PROGRESSIVE_READY` on and the case processed progressively, `processing` lists what is still open (code, count, page numbers) and `ready` is false while anything is |
 | POST | `/cases/{case_id}/spot-checks` | Send 10 random cited facts to a colleague (expiring link + email code) |
 | GET / POST | `/spot-checks/{token}`, `/spot-checks/{token}/responses` | Colleague's view (code in `X-Spot-Check-Code`) and answers (no login; public and token-gated: the link token and emailed code hashes are the gate, no `require_case_access`; every outcome is 200 with `status` `ok`, `bad_code`, `locked`, `expired` or `unknown`, answers also `already` or `invalid`, and a wrong code commits its count; page crops only) |
 
@@ -753,7 +754,7 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 
 | Method | Path | Does | Notes |
 |---|---|---|---|
-| POST | `/cases/{case_id}/report/sign` | Apply signature + full name, confirm the pack's declarations, lock, hash | 🔒 409 `final_check_needed` if the final check has not passed or what was reviewed changed since it, 409 `citation_problems` if a citation no longer stands |
+| POST | `/cases/{case_id}/report/sign` | Apply signature + full name, confirm the pack's declarations, lock, hash | 🔒 409 `final_check_needed` if the final check has not passed or what was reviewed changed since it, 409 `citation_problems` if a citation no longer stands. With `PIPELINE_PROGRESSIVE_READY` on and the case processed progressively, also 409 `processing_changed` (the pages are not as the final check saw them) or `not_signable` (something is open); the manifest is stored with the version |
 | GET | `/cases/{case_id}/report/versions/{v}/download?format=docx|pdf` | File streamed by the API | Logged in `audit_log` |
 | POST | `/cases/{case_id}/report/versions/{v}/serve` | Mark served `{served_on, sent_via}`; creates deadlines | 🔒 |
 
