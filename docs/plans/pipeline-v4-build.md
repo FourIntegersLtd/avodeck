@@ -31,17 +31,17 @@ Statuses: not started, running, in review, merged, blocked.
 | P0a miss profile | `slice/0-miss-profile` | foundation-owner | none | running |
 | P0b stage timings | `slice/a-stage-timings` | pipeline-owner, foundation-owner for the named files | none | findings to fix (PR 481; the founder's delegation covers the corrected test) |
 | P0c recall gate | `slice/0-recall-gate` | foundation-owner | none | merged into build/pipeline-v4 (PR 482) |
-| P0d scanner wake and worker sandbox | `slice/0-scan-wake` | foundation-owner | none | in review (PR 484) |
+| P0d scanner wake and worker sandbox | `slice/0-scan-wake` | foundation-owner | none | merged into build/pipeline-v4 (PR 484) |
 | P1e pack additions | `slice/0-lane-packs` | foundation-owner | none | running |
 | P1a point, don't write | `slice/a-point-schema` | pipeline-owner | P1e's slot names | running |
 | P1b recall sweep | `slice/a-recall-sweep` | pipeline-owner | P1e's slot names | running |
-| P1c merge, never replace | `slice/a-merge-rules` | pipeline-owner | P1e's slot names | running |
+| P1c merge, never replace | `slice/a-merge-rules` | pipeline-owner | P1e's slot names | in review (PR 486) |
 | P1d lane router | `slice/a-lane-router` | pipeline-owner, foundation-owner for config | P1e's slot names | running |
 | P1f wiring | `slice/a-lane-wiring` | pipeline-owner, foundation-owner for named files | P1a to P1e, P2s | not started |
 | P2s storage and page-state contract | `slice/a-page-state-contract` | pipeline-owner, foundation-owner for named files | none | running |
 | P2a streaming | `slice/a-streaming` | pipeline-owner | P1f | not started |
 | P2b reader states | `slice/b-page-states` | reader-owner | P2s | not started |
-| P2c report manifest | `slice/f-page-manifest` | report-owner | P2s | not started |
+| P2c report manifest | `slice/f-page-manifest` | report-owner | P2s, and step 1 of P2b | not started |
 | P2d capacity simulation | `slice/0-capacity-sim` | foundation-owner | none | running |
 
 P1a to P1d are pure modules that touch no shared file, so they run at the same time, coded against the slot names in P1e's brief. P2s owns every database change. P1f then connects them in `service.py` behind `PIPELINE_LANES`. Where the file lists below differ from a brief, the brief is right.
@@ -128,7 +128,7 @@ Migration numbers: P0b 0168 and 9024; P2s 0169, 0170 and 9025; P1f 0171; P2a 017
 - **It must report:** recall and precision, per kind, per lane and blended; source type; field association; router recall from the blind sample; sweep recall; escalation rate; tokens, cost and latency per lane. One run must save every count needed, because it will not be repeated.
 - **What we give up:** the baseline refresh (run 1) and the separate prompt arms (run 2). B9's gates are fixed numbers, so they can still be judged. The comparisons with run 1 cannot, and a failure is harder to pin on one part.
 - **Before it:** the same command passes end to end on recorded answers. Router observability is reported from the recordings only, and is re-measured on this run's own misses.
-- **Still needed:** the founder's answer on loading `api/.env` into the command.
+- **Key:** asked whether the command may load `api/.env`, the founder answered that the key is there (2027-01-01). Load it for this one run only; never open or print it. If the load is refused, leave the run for the founder.
 - Direct API results show accuracy and cost. They do not show Bedrock London speed or quotas.
 
 Then tuning (step 7) from the saved results, without new paid calls.

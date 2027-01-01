@@ -1706,6 +1706,7 @@ async def _missing(ctx: JobContext, services: PipelineServices) -> None:
         pages = await repo.gap_pages(conn, ctx.case_id)
     if services.kit is None:
         raise ProcessingPaused("model_unavailable")
+    steplog.tap_usage(services.kit)
     task = missing.task_for(pack)
 
     async def one(page: tuple[uuid.UUID, int]) -> None:
@@ -1819,11 +1820,15 @@ async def _embed(ctx: JobContext, services: PipelineServices, scope: BatchScope 
             await bounded(chunk, read, _width(DB_CONCURRENCY), _stop(ctx, scope))
             ready = [page_id for page_id in chunk if page_id in texts]
             vectors = await embed.embed_batches(embedder, [texts[page_id] for page_id in ready])
+            stored_pages = 0
             async with ctx.transaction() as conn:
                 for page_id, vector in zip(ready, vectors, strict=True):
                     if scope is not None and not await _may_write(conn, scope, page_id):
                         continue  # the page was set aside meanwhile: write nothing (F64)
                     await repo.store_embedding(conn, ctx.case_id, page_id, embedder.model, vector)
+                    stored_pages += 1
+            if (run := steplog.current()) is not None:
+                run.batch_pages += stored_pages
     except BatchRunClosed:
         return
 
@@ -2056,10 +2061,13 @@ async def read_page_batch(ctx: JobContext) -> None:
         return  # done on an earlier attempt, or its run was closed or purged
     phase, scope = found
     if phase == "ocr":
-        await _read_words(ctx, services, scope)
+        async with steplog.timed_step(ctx, "ocr"):
+            await _read_words(ctx, services, scope)
     else:
-        await _extract(ctx, services, scope)
-        await _embed(ctx, services, scope)
+        async with steplog.timed_step(ctx, "sort"):
+            await _extract(ctx, services, scope)
+        async with steplog.timed_step(ctx, "embed"):
+            await _embed(ctx, services, scope)
     async with ctx.transaction() as conn:
         await repo.complete_batch(conn, scope.batch_id)
     await _tick(ctx, scope)

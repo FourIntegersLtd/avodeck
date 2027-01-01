@@ -752,6 +752,28 @@ A joint expert is one with two or more current instructing parties; no separate 
 | times_asked | How many sorts of the version asked the AI about the entry. Counted just before the AI is asked, so an answer that was lost or could not be used counts; taken off again only when the question cannot have reached the AI (it was not there, or the cost limit was reached). A busy service or a refusal counts. After two without a usable answer it is not asked again for that version |
 | batch_id / job_id | Which batch and which job the answer came from, or is asking now. Only the run that wrote the batch may end its question |
 
+### stage_timings
+| Field | In plain words |
+|---|---|
+| job_id / stage / attempt | Which job, which stage of it (split, ocr, sort, duplicates, missing or embed) and which try. One row for every run: a stage resumed after a pause has two rows with the same try |
+| pages | How many pages the stage worked on |
+| ms / slowest_page_ms | How long the stage took, and how long its slowest page took (empty when pages are not timed one by one) |
+| model_calls / input_tokens / output_tokens | How many calls the AI made for the stage and how many tokens they used. Numbers only |
+| outcome | ok, paused, cancelled or failed |
+| started_at / finished_at | When the stage began and ended |
+
+Time from upload complete to the end of each stage, for one run (`:job_id` is the bundle job, queued at upload complete; its page-batch children are found through `pipeline_batches`):
+
+```sql
+select t.stage, max(t.finished_at) - j.created_at as since_upload_complete
+from app.jobs j
+join app.stage_timings t on t.case_id = j.case_id
+  and (t.job_id = j.id or t.job_id in (select b.child_job_id from app.pipeline_batches b where b.run_job_id = j.id))
+where j.id = :job_id
+group by t.stage, j.created_at
+order by max(t.finished_at);
+```
+
 ### focus_route_runs
 | Field | In plain words |
 |---|---|
