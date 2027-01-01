@@ -8,6 +8,7 @@ obligation satisfied signs. Both fixture pack combinations run through `combo`.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 
 import psycopg
@@ -73,6 +74,13 @@ async def test_an_open_obligation_blocks_signing(
     assert unsigned(admin, ready)
 
 
+@pytest.fixture
+def focused(admin: psycopg.Connection, ready: World, flag: uuid.UUID) -> None:  # noqa: F811
+    """Focused review on, issues confirmed and the spot check answered: the one path that asks for a ledger."""
+    version_id = confirm_focus(admin, ready.case, ready.expert)
+    draw_sample(admin, ready.case, version_id, ready.expert, [])
+
+
 PROCESSING = [{"screen": "S07", "item": "processing"}]
 FINISHES_IT = ["process_bundle", "process_pages", "reprocess_case", "retry_unread_pages", "extract_entries",
                "score_focus", "compare_copies", "reconcile_review"]
@@ -103,6 +111,7 @@ async def blocked_as(
     return result
 
 
+@pytest.mark.usefixtures("focused")
 @pytest.mark.parametrize("state", NOT_RECONCILED)
 async def test_a_case_that_is_not_reconciled_with_nothing_running_says_it_has_stopped(
     client_for: ClientFor,
@@ -117,6 +126,7 @@ async def test_a_case_that_is_not_reconciled_with_nothing_running_says_it_has_st
     assert result["fixes"] == PROCESSING
 
 
+@pytest.mark.usefixtures("focused")
 @pytest.mark.parametrize("status", ["queued", "running"])
 @pytest.mark.parametrize("kind", FINISHES_IT)
 async def test_while_a_job_that_will_finish_it_is_queued_or_running_it_is_still_checking(
@@ -130,9 +140,11 @@ async def test_while_a_job_that_will_finish_it_is_queued_or_running_it_is_still_
 ) -> None:
     ledger(admin, ready, reconciled=False)
     job(admin, seed, ready, kind, status)
-    await blocked_as(client_for, admin, ready, steps, "still_checking")
+    # a sort has its own words, said before the ledger is looked at
+    await blocked_as(client_for, admin, ready, steps, "sorting" if kind == "score_focus" else "still_checking")
 
 
+@pytest.mark.usefixtures("focused")
 @pytest.mark.parametrize(
     "kind,status,error",
     [
@@ -265,3 +277,73 @@ async def test_a_stored_run_holding_a_check_that_is_gone_is_out_of_date_and_does
     )
     signed = await latest(client_for, ready)
     assert "zz_retired" in {r["key"] for r in [*signed["results"], *signed["passed_checks"]]}
+
+
+# focused review off: a ledger is not asked for, every page is ----------------------------------------------------
+
+
+@pytest.mark.parametrize("state", NOT_RECONCILED)
+async def test_without_focused_review_a_case_never_reconciled_signs_once_every_page_is_read(
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    ready: World,  # noqa: F811
+    steps: Steps,  # noqa: F811
+    state: Callable[[psycopg.Connection, Seed, World], None],
+) -> None:
+    """A case read before entries existed is never reconciled: `all_pages_read` decides it, as it did before."""
+    state(admin, seed, ready)
+    run = await checked(steps)
+    assert run["passed"] is True, failures(run)
+    assert (await sign(client_for, ready)).status_code == 200
+
+
+async def test_without_focused_review_and_no_ledger_an_unread_page_is_still_refused(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,  # noqa: F811
+    reads: Reads,  # noqa: F811
+    steps: Steps,  # noqa: F811
+) -> None:
+    reads.rows.discard((ready.case, ready.pages[2], 3, ready.expert))
+    run = await checked(steps)
+    assert failures(run) == {"all_pages_read"}
+    refused = await sign(client_for, ready)
+    assert refused.status_code == 409 and code(refused) == "final_check_failed", refused.text
+    assert unsigned(admin, ready)
+
+
+async def test_with_focused_review_on_an_unread_owed_page_is_refused(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,  # noqa: F811
+    reads: Reads,  # noqa: F811
+    steps: Steps,  # noqa: F811
+    focused: None,
+) -> None:
+    ledger(admin, ready)
+    owe(admin, ready, ready.pages[2])
+    reads.rows.discard((ready.case, ready.pages[2], 3, ready.expert))
+    run = await checked(steps)
+    assert failures(run) == {KEY}
+    refused = await sign(client_for, ready)
+    assert refused.status_code == 409 and code(refused) == "final_check_failed", refused.text
+    assert unsigned(admin, ready)
+
+
+@pytest.mark.usefixtures("flag")
+async def test_switching_focused_review_on_after_a_passed_check_refuses_until_reconciled(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,  # noqa: F811
+    steps: Steps,  # noqa: F811
+) -> None:
+    assert (await checked(steps))["passed"] is True
+    version_id = confirm_focus(admin, ready.case, ready.expert, reconciled=False)
+    draw_sample(admin, ready.case, version_id, ready.expert, [])
+    refused = await sign(client_for, ready)
+    assert refused.status_code == 409 and code(refused) == "final_check_needed", refused.text
+    await blocked_as(client_for, admin, ready, steps, "checking_stopped")
+    ledger(admin, ready)
+    assert (await checked(steps))["passed"] is True
+    assert (await sign(client_for, ready)).status_code == 200

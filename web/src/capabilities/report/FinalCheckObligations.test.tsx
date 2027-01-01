@@ -68,6 +68,13 @@ describe.each<[string, { screen: string; item: string }, string, string, string]
   });
 });
 
+test("stopped says it may start again by itself, and what to do if it does not", () => {
+  const said = M[`report.check.explain.${KEY}.checking_stopped`]!;
+  expect(said).toContain("may start again by itself in a minute");
+  expect(said).toContain("If it still says this");
+  expect(said).not.toContain("nothing is working on it");
+});
+
 test("one page still to read is a count and one link", async () => {
   serve("launch", { check: blocked([7]) });
   const { user } = renderAt(url);
