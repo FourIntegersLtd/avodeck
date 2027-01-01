@@ -29,9 +29,6 @@ _NEAR = 8  # words from a drug to its dose number and frequency
 _NOT_A_FACT_RANK = 0.1
 _RANGE = re.compile(r"^\W*\d+(?:\.\d+)?\s*[-\u2013]\s*\d+(?:\.\d+)?")
 _SPAN = re.compile(r"(?<![\w.])\d+(?:\.\d+)?\s*[-\u2013]\s*\d+(?:\.\d+)?")
-_DAY_FIRST = re.compile(r"^\W*\d{1,2}[^\W\d_]{0,2}\W*$")
-_SHORT_YEAR = re.compile(r"^\W*\d{2}\W*$")
-_FULL_YEAR = re.compile(r"^\W*\d{4}\W*$")
 _HEADING_WORDS = 4
 _CARRIED = ("temporality", "attribution")  # a heading says these of what is under it
 _UNIT_CLASSES = ("result_unit", "result_flag", "dose_unit")
@@ -205,26 +202,6 @@ def _prescription_like(words: Sequence[PageWord], segment: _Segment, dated: set[
         if any(abs(order[i] - order[drug.at[0]]) <= _NEAR for i in numbers)
         and any(abs(order[h.at[0]] - order[drug.at[0]]) <= _NEAR for h in segment.named("frequency"))
     ]
-
-
-def _names_a_month(word: str, pack: MergedPack) -> bool:
-    """Read as a month of a made-up date: a word for a stretch of time ("min", "day") gives another day."""
-    clean = word.strip(".,;:()[]")
-    read = dates.read_date(f"13 {clean} 2000", pack) if clean.isalpha() else None
-    return read is not None and (read.day, read.year) == (13, 2000)
-
-
-def _month_dates(words: Sequence[PageWord], pack: MergedPack) -> list[tuple[int, ...]]:
-    """Dates `dates.find` does not read: a month's name before a four-digit year, or between a day and a two-digit
-    year. The names are the pack language's."""
-    said = [w.text for w in words]
-    found: list[tuple[int, ...]] = []
-    for i in range(len(words) - 1):
-        day = i > 0 and bool(_DAY_FIRST.match(said[i - 1]))
-        year = bool(_FULL_YEAR.match(said[i + 1])) or (day and bool(_SHORT_YEAR.match(said[i + 1])))
-        if year and _names_a_month(said[i], pack):
-            found.append(tuple(range(i - day, i + 2)))
-    return found
 
 
 def _is_marked_heading(words: Sequence[PageWord], segment: _Segment) -> bool:
@@ -519,7 +496,7 @@ def candidates(
         for printed in dates.find([(w.word_id, w.text) for w in words if not w.struck], pack)
     ]
     live = [i for i, w in enumerate(words) if not w.struck]
-    for span in _month_dates([words[i] for i in live], pack):
+    for span in dates.month_dates([words[i].text for i in live], pack):
         at = tuple(live[n] for n in span)
         if not any(set(at) & set(other) for other in dated_spans):
             dated_spans.append(at)

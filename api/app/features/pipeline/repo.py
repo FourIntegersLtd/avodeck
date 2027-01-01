@@ -766,6 +766,11 @@ async def words_of(conn: AsyncConnection, page_id: uuid.UUID) -> list[StoredWord
     return [StoredWord(r[0], bytes(r[1]), list(r[2]), bool(r[3]), bool(r[4])) for r in await cur.fetchall()]
 
 
+async def word_confidences(conn: AsyncConnection, page_id: uuid.UUID) -> dict[str, float]:
+    cur = await conn.execute("select word_id, confidence from app.ocr_words where page_id = %s", (page_id,))
+    return {r[0]: float(r[1]) for r in await cur.fetchall()}
+
+
 async def previous_page_words(
     conn: AsyncConnection, page_id: uuid.UUID, limit: int
 ) -> tuple[uuid.UUID, list[StoredWord]] | None:
@@ -804,6 +809,21 @@ class NewFact:
     date_basis: str | None = None
     date_word_ids: Sequence[str] = ()  # the words that print the date
     doubtful: bool = False  # kept, but flagged "Please check": what it joins may not belong together
+    lane: LaneColumns | None = None  # how a lane read it (ADR 0049); None on the one-call path
+
+
+@dataclass(frozen=True)
+class LaneColumns:
+    """The columns of migration 0170: word ids, field names, codes and answer ids only."""
+
+    model_id: str
+    occurrence_id: str
+    entry_anchor: str
+    field_word_ids: Mapping[str, Sequence[str]]
+    alternate_word_ids: Mapping[str, Sequence[Sequence[str]]]
+    conflict_word_ids: Mapping[str, Sequence[Sequence[str]]]
+    answer_ids: Sequence[uuid.UUID]
+    needs_resolution: Sequence[str]
 
 
 def fact_key(kind: str, value: str, word_ids: Iterable[str], fields: Mapping[str, Any]) -> tuple[Any, ...]:
@@ -818,7 +838,8 @@ def _each_once(facts: list[NewFact]) -> list[NewFact]:
     makes another fact."""
     seen: dict[tuple[Any, ...], NewFact] = {}
     for f in facts:
-        key = (fact_key(f.kind, f.value, f.word_ids, f.fields), f.event_date, f.date_basis)
+        where = id(f) if f.lane else None  # the lanes' merge has already said which are one record
+        key = (fact_key(f.kind, f.value, f.word_ids, f.fields), f.event_date, f.date_basis, where)
         first = seen.setdefault(key, f)
         if f.doubtful and not first.doubtful:  # one doubt is enough
             seen[key] = replace(first, doubtful=True)
@@ -936,9 +957,10 @@ async def store_extraction(
     entries_rejected: int = 0,
     refusal_codes: list[str] | None = None,
     crypto: CaseCrypto | None = None,
-) -> None:
-    """The page's facts and reading. Each value is sealed with the case key (`crypto`; the cell's own if none is
-    given), after the provenance check the caller has run on the plain words."""
+) -> list[uuid.UUID]:
+    """The page's facts and reading. Returns the new facts' ids, in the order given. Each value is sealed with the
+    case key (`crypto`; the cell's own if none is given), after the provenance check the caller has run on the plain
+    words."""
     new = [(uuid.uuid4(), f) for f in _each_once(facts)]
     column = "value"
     values: list[str | bytes] = [f.value for _, f in new]
@@ -946,11 +968,18 @@ async def store_extraction(
         crypto = crypto or CaseCrypto(key_provider_from_env())
         column = "value_sealed"
         values = [await seal_value(conn, crypto, case_id, i, f.value) for i, f in new]
+    lane_columns = (
+        ", occurrence_id, entry_anchor, field_word_ids, alternate_word_ids, conflict_word_ids, answer_ids,"
+        " needs_resolution"
+        if any(f.lane for _, f in new)
+        else ""
+    )
     async with conn.cursor() as cur:
         await cur.executemany(
             f"insert into app.facts (id, case_id, page_id, kind, fields, {column}, word_ids, bbox, event_date,"  # noqa: S608
-            " date_basis, date_word_ids, model_task, model_id, prompt_version)"
-            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            f" date_basis, date_word_ids, model_task, model_id, prompt_version{lane_columns})"
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s"
+            + (", %s, %s, %s, %s, %s, %s, %s)" if lane_columns else ")"),
             [
                 (
                     fact_id,
@@ -965,8 +994,9 @@ async def store_extraction(
                     f.date_basis,
                     list(f.date_word_ids),
                     task,
-                    model_id,
+                    f.lane.model_id if f.lane else model_id,
                     prompt_version,
+                    *_lane_values(f.lane, lane_columns),
                 )
                 for (fact_id, f), value in zip(new, values, strict=True)
             ],
@@ -1000,6 +1030,22 @@ async def store_extraction(
         await _put_entries(conn, case_id, page_id, entries, entries_rejected, prompt_version)
     else:  # the model gave no usable answer: the page stays unread, for a person
         await conn.execute("update app.page_analysis set entries_failed_at = now() where page_id = %s", (page_id,))
+    return [fact_id for fact_id, _ in new]
+
+
+def _lane_values(lane: LaneColumns | None, columns: str) -> tuple[Any, ...]:
+    if not columns:
+        return ()
+    assert lane is not None, "a page's facts all come from the lanes or none does"
+    return (
+        lane.occurrence_id,
+        lane.entry_anchor,
+        Jsonb(dict(lane.field_word_ids)),
+        Jsonb(dict(lane.alternate_word_ids)),
+        Jsonb(dict(lane.conflict_word_ids)),
+        list(lane.answer_ids),
+        list(lane.needs_resolution),
+    )
 
 
 # Copies set aside (increment 5) -----------------------------------------------------------------
@@ -2746,3 +2792,137 @@ async def heal_runs(conn: AsyncConnection, resumable: Sequence[str]) -> int:
     cur = await conn.execute("select app.pipeline_heal_runs(%s)", (list(resumable),))
     row = await cur.fetchone()
     return int(row[0]) if row else 0
+
+
+# The model lanes (decision 0049, migrations 0170 and 0171) -----------------------------------------
+
+
+@dataclass(frozen=True)
+class HeldFact:
+    """A fact the case already holds on a page: what is needed to tell whether a reading is the same record."""
+
+    kind: str
+    status: str
+    occurrence_id: str | None
+    entry_anchor: str | None
+    fields: dict[str, Any]
+    field_word_ids: dict[str, list[str]]
+    word_ids: list[str]
+
+
+_HELD = "f.kind, f.status, f.occurrence_id, f.entry_anchor, f.fields, f.field_word_ids, f.word_ids"
+
+
+async def held_facts(conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID) -> list[HeldFact]:
+    cur = await conn.execute(
+        f"select {_HELD} from app.facts f where f.case_id = %s and f.page_id = %s order by f.created_at, f.id",  # noqa: S608
+        (case_id, page_id),
+    )
+    return [HeldFact(*r) for r in await cur.fetchall()]
+
+
+async def previous_page_facts(conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID) -> list[HeldFact]:
+    """The lanes' facts on the page before this one in the same document."""
+    cur = await conn.execute(
+        f"select {_HELD} from app.pages p join app.pages q on q.document_id = p.document_id"  # noqa: S608
+        " and q.bundle_page_no = p.bundle_page_no - 1 join app.facts f on f.page_id = q.id"
+        " where p.id = %s and not q.quarantined and f.case_id = %s and f.entry_anchor is not null"
+        " and f.status <> 'rejected' order by f.created_at, f.id",
+        (page_id, case_id),
+    )
+    return [HeldFact(*r) for r in await cur.fetchall()]
+
+
+async def page_states_of(conn: AsyncConnection, page_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, str]:
+    cur = await conn.execute("select id, state from app.pages where id = any(%s)", (list(page_ids),))
+    return {r[0]: r[1] for r in await cur.fetchall()}
+
+
+async def has_stage_result(conn: AsyncConnection, page_id: uuid.UUID, stage: str, version: int) -> bool:
+    cur = await conn.execute(
+        "select 1 from app.page_stage_results where page_id = %s and stage = %s and stage_version = %s",
+        (page_id, stage, version),
+    )
+    return await cur.fetchone() is not None
+
+
+async def add_page_result(
+    conn: AsyncConnection,
+    page_id: uuid.UUID,
+    stage: str,
+    version: int,
+    answer_ids: Sequence[uuid.UUID],
+    *,
+    failed: bool,
+    lane_reached: int,
+) -> None:
+    await conn.execute(
+        "insert into app.page_stage_results (page_id, stage, stage_version, answer_ids, failed, lane_reached)"
+        " values (%s, %s, %s, %s, %s, %s) on conflict (page_id, stage, stage_version) do nothing",
+        (page_id, stage, version, list(answer_ids), failed, lane_reached),
+    )
+
+
+async def add_lane_result(
+    conn: AsyncConnection, page_id: uuid.UUID, stage: str, version: int, lane: Mapping[str, Any]
+) -> None:
+    """One lane's line of the report (`lane_report`): counts, closed codes and ids only."""
+    await conn.execute(
+        "insert into app.page_stage_results (page_id, stage, stage_version, lane, action, reasons, reason_groups,"
+        " facts, added, regions_raised, regions_open, sweep_recovered, sweep_answer_ids, flagged_word_ids)"
+        " values (%s, %s, %s, %s, %s, %s::app.lane_reason[], %s::app.lane_reason_group[], %s, %s, %s, %s, %s,"
+        " %s::uuid[], %s::text[]) on conflict (page_id, stage, stage_version) do nothing",
+        (
+            page_id,
+            stage,
+            version,
+            lane["lane"],
+            lane["action"],
+            lane["reasons"],
+            lane["groups"],
+            lane["facts"],
+            lane["added"],
+            lane["regions_raised"],
+            lane["regions_open"],
+            lane["sweep_recovered"],
+            lane["sweep_answer_ids"],
+            lane["flagged"],
+        ),
+    )
+
+
+async def mark_extracted(conn: AsyncConnection, page_id: uuid.UUID) -> None:
+    """The page's reading at this stage version is already stored: it only stops waiting."""
+    await conn.execute(
+        "update app.page_analysis set extracted_at = now(), updated_at = now() where page_id = %s", (page_id,)
+    )
+
+
+async def replace_regions(
+    conn: AsyncConnection, page_id: uuid.UUID, regions: Sequence[tuple[list[str], str]]
+) -> list[uuid.UUID]:
+    """The page's live regions become these. Returns the ids superseded and added, to be recorded."""
+    cur = await conn.execute(
+        "update app.page_regions set superseded_at = now() where page_id = %s and superseded_at is null returning id",
+        (page_id,),
+    )
+    changed = [r[0] for r in await cur.fetchall()]
+    for ids, reason in regions:
+        added = await conn.execute(
+            "insert into app.page_regions (page_id, word_ids, reason) values (%s, %s, %s) returning id",
+            (page_id, ids, reason),
+        )
+        row = await added.fetchone()
+        assert row is not None
+        changed.append(row[0])
+    return changed
+
+
+async def add_possible_duplicates(
+    conn: AsyncConnection, case_id: uuid.UUID, pairs: Sequence[tuple[uuid.UUID, uuid.UUID]]
+) -> None:
+    async with conn.cursor() as cur:
+        await cur.executemany(
+            "insert into app.fact_possible_duplicates (case_id, fact_id, other_fact_id) values (%s, %s, %s)",
+            [(case_id, first, second) for first, second in pairs],
+        )
