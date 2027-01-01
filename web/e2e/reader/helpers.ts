@@ -91,7 +91,7 @@ export async function stubReader(page: Page, pack: Pack, pageExtra: Record<strin
     if (m) {
       const n = Number(m[1]);
       const tail = m[2] ?? "";
-      if (tail === "/image") return route.fulfill({ status: 200, contentType: "image/svg+xml", body: PAGE_SVG });
+      if (tail === "/image") return route.fulfill({ status: 200, contentType: "image/svg+xml", headers: { etag: '"00000000-0000-4000-8000-0000000000e1"' }, body: PAGE_SVG });
       if (tail === "/read") {
         read = true;
         return json(route, { page_no: n, read: true, first_read_at: "2026-10-18T10:00:00Z" });
