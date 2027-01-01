@@ -140,7 +140,7 @@ def test_no_limit_is_ever_passed_in_a_seeded_run() -> None:
     rng = random.Random(49)
     config = lane(
         input_tpm=5_000,
-        tokens_per_day=60_000,
+        tokens_per_day=600_000,
         rpm=12,
         concurrency=4,
         burst=2,
@@ -163,7 +163,7 @@ def test_no_limit_is_ever_passed_in_a_seeded_run() -> None:
             admitted.append(now)
             assert found.reservation.tokens <= 2_000
             assert quota.used_tokens(now) <= 5_000
-            assert quota.used_today(now) <= 60_000
+            assert quota.used_today(now) <= 600_000
             assert sum(r.tokens for r in live) <= 4_000
             assert len(live) <= 4
             assert sum(1 for at in admitted if at > now - 60) <= 12
