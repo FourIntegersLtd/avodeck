@@ -80,7 +80,9 @@ class IssueTermOut(BaseModel):
     status: str
     topic_key: str | None = Field(default=None, description="The pack topic a pack word came from.")
     ticked: bool = Field(description="Whether the word will be used: the expert typed it or ticked it.")
-    strength: str = Field(description="How much the word counts on its own, as its pack topic says; the pack's meaning.")
+    strength: str = Field(
+        description="How much the word counts on its own, as its pack topic says; the pack's meaning."
+    )
     auto: bool = Field(description="The pack marks the word as searched without a tick. Nothing acts on it yet.")
     enabled_by_expert: bool = Field(description="The expert typed or ticked the word.")
     version: int
@@ -453,7 +455,8 @@ async def _last_version(conn: DbConn, case_id: uuid.UUID) -> dict[str, Any] | No
 
 def _same(old: dict[str, Any], new: dict[str, Any]) -> bool:
     """Whether `new` says what the stored version `old` says. A version confirmed before words carried their origin,
-    how they were chosen, or what the pack says of them, has none on its words; that alone is no difference (the expert changed nothing).
+    how they were chosen, or what the pack says of them, has none on its words; that alone is no difference (the
+    expert changed nothing).
     A pack that has moved on since is not the expert's change either, so it is told apart (`_packs_moved_on`): it waits
     for a confirm all the same."""
     if len(old["terms"]) != len(new["terms"]):
@@ -537,13 +540,15 @@ async def _snapshot(conn: DbConn, case_id: uuid.UUID, pack: MergedPack) -> dict[
         )
         rows = await cur.fetchall()
     # Each word once for each issue: of its ticked rows, the one first in pack order. The version names the topic the
-    # issue's wording brings the word in under now.
+    # issue's wording brings the word in under now, with what that topic says of it.
     order: dict[uuid.UUID, dict[tuple[str | None, str], int]] = {}
-    topic_now: dict[uuid.UUID, dict[str, str]] = {}
+    now: dict[uuid.UUID, dict[str, tuple[str, dict[str, Any]]]] = {}
     for i in issues:
         offered = focus.pack_term_rows(pack, i["text"])
         order[i["id"]] = {(topic, term["text"].lower()): n for n, (topic, term) in enumerate(offered)}
-        topic_now[i["id"]] = {word.lower(): topic for topic, word in focus.pack_terms(pack, i["text"])}
+        now[i["id"]] = {}
+        for topic, term in offered:
+            now[i["id"]].setdefault(term["text"].lower(), (topic, term))
     words: dict[tuple[uuid.UUID, str], list[dict[str, Any]]] = {}
     for row in rows:
         words.setdefault((row["issue_id"], row["term"].lower()), []).append(row)
@@ -551,9 +556,9 @@ async def _snapshot(conn: DbConn, case_id: uuid.UUID, pack: MergedPack) -> dict[
     for (issue_id, word), found in words.items():
         at = order[issue_id]
         t = min(found, key=lambda r: at.get((r["pack_topic_key"], word), len(at)))
-        topic = t["pack_topic_key"]
+        topic, says = t["pack_topic_key"], t
         if topic and (topic, word) not in at:
-            topic = topic_now[issue_id].get(word, topic)
+            topic, says = now[issue_id].get(word, (topic, t))
         kept.append(
             {
                 "id": str(t["id"]),
@@ -563,7 +568,7 @@ async def _snapshot(conn: DbConn, case_id: uuid.UUID, pack: MergedPack) -> dict[
                 "origin": t["origin"],
                 # none stored for a word chosen before that was kept: then where it came from says it
                 "chosen": t["chosen"] or ("typed" if t["origin"] == "expert" else "ticked"),
-                **{k: t[k] for k in _PACK_SAYS},
+                **{k: says[k] for k in _PACK_SAYS},
             }
         )
     snapshot: dict[str, Any] = {

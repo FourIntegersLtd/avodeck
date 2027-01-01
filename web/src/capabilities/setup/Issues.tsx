@@ -28,6 +28,13 @@ type Confirmed = Schemas["FocusConfirmedOut"];
 const attested = (issues: Issue[], start: string, end: string, event: string) =>
   JSON.stringify([issues.map((i) => [i.id, i.confirmed_text ?? i.text_verbatim, i.status === "removed", i.terms.map((w) => `${w.ticked} ${w.term}`).sort()]), start, end, event]);
 
+/** An issue's words as the expert sees them: a word two topics share has a row for each, and is one word with one tick. */
+function wordsOf(terms: Term[]): { rows: Term[]; ticked: boolean }[] {
+  const byWord = new Map<string, Term[]>();
+  for (const term of terms) byWord.set(term.term.toLowerCase(), [...(byWord.get(term.term.toLowerCase()) ?? []), term]);
+  return [...byWord.values()].map((rows) => ({ rows, ticked: rows.some((r) => r.ticked) }));
+}
+
 export function Issues() {
   const { caseId = "" } = useParams();
   const choice = useFocusChoice(caseId);
@@ -75,7 +82,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
   const ticks = useTicks(caseId, reload);
   const issues = focus.issues.map((i) => ({ ...i, terms: i.terms.map(ticks.shown) }));
   const live = issues.filter((i) => i.status !== "removed");
-  const ticked = live.reduce((n, i) => n + i.terms.filter((w) => w.ticked).length, 0);
+  const ticked = live.reduce((n, i) => n + wordsOf(i.terms).filter((w) => w.ticked).length, 0);
   // The server compares what a confirm would record with the last confirmed version: only a confirm puts a change in force.
   // Without the dates to read in full a version confirmed earlier must be confirmed again (decision 0048).
   const waiting = focus.pending_changes || focus.packs_updated || typing; // the expert's changes, or our lists' (R10-16)
@@ -327,12 +334,17 @@ function IssueCard({ caseId, issue, suggestions, onTick, reload, onStale, stops 
               <h3>{sw("issues.words_title")}</h3>
               <p className="av-muted">{sw("issues.words_hint")}</p>
               <div className="av-setup-chips">
-                {issue.terms.map((term) => (
-                  <span key={term.id} className={`av-setup-word${term.ticked ? " av-setup-word--on" : ""}`}>
-                    <Checkbox label={term.term} checked={term.ticked} aria-describedby={countsLess(term) ? `setup-word-${term.id}` : undefined} onChange={(e) => void trying(() => onTick(term, e.target.checked))} />
-                    {countsLess(term) && <span id={`setup-word-${term.id}`} className="av-muted">{sw("issues.word_counts_less")}</span>}
-                  </span>
-                ))}
+                {wordsOf(issue.terms).map(({ rows, ticked }) => {
+                  const [term] = rows as [Term, ...Term[]];
+                  const less = rows.every(countsLess);
+                  const tickAll = async (on: boolean) => void (await Promise.all(rows.filter((r) => r.ticked !== on).map((r) => onTick(r, on))));
+                  return (
+                    <span key={term.id} className={`av-setup-word${ticked ? " av-setup-word--on" : ""}`}>
+                      <Checkbox label={term.term} checked={ticked} aria-describedby={less ? `setup-word-${term.id}` : undefined} onChange={(e) => void trying(() => tickAll(e.target.checked))} />
+                      {less && <span id={`setup-word-${term.id}`} className="av-muted">{sw("issues.word_counts_less")}</span>}
+                    </span>
+                  );
+                })}
               </div>
             </div>
           )}
