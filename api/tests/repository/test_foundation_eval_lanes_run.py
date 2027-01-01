@@ -1,0 +1,74 @@
+"""The recorded form of the one paid run (work package P1h), end to end over the recorded 18-page subset: the real
+job, lanes on, recorded OCR and recorded answers, on the test database. Recorded answers say nothing about a live
+model's accuracy. Messages name pages and counts only (rule 6).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from app.evals import lanes_live
+from app.evals.extraction_live import Scratch
+from tests.repository.test_pipeline_support import expected, subset_numbers
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+def scratch(admin_dsn: str, api_dsn: str, worker_dsn: str, auth_env: dict[str, str]) -> Scratch:
+    return Scratch(admin_dsn=admin_dsn, api_dsn=api_dsn, worker_dsn=worker_dsn, auth_env=auth_env)
+
+
+async def recorded(scratch: Scratch, out: Path, **more: Any) -> dict[str, Any]:
+    options: dict[str, Any] = {"env": {}, "limit_pounds": 20.0, "pages": subset_numbers(), **more}
+    return await lanes_live.execute(scratch=scratch, out=out, paid=False, check=lambda dsn: None, **options)
+
+
+def named(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {f["name"]: f for f in result["figures"]}
+
+
+# The figures that depend on how long the run took, not on what it answered.
+def scores(result: dict[str, Any]) -> list[tuple[str, Any, Any]]:
+    return [(f["name"], f["part"], f["whole"]) for f in result["figures"] if not f["name"].startswith(("latency", "time"))]
+
+
+async def test_the_recorded_run_fills_every_figure_and_replays_to_the_same_scores(
+    scratch: Scratch, tmp_path: Path, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    result = await recorded(scratch, tmp_path / "first.jsonl")
+    assert not result["partial"], result["stopped"]
+    found = named(result)
+    for name in ("recall.blended", "precision.blended", "provenance", "source_type", "field_association",
+                 "recall.clinical_actions", "rate.first_pass", "pages_failed", "identifiers_sent",
+                 "cost_per_1000_pages", "calls.lane1", "tokens_out.lane1"):  # fmt: skip
+        assert found[name]["whole"], name
+    for name in ("detector_precision", "time_to_first_use", "capacity_simulation"):
+        assert found[name]["value"] is None, name
+    assert found["provenance"]["part"] == found["provenance"]["whole"]
+    assert found["identifiers_sent"]["part"] == 0
+    assert found["recall.blended"]["value"] > 0.5, "the recorded answers reach the stored facts"
+    saved = [json.loads(line) for line in (tmp_path / "first.jsonl").read_text().splitlines()]
+    assert {"header", "answer", "state", "report"} <= {x["type"] for x in saved}
+
+    again = await recorded(scratch, tmp_path / "again.jsonl", replay=tmp_path / "first.jsonl")
+    assert again["unanswered"] == 0 and scores(again) == scores(result)
+
+    shown = capsys.readouterr().out + caplog.text
+    values = [str(f["value"]) for f in expected("facts.json") if int(f["page"]) in subset_numbers()]
+    leaked = [v for v in values if len(v) > 12 and v in shown]
+    assert not leaked, f"{len(leaked)} values were printed or logged"
+
+
+async def test_a_run_stopped_at_the_limit_saves_what_it_paid_for(scratch: Scratch, tmp_path: Path) -> None:
+    result = await recorded(scratch, tmp_path / "run.jsonl", limit_pounds=0.30)
+    assert result["partial"] and result["stopped"] == "money_limit"
+    assert result["spent_pounds"] <= 0.30
+    saved = [json.loads(line) for line in (tmp_path / "run.jsonl").read_text().splitlines()]
+    assert saved[-1]["type"] == "report" and saved[-1]["partial"]
