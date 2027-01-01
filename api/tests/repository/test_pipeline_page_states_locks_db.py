@@ -10,7 +10,9 @@ import psycopg
 import pytest
 from psycopg import AsyncConnection
 
+from app.features.pipeline.repo import batch_write_allowed
 from tests.repository.test_foundation_page_states_contract import sibling_of, worker, world
+from tests.repository.test_pipeline_batches_support import add_batch, add_run, make_job
 from tests.support.lock_waits import queued_behind_a_lock
 from tests.support.seed import Seed
 
@@ -125,6 +127,45 @@ async def test_a_job_that_records_a_revision_then_moves_a_page_takes_the_same_or
 ) -> None:
     low, high = jobs["low"], jobs["high"]
     await both_commit(worker_dsn, admin_dsn, (high, record(high), move(jobs["one"])), (low, [move(jobs["two"])]))
+
+
+@pytest.mark.anyio
+async def test_a_job_that_updates_a_page_before_its_facts_takes_the_same_order(
+    admin_dsn: str, worker_dsn: str, jobs: dict[str, uuid.UUID]
+) -> None:
+    """The steps that read a page again and that link a split page: the page row first, then the facts."""
+    low, high, page = jobs["low"], jobs["high"], jobs["one"]
+    await both_commit(
+        worker_dsn, admin_dsn, (low, touch(page), insert(low, page)), (high, [insert(high, page), touch(page)])
+    )
+
+
+@pytest.mark.anyio
+async def test_a_page_batch_that_holds_its_page_before_its_facts_takes_the_same_order(
+    admin: psycopg.Connection, admin_dsn: str, worker_dsn: str, seed: Seed, jobs: dict[str, uuid.UUID]
+) -> None:
+    low, high, page = jobs["low"], jobs["high"], jobs["one"]
+    parent = make_job(admin, seed, low, kind="process_bundle")
+    batch = add_batch(admin, add_run(admin, low, parent), low, 0)
+
+    async def allowed(conn: AsyncConnection) -> None:
+        assert await batch_write_allowed(conn, batch, page)
+
+    await both_commit(
+        worker_dsn, admin_dsn, (low, allowed, insert(low, page)), (high, [insert(high, page), touch(page)])
+    )
+
+
+def test_a_job_that_updates_a_page_takes_no_revision_lock_on_a_case_not_processed_progressively(
+    admin: psycopg.Connection, worker_dsn: str, world: dict[str, uuid.UUID]
+) -> None:
+    with psycopg.connect(worker_dsn) as conn:
+        conn.execute("select set_config('app.job_case_id', %s, false)", (str(world["case"]),))
+        conn.execute("update app.pages set language = 'zz' where id = %s", (world["page"],))
+        held = conn.execute(
+            "select count(*) from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()"
+        ).fetchone()
+    assert held == (0,)
 
 
 def test_a_job_cannot_move_a_page_out_of_turn_through_a_definer_function(
