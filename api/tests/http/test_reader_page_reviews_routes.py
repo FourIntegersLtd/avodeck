@@ -54,7 +54,7 @@ def storage() -> OnePicture:
 def app(api_db: Database, auth_env: dict[str, str], storage: OnePicture) -> FastAPI:
     from tests.support.files import build_app
 
-    return build_app(api_db, auth_env, storage=storage, crypto=CRYPTO)  # type: ignore[arg-type]
+    return build_app(api_db, auth_env, storage=storage, crypto=CRYPTO)
 
 
 @pytest.fixture(autouse=True)

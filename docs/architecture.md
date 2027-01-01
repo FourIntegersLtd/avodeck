@@ -602,6 +602,12 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 | GET | `/cases/{case_id}/bundle/summary` | Page counts by source, duplicates, unreadable count, missing items, gaps, provenance |
 | GET | `/cases/{case_id}/page-states` | ADR 0050: the processing revision number, a count for each page state and each page's number and state (never why a page failed) |
 | GET | `/cases/{case_id}/pages/{n}/regions` | ADR 0049: the parts of a page that no fact cites (word ids and a reason code). 423 until the person has read the page, as the facts route |
+| GET | `/cases/{case_id}/reading-state` | ADR 0050: counts (pages processed, pages with facts) and each page's state, with whether you checked its picture yourself; `enabled: false` while `PIPELINE_PROGRESSIVE_READY` is off |
+| GET | `/cases/{case_id}/pages/{n}/review` | ADR 0050: what is open on a page (new facts, conflicts, possible duplicates, incomplete facts, parts to check) and the `result_hash` an action sends back. 423 until read |
+| POST | `/cases/{case_id}/pages/{n}/late-facts/acknowledge` | Acknowledge the facts that arrived after you read the page. 423 until read; 409 `changed` |
+| POST | `/cases/{case_id}/facts/{fact_id}/resolve` | Settle an incomplete fact, one conflicting part, or a possible duplicate (both facts at once). 423 until read; 409 `changed` |
+| POST | `/cases/{case_id}/pages/{n}/regions/{region_id}/disposition` | Record what you found in a part of a page no fact covers. 423 until read; 409 `changed` |
+| POST | `/cases/{case_id}/pages/{n}/own-eyes` | Record that you checked the page picture yourself (the server hashes the picture). 423 until read; 409 `changed` |
 | GET | `/cases/{case_id}/bundle/sorted` | Pages grouped by the pack's sources, then by the date printed on each page (never from facts); every page keeps its own number; quarantined pages left out |
 | GET | `/cases/{case_id}/duplicates` | Pairs to review; thumbnails via `/pages/{page_no}/thumbnail` |
 | PATCH | `/cases/{case_id}/pages/{page_id}/duplicate` | Confirm or undo "copy of page X" |

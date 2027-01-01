@@ -175,3 +175,17 @@ Pull requests 2 (reader web) and 6 of the plan. Table owned: `focus_spot_checks`
 The reader owns what the expert records about a page's states, in four append-only tables (migration 0244):
 `late_fact_acknowledgements`, `fact_resolutions`, `region_dispositions` and `own_eyes_checks`. The report reads
 them through `app/core/contracts/page_reviews.py` (`page_reviews`), never the tables.
+
+Endpoints: `GET /v1/cases/{id}/reading-state`, `GET /v1/cases/{id}/pages/{n}/review`,
+`POST /v1/cases/{id}/pages/{n}/late-facts/acknowledge` `{result_hash}`,
+`POST /v1/cases/{id}/facts/{fact_id}/resolve` `{result_hash, item, choice, field?, word_ids?, other_fact_id?}`,
+`POST /v1/cases/{id}/pages/{n}/regions/{region_id}/disposition` `{result_hash, disposition}` and
+`POST /v1/cases/{id}/pages/{n}/own-eyes` `{result_hash, outcome, region_id?, fact_ids?, region_ids?, limitation?}`.
+
+- The result hash covers the page's facts by id and `facts.result_version` (raised by the system, never by the
+  expert's own check), so checking a fact does not bring the note back.
+- A fact that was acknowledged and whose page the system changed again is refused (409 `new_information`) until
+  acknowledged again.
+- `keep_other` sets the fact to what the chosen words say, under the same checks as a change typed by hand; a
+  checked fact becomes `edited` with its log row.
+- `same_record` records the answer; neither fact is changed or removed.

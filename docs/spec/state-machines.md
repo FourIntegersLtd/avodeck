@@ -77,7 +77,7 @@ Existing pages take their state from what was stored for them (migration 0173). 
 
 ### Facts that need resolving (`facts.needs_resolution`, migration 0170)
 
-A set drawn from `incomplete`, `conflict`, `possible_duplicate`, `late`, empty by default. While it is not empty the fact cannot move to `verified` or `edited` (nor be checked again) and is not citable; it can still be marked not right. Undoing "Not right" or a set-aside page puts back the check the fact had before; it keeps the entry and stays not citable. The worker adds `late` when it adds or changes a fact on a page the named expert has already read, for a case with a `processing_state`. An entry is removed only when `app.fact_resolution_settled(fact, entry)` finds the event that settles it; that function says no until the reader package supplies its event.
+A set drawn from `incomplete`, `conflict`, `possible_duplicate`, `late`, empty by default. While it is not empty the fact cannot move to `verified` or `edited` (nor be checked again) and is not citable; it can still be marked not right. Undoing "Not right" or a set-aside page puts back the check the fact had before; it keeps the entry and stays not citable. The worker adds `late` when it adds or changes a fact on a page the named expert has already read, for a case with a `processing_state`. An entry is removed only when `app.fact_resolution_settled(fact, entry)` finds the event that settles it; that function (0244) looks for the reader's event made against the fact's current `result_version`: an acknowledgement for `late`, a resolution for each of the others (for `conflict`, one for every conflicting field). The events are append-only and have no status.
 
 ## Fact (`facts.status`)
 
