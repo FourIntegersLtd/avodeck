@@ -32,7 +32,6 @@ def says_less(printed: Collection[str], listed: AbstractSet[str], language: str)
         return False
     return any(word(language, key) not in printed for key in owed(listed))
 
-
 # The kinds of help in the order the report says them, each with the AI tasks (architecture 6) it covers.
 _HELP: tuple[tuple[str, frozenset[str]], ...] = (
     ("help_read", frozenset({"ocr.page_read"})),
