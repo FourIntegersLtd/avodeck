@@ -31,6 +31,7 @@ from app.features.pipeline import lane_report
 
 LANES = ("lane1", "lane2")
 MIN_SAMPLE = 30
+NOT_A_FAULT = {"risk", "qa_sample"}  # a page sent on for these passed every check
 TOKEN_COUNTS = (("in", "input"), ("out", "output"), ("cache_read", "cache_read"), ("cache_write", "cache_write"))
 GATED_KINDS = ("prescription", "result")  # B9 names them beside clinical actions
 Figure = dict[str, Any]
@@ -168,6 +169,25 @@ def _accuracy(state: Mapping[str, Any], truth: Mapping[str, Any]) -> list[Figure
     return out
 
 
+def _own_word(reports: Sequence[Mapping[str, Any]], truth: Mapping[str, Any]) -> list[Figure]:
+    """Pages that passed every check though the first lane found no fact: it answered "no fact" to every region
+    (`own_word`), or no region was raised to ask about. ADR 0049 has the run count them separately."""
+    first = {int(r["page"]): r["lanes"][0] for r in reports if not r.get("failed") and r["lanes"]}
+    expected = {int(f["page"]) for f in truth.get("facts") or []}
+    empty = {n: x for n, x in first.items() if not x["facts"] and set(x["reasons"]) <= NOT_A_FAULT}
+    empty = {n: x for n, x in empty.items() if not x["regions_open"]}
+    out = []
+    for name, asked in (("own_word", True), ("no_fact_no_region", False)):
+        own = {n for n, x in empty.items() if bool(x["regions_raised"]) is asked}
+        again = sum(bool({"risk", "qa"} & set(empty[n]["groups"])) for n in own)
+        out += [
+            figure(f"router.{name}", len(own), len(first), of="pages a lane read"),
+            figure(f"router.{name}.with_expected_fact", len(own & expected), len(own), of="those pages"),
+            figure(f"router.{name}.read_again", again, len(own), of="those pages"),
+        ]
+    return out
+
+
 def _router(state: Mapping[str, Any], truth: Mapping[str, Any]) -> list[Figure]:
     reports = list(state.get("reports") or [])
     summary = lane_report.summarise(reports)
@@ -189,6 +209,7 @@ def _router(state: Mapping[str, Any], truth: Mapping[str, Any]) -> list[Figure]:
             gate=0.95,
             of="pages needing escalation (estimated)",
         ),
+        *_own_word(reports, truth),
     ]
     pages, wanted = state.get("pages") or {}, list(truth.get("facts") or [])
     seen = {"fired": 0, "counted": 0}
