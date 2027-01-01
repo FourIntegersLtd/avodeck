@@ -5,6 +5,7 @@ Same scripted model as `test_pipeline_lane_wiring`. Names are made up and messag
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import psycopg
@@ -19,13 +20,12 @@ from tests.repository.test_pipeline_lane_wiring import (
     RESULT,
     Opener,
     again,
-    facts_of,
     model_of,
     result_fact,
     rows,
 )
 from tests.repository.test_pipeline_reread import sealed_typing
-from tests.repository.test_pipeline_support import Harness
+from tests.repository.test_pipeline_support import Harness, facts_of
 from tests.support.db import scope_for
 
 pytestmark = pytest.mark.anyio
@@ -33,6 +33,7 @@ pytestmark = pytest.mark.anyio
 storage = wiring.storage
 lane_kit = wiring.lane_kit
 world = wiring.world
+
 
 class BlankOcr:
     """A page picture with nothing on it."""
@@ -45,6 +46,25 @@ class BlankOcr:
 def blank_ocr(monkeypatch: pytest.MonkeyPatch) -> None:
     real = wiring_module.PipelineServices
     monkeypatch.setattr(wiring_module, "PipelineServices", lambda **kw: real(**{**kw, "ocr": BlankOcr()}))
+
+
+def typed_pages_in(text: str) -> list[wiring.Page]:
+    """`wiring.pages_in`, which also reads the ids of typed words (`e1`)."""
+    renamed = re.sub(r"^(> )?e(\d+) ", r"\1p0w\2 ", text, flags=re.MULTILINE)
+    found = _pages_in(renamed)
+    for page in found:
+        page.words = [(w.replace("p0w", "e"), t) for w, t in page.words]
+        page.anchor_of = {w.replace("p0w", "e"): a.replace("p0w", "e") for w, a in page.anchor_of.items()}
+        page.first = page.first.replace("p0w", "e")
+    return found
+
+
+_pages_in = wiring.pages_in
+
+
+@pytest.fixture(autouse=True)
+def reads_typed_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(wiring, "pages_in", typed_pages_in)
 
 
 TYPED = "Surgery note 12 Mar 2021 Potassium 5.9 mmol"
