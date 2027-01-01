@@ -26,9 +26,11 @@ The single source of truth for building the review-obligation model agreed in `d
 4. **Served receipt is in the request transaction** (ninth review 3.1): no receipt, no read (409). `POST .../read` needs `source_version_id` (422 if not this page's).
 5. **The AI writes no obligation in stage 1.** The `ai_positive` writer arrives in stage 2 with the per-issue contract and run identity. Stale results (claim text version differs from current) are `stale`, not `read`, and re-queued (ninth review 5).
 6. **No cap on issues per case.** Issues are screened in groups of at most ten (ninth review 6.4). Batch sizes are token-counted, never a constant (6.1, 6.2). Production limiter and cap values are set after the benchmark, not before.
-7. **Migration numbers.** Pipeline `0168`, `0169`, `0170`; reader `0244`; foundation purge order `9024` (`9023` is taken). Report and setup take the next free number in their range. Check `ls supabase/migrations` before writing one.
+7. **Migration numbers.** Pipeline `0168`, `0169`, `0170`; reader `0244`; foundation purge order `9024` (`9023` is taken). Report takes the next free number in its range. Setup's range is full above `0399`; P3a takes `0386` (free, and after every migration that shaped `focus_terms`; `--include-all` applies it on a database that already ran `0390` to `0399`). Check `ls supabase/migrations` before writing one.
 8. **Foundation paths.** `api/app/core/**` (contracts, config, crypto, ai), `packs/**`, `evals/**`, `scripts/**`, `90??` migrations and `api/tests/{guards,fixtures,support}/**` belong to foundation-owner. A slice package that needs a foundation file lists that file by name in its brief and acts as foundation-owner for that file only.
 9. **Pre-read neutrality** (seventh review C.1). Before the named expert's read the API returns, and the screen shows, only the band ("to read" or "other pages") and the page number: never the issue, origin or grade. Every string uses an i18n key; copy follows `docs/spec/glossary.md`.
+
+10. **P3a keeps the snapshot to one entry per distinct word per issue** (parent decision, 2027-01-01). `focus_terms` rows are per topic; `focus_versions.snapshot.terms` still lists each ticked word once per issue, taking the row first in pack order with its attributes, so the word search and every raise are unchanged. Per-row raises come with P3b and P5a.
 
 ## Stages and packages
 
@@ -36,14 +38,14 @@ Statuses: not started, running, in review, merged, blocked.
 
 | Package | Branch | Owner | Needs | Status |
 |---|---|---|---|---|
-| P1a page versions and obligation tables | `slice/a-page-versions` | pipeline-owner, foundation-owner for the named files | none | not started |
-| P2a screening measurement | `slice/a-focus-marks` | pipeline-owner | none (migration `0171` if needed) | not started |
+| P1a page versions and obligation tables | `slice/a-page-versions` | pipeline-owner, foundation-owner for the named files | none | running (cloud session started 2027-01-01) |
+| P2a screening measurement | `slice/a-focus-marks` | pipeline-owner | none (migration `0171` if needed) | running (cloud session started 2027-01-01) |
 | P1b version-bound reads | `slice/b-version-reads` | reader-owner | P1a | not started |
 | P1c obligations contract and blind-read gate | `slice/0-obligations-contract` | foundation-owner | P1b | not started |
 | P1d report check behind the flag | `slice/f-obligations-check` | report-owner | P1c | not started |
 | P2b run identity | `slice/a-focus-runs` | pipeline-owner | P1a | not started |
 | P2c per-issue contract and `ai_positive` writer | `slice/a-issue-contract` | pipeline-owner | P1c, P2a, P2b | not started |
-| P3a term model | `slice/c-term-model` | setup-owner, foundation-owner for packs | none | not started |
+| P3a term model | `slice/c-term-model` | setup-owner, foundation-owner for packs | none | running (cloud session started 2027-01-01) |
 | P3b status model and pre-read bands | `slice/0-status-bands` | foundation-owner (contract), reader-owner (screen) | P1d, P3a | not started |
 | P4a request shape, limiter and batch sizer | `slice/0-batch-sizer` | foundation-owner (`core/ai`), pipeline-owner (batches) | P2a, P2c | not started |
 | P5a pack settings and appendix rows | `slice/0-screening-pack` | foundation-owner (packs), report-owner (appendix) | P2c, P3b | not started |
@@ -95,7 +97,7 @@ P1a and P2a start first and in parallel. P3a is independent and may start as a t
 ### Stage 3: terms and status (fifth review E rows 4 and 5, seventh review C)
 
 #### P3a. Term model
-- **Files:** one `03??` migration; `api/app/features/setup/routes_focus.py` and its repo; `packs/**` schema and fixture packs (foundation-owner); setup tests; `web/src/capabilities/setup/**`.
+- **Files:** migration `0386_setup_focus_term_model.sql`; `api/app/features/setup/routes_focus.py` and its repo; `packs/**` schema and fixture packs (foundation-owner); setup tests; `web/src/capabilities/setup/**`.
 - **Tests first:** per-issue per-topic term rows with `auto`, `enabled_by_expert`, `strength`, `strength_conditions`, `guards`; ticking a weak term leaves it weak; union across topics is rejected; the fixture packs validate; no matching behaviour changes in this package.
 - **Acceptance:** rule 11: no term, topic or strength hard-coded; packs carry them.
 
