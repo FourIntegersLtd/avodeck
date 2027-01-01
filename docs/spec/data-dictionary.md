@@ -395,6 +395,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | bundle_version | Which delivery of records it came in (v1, v2…) |
 | unreadable_reason | Why we couldn't open it: password-protected (`locked`), `damaged`, `altered` (the stored file no longer matches the fingerprint or the number of parts that were uploaded, so it was not read), or too long (`too_many_pages`: more pages than one document or the whole bundle may hold). Empty for every file that opened. A file with a reason has no pages; the instructing party is asked for a readable copy |
 | split_of_page_id | If these pages were made by cutting a two-page scan in two, the page that was cut |
+| one_pass | The one pass (ADR 0050) was left to scan and cut this records file, so it finishes that way even if `PIPELINE_PROGRESSIVE_READY` is turned off |
 
 ### document_scans
 | Field | In plain words |
@@ -402,6 +403,8 @@ A joint expert is one with two or more current instructing parties; no separate 
 | clean / signature | Whether the safety scan passed, and what it found if not |
 | media_type | What kind of file it really is (PDF, email, image, Word, zip, audio…), read from its contents |
 | scanned_at / split_at | When it was scanned and when its pages were numbered |
+| sha256 / size_bytes | With `PIPELINE_PROGRESSIVE_READY` on: a fingerprint and the length of what the scanner was sent, so a later read that differs is refused. Empty otherwise |
+| first_page_no | With the flag on: the bundle number of the file's first page, set before any page is drawn. `split_at` is then set when its last page is stored |
 
 ### document_parts
 | Field | In plain words |
@@ -761,6 +764,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | model_calls / input_tokens / output_tokens | How many calls the AI made for the stage and how many tokens they used. Numbers only |
 | outcome | ok, paused, cancelled or failed |
 | started_at / finished_at | When the stage began and ended |
+| first_page_ms / last_page_ms | The one pass only (`split` stage, flag on): milliseconds from the start of the stage to the first and the last page stored. Empty otherwise |
 
 Time from upload complete to the end of each stage, for one run (`:job_id` is the bundle job, queued at upload complete; its page-batch children are found through `pipeline_batches`):
 
