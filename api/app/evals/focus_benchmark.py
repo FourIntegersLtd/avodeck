@@ -279,16 +279,15 @@ def _checked(row: Row, asked: Asked, output: Mapping[str, Any], reasons: Sequenc
 
 def _incomplete(rows: Sequence[Row], models: Mapping[str, Mapping[str, Any]]) -> str | None:
     """Why a run that reached its end still lacks the numbers it was for; None if it has them. A model reported as
-    not run is explained already, unless that leaves nothing measured at all."""
+    not run is explained already, unless that leaves nothing measured at all; one lost after it had answered is not."""
     answered = {row.role for row in rows if row.kind == "arm" and row.input_tokens is not None}
-    return (
-        "; ".join(
-            f"{role}: {'no arm request was answered' if found['run'] else found['why']}"
-            for role, found in models.items()
-            if role not in answered and (found["run"] or not answered)
-        )
-        or None
-    )
+    lacking = []
+    for role, found in models.items():
+        if "stopped" in found:
+            lacking.append(f"{role}: {found['stopped']}")
+        elif role not in answered and (found["run"] or not answered):
+            lacking.append(f"{role}: {'no arm request was answered' if found['run'] else found['why']}")
+    return "; ".join(lacking) or None
 
 
 def _spread(values: Sequence[float]) -> dict[str, float] | None:
@@ -352,6 +351,13 @@ def _table(records: Sequence[Mapping[str, Any]], columns: Sequence[str]) -> list
     return lines + [f"| {' | '.join(_shown(record.get(c)) for c in columns)} |" for record in records]
 
 
+def _said(model: Mapping[str, Any]) -> str:
+    if not model["run"]:
+        return str(model["why"])
+    stopped = f", then stopped: {model['stopped']}" if "stopped" in model else ""
+    return f"run, family {model['family']}{stopped}"
+
+
 def _markdown(report: Mapping[str, Any]) -> str:
     ended = "partial" if report["partial"] else "complete"
     if report["incomplete"]:
@@ -363,10 +369,7 @@ def _markdown(report: Mapping[str, Any]) -> str:
         f" spent ${report['spent_usd']:.4f} of at most ${report['bounds']['max_usd']:g}. Prices from:"
         f" {report['prices']['source']}.",
         "",
-        "Models: "
-        + "; ".join(
-            f"{role}: {'run, family ' + m['family'] if m['run'] else m['why']}" for role, m in report["models"].items()
-        ),
+        "Models: " + "; ".join(f"{role}: {_said(m)}" for role, m in report["models"].items()),
         "",
         "Arms (times and tokens are median / worst):",
         "",
@@ -571,7 +574,12 @@ class Benchmark:
 
     def not_run(self, role: str, why: str) -> None:
         print(f"{role}: {why}", file=sys.stderr)
-        self.answered[role] = {"run": False, "why": why}
+        if any(
+            row.role == role and row.kind != "probe_token_count" and row.input_tokens is not None for row in self.rows
+        ):
+            self.answered[role]["stopped"] = why  # it answered, and what it answered is in the report
+        else:
+            self.answered[role] = {"run": False, "why": why}
         self.write()
 
     async def model(self, role: str, model_id: str) -> None:
