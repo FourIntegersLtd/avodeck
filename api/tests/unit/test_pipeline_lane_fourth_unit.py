@@ -45,7 +45,7 @@ def test_the_same_value_words_with_a_field_added_are_one_fact() -> None:
 @pytest.mark.parametrize("status", ["verified", "rejected"])
 def test_a_fact_whose_words_are_gone_matches_an_answer_that_only_adds_fields(status: str) -> None:
     old = held(status, {"test": "Potassium", "value": "5.9"}, {"test": ["x1"], "value": ["x2"]}, ["x1", "x2"])
-    assert same(old, new(MORE))
+    assert same(old, new(MORE)) is (status == "verified")  # a refusal stands only for exactly what was refused
 
 
 def test_another_result_is_another_fact() -> None:

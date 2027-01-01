@@ -452,17 +452,16 @@ class _Run:
             offered, faulted = len(raw.get("facts") or []) - result.crossed_whole, _faulted(result)
             self.add(page, result.facts)
             raised = sweep.candidates(page.words, page.found, page.facts, self.pack, self.rules)
-            if lane == lanes.PICTURE_LANE:  # it takes only a picture: no text question is put to it
-                asked = tuple(c for c in raised if not _said_empty(page, c))  # what is settled stays settled
-                left = _not_asked(asked)
-            elif raised and self.paused:
-                asked = tuple(c for c in raised if not _said_empty(page, c))  # what is settled stays settled
+            unsettled = tuple(c for c in raised if not _said_empty(page, c))  # what is settled stays settled
+            # Lane 3 takes only a picture, so no text question is put to it; nor to any lane once paused.
+            if lane == lanes.PICTURE_LANE or (raised and self.paused):
+                asked = unsettled
                 left = _not_asked(asked)
             elif raised:
                 async with steplog.timed_step(self.ctx, "sweep") as step:
                     step.batch_pages = 1
                     answer, put = await self.ask_regions(lane, page, raised)
-                asked = tuple(c for c in raised if c in put or not _said_empty(page, c))
+                asked = tuple(c for c in raised if c in put or c in unsettled)
                 held = len(page.facts)
                 if answer.pointed:
                     answer_id, swept = self.read(page, self.pointed_page(page, answer), lane)
@@ -628,28 +627,35 @@ class _Run:
                 await page_states.record_revision(conn, self.ctx.case_id)
 
     def already_held(
-        self, fact: PointedFact, held: Sequence[repo.HeldFact], texts: Mapping[str, str], matched: set[int]
+        self,
+        fact: PointedFact,
+        held: Sequence[repo.HeldFact],
+        texts: Mapping[str, str],
+        matched: set[int],
+        subsets: bool = True,
     ) -> bool:
         """A fact the case holds is left exactly as it is: the same record is not written beside it, nor is a new
         reading of the words of one the expert has checked, changed or refused. Word IDs are only compared where the
-        held fact's still belong to this reading; one from another reading is matched by its checked values, each
-        standing for one new fact (`matched`)."""
+        held fact's still belong to this reading; one from another reading is matched by its values, each standing
+        for one new fact (`matched`): exactly, or, for a verified or edited one and with `subsets`, by an answer that
+        only adds fields. A refusal stands only for exactly what was refused."""
         cited = set(fact.word_ids)
+        gone: list[tuple[int, repo.HeldFact]] = []
         for n, old in enumerate(held):
             if old.kind != fact.kind:
                 continue
             if not _of_this_reading(old, texts):
-                # Every value the held fact has, and perhaps more: an answer that only adds fields is the same fact.
-                held_as, read_as = _values(old.fields), _values({k: f.value for k, f in fact.fields.items()})
-                if n not in matched and (held_as == read_as or held_as and held_as.items() <= read_as.items()):
-                    matched.add(n)
-                    return True
+                gone.append((n, old))
                 continue
             theirs = set(old.word_ids)
             if not cited & theirs:
                 continue
             if old.occurrence_id is None:
                 return True  # read by the one-call path
+            if old.status == "rejected":
+                if _values({k: f.value for k, f in fact.fields.items()}) == _values(old.fields):
+                    return True
+                continue
             if merge.same_record(_held_as_pointed(old), fact, self.rules):
                 return True
             if old.status != "suggested":
@@ -660,7 +666,17 @@ class _Run:
                 mine, checked = _values({k: f.value for k, f in fact.fields.items()}), _values(old.fields)
                 if all(mine[k] == checked[k] for k in mine.keys() & checked.keys()):
                     return True
-        return False
+        read_as = _values({k: f.value for k, f in fact.fields.items()})
+        free = [(n, old.status, _values(old.fields)) for n, old in gone if n not in matched]
+        found = [n for n, _, held_as in free if held_as == read_as]
+        if subsets:
+            found += [
+                n
+                for n, status, held_as in free
+                if status in ("verified", "edited") and held_as and held_as.items() <= read_as.items()
+            ]
+        matched.update(found[:1])
+        return bool(found)
 
     def value_of(self, page: _Page, fact: PointedFact) -> str:
         """The value rebuilt from the merged fact's words, each unbroken run checked against the page (rule 2)."""
@@ -710,16 +726,19 @@ class _Run:
         )
         # Compared as it would be stored: a field the checks leave out is not in a held fact either.
         matched: set[int] = set()
-        places = [
-            i
-            for i, (fact, new) in enumerate(zip(merged, checked, strict=True))
-            if not self.already_held(
-                replace(fact, fields={n: f for n, f in fact.fields.items() if n in new.fields}),
-                held,
-                page.loaded.texts,
-                matched,
-            )
-        ]
+        places = list(range(len(merged)))
+        for subsets in (False, True):  # every exact match first: a subset never takes the place of one
+            places = [
+                i
+                for i in places
+                if not self.already_held(
+                    replace(merged[i], fields={n: f for n, f in merged[i].fields.items() if n in checked[i].fields}),
+                    held,
+                    page.loaded.texts,
+                    matched,
+                    subsets,
+                )
+            ]
         facts = [checked[i] for i in places]
         position = {old: new for new, old in enumerate(places)}
         pairs = [(position[a], position[b]) for a, b in page.duplicates if a in position and b in position]
@@ -848,6 +867,7 @@ class _Run:
             await page_states.lock_bundle_revisions(conn)  # before any page row is locked
             if self.scope is not None:
                 pages = [p for p in pages if await service._may_write(conn, self.scope, p.page_id)]
+            pages = [p for p in pages if await self.still_read_so(conn, p)]
             if not pages:
                 return written
             pages = sorted(pages, key=lambda p: p.page_no)
@@ -869,6 +889,13 @@ class _Run:
         if error is not None:
             raise error
         return written
+
+    async def still_read_so(self, conn: Any, page: _Page) -> bool:
+        """Whether the page's words are still the ones its answers cite. When it was read again meanwhile, the job that
+        read it extracts it, so nothing of the old reading is written. Asked under the revision lock, which a new
+        reading takes too; every reading seals its words anew."""
+        now = await repo.words_of(conn, page.page_id)
+        return [(w.word_id, w.sealed) for w in now] == [(w.word_id, w.sealed) for w in page.loaded.stored]
 
     async def mark_unwritten(self, conn: Any, page_ids: Sequence[uuid.UUID]) -> None:
         """A page moved on in this transaction whose write was rolled back is not left looking extracted."""

@@ -154,7 +154,7 @@ async def test_a_pause_at_lane_2s_sweep_keeps_what_lane_1_said_holds_nothing(
     model = second.Paused(
         lambda n, r: r.task_id == "T-07s" and n == 2, lambda lane, page: [result_fact(page), _bad_words(page)[0]]
     )
-    with pytest.raises(AssertionError):  # the job is left paused, which `world` refuses
+    with pytest.raises(AssertionError, match="paused"):  # the job is left paused, which `world` refuses
         async with world(model, [RESULT]):
             pass
     assert model.calls(1, "T-07s") and model.calls(2, "T-07s")
