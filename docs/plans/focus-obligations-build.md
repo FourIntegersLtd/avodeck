@@ -41,17 +41,17 @@ Statuses: not started, running, in review, merged, blocked.
 
 | Package | Branch | Owner | Needs | Status |
 |---|---|---|---|---|
-| P1a page versions and obligation tables | `slice/a-page-versions` | pipeline-owner, foundation-owner for the named files | none | in review (PR #510) |
+| P1a page versions and obligation tables | `slice/a-page-versions` | pipeline-owner, foundation-owner for the named files | none | merged (PR #510, `ca965e34`) |
 | P2a screening measurement | `slice/a-focus-marks` | pipeline-owner | none | merged (PR #504, `21875331`) |
-| P1b version-bound reads | `slice/b-version-reads` | reader-owner | P1a (stacked) | running (cloud session started 2027-01-01) |
-| P1c obligations contract and blind-read gate | `slice/0-obligations-contract` | foundation-owner | P1b | running (cloud session started 2027-01-01) |
+| P1b version-bound reads | `slice/b-version-reads` | reader-owner | P1a (stacked) | in review (PR #512) |
+| P1c obligations contract and blind-read gate | `slice/0-obligations-contract` | foundation-owner | P1b | in review, stacked on P1b |
 | P1d report check behind the flag | `slice/f-obligations-check` | report-owner | P1c | running (started early 2027-01-01 on the parts that need no missing code) |
 | P2b run identity | `slice/a-focus-runs` | pipeline-owner | P1a (stacked) | in review (PR #507, merges after P1a) |
 | P2c per-issue contract and `ai_positive` writer | `slice/a-issue-contract` | pipeline-owner | P1c, P2a, P2b, P4a, P4b | running (started early 2027-01-01 on the parts that need no missing code) |
 | P3a term model | `slice/c-term-model` | setup-owner, foundation-owner for packs | none | merged (PR #505, `fd4f15b0`) |
 | P3b status model and pre-read bands | `slice/0-status-bands` | foundation-owner (contract), reader-owner (screen) | P1d, P3a | running (started early 2027-01-01 on the parts that need no missing code) |
 | P4a request shape and limiter | `slice/0-request-shape` | foundation-owner | none | merged (PR #508, 2027-01-01) |
-| P4b batch sizer | `slice/a-batch-sizer` | pipeline-owner | none | running (cloud session started 2027-01-01) |
+| P4b batch sizer | `slice/a-batch-sizer` | pipeline-owner | none | in review (PR #513) |
 | P5a pack settings | `slice/0-screening-pack` | foundation-owner | none | merged (PR #506) |
 | P5b appendix rows | `slice/f-screening-appendix` | report-owner | P2c, P3b, P5a | running (started early 2027-01-01 on the parts that need no missing code) |
 | P6a remove the old coverage path and flag | `slice/f-remove-coverage` | report-owner, foundation-owner for the flag | P1d, P3b, P5b | running, stacked early on P1d; draft only, main parent merges after the new check is live |
@@ -180,3 +180,4 @@ Your job, from .claude/CLAUDE.md and that plan: dispatch, review, fix small find
 - 2027-01-01, P2a, PR #504, `21875331`. Renumbered to `0183`. Review fixed: `screened_at` was set too early, or never after a restart; the input estimate was counted per ask and not per billed answer; the cost row was written before the paid answer and could wait on a lock without limit; `first_ai_answer_at` was set for an answer that could not be stored. Left for P2c: `core_graded_at` has no writer, and `failure-modes.md` has no row for a failed measurement write. `rate_limited` counts every busy answer, so it is an upper bound on 429s. Also on this branch, `3cb99275`: a P3a test sorted two rows by the same timestamp; it now sorts by topic and is as strict.
 - 2027-01-01, P5a, PR #506, `51a2076a`. Review fixed: a case type that extends another lost its parent's `ai_screening` keys when it stated only one of its own, so `may` pages could stop blocking sign-off; they now merge key by key, as architecture 3.2 says. Nothing left over.
 - 2027-01-01, P4a, PR #508, `32a1bc38`. Review fixed: a two-digit version was read as a known family; `xhigh` was accepted for the 4.6 models; a call not sent lost its reason; a negative token count made room in the limiter. It also corrected `test_pipeline_error_in_flight.py`, a race that failed CI without this PR too: it now takes its snapshot at the first call of any kind after the error and checks the attempt had ended, so it is stricter. Left for P2c: the limiter's caller duties, in its brief. Left for the founder: Sonnet 5 would still be sent temperature 0, which matters only on a move to it; `test_pipeline_split_memory.py` depends on which files share its worker.
+- 2027-01-01, P1a, PR #510, `ca965e34`. Migrations `0180` to `0182` and `9030`. Review fixed: a run's own finish marked its case's ledger out of date, so it now records `reconciled_job_id`; the read policies named `case.view`, which is not a case action, and now name `case.view_content`; a failed reconciliation now empties the ledger and is queued again. One P2a test expected an entry with no words to be `not_read`; it now expects `not_eligible`, as the brief has it, and is as strict. Left for P1c: `9030` with P2b's tables added.

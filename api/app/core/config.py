@@ -262,13 +262,16 @@ def focus_batch_settings(env: Mapping[str, str] | None = None) -> FocusBatchSett
     if margin >= 100:
         raise ConfigError("FOCUS_BATCH_OUTPUT_MARGIN_PERCENT must be under 100")
     input_limit = number("INPUT_TOKENS", defaults.input_limit)
+    entry_ceiling = number("ENTRY_CEILING_TOKENS", defaults.entry_ceiling)
+    if entry_ceiling < input_limit:
+        raise ConfigError("FOCUS_BATCH_ENTRY_CEILING_TOKENS must be at least FOCUS_BATCH_INPUT_TOKENS")
     return FocusBatchSettings(
         output_base_tokens=number("OUTPUT_BASE_TOKENS", defaults.output_base_tokens, 0),
         output_tokens_per_issue=number("OUTPUT_TOKENS_PER_ISSUE", defaults.output_tokens_per_issue),
         output_margin_percent=margin,
         max_entries=number("MAX_ENTRIES", defaults.max_entries),
         input_limit=input_limit,
-        entry_ceiling=number("ENTRY_CEILING_TOKENS", defaults.entry_ceiling, input_limit),
+        entry_ceiling=entry_ceiling,
         group_size=number("ISSUE_GROUP_SIZE", defaults.group_size),
         output_cap=number("OUTPUT_CAP_TOKENS", defaults.output_cap),
     )
