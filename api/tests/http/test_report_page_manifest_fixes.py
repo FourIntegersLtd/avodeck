@@ -177,7 +177,7 @@ async def test_a_check_by_eye_after_the_final_check_sends_the_expert_back_to_it(
 ) -> None:
     own_eyes(admin, checked.case, checked.pages[0], checked.assistant)  # the page changes, the revision does not
     resp = await (await client_for(checked.expert)).post(checked.url("report/sign"), json=SIGN)
-    assert resp.status_code == 409 and code(resp) == "processing_changed", resp.text
+    assert resp.status_code == 409 and code(resp) == "final_check_needed", resp.text
     assert newest(admin, checked.case)["status"] == "draft"
 
 

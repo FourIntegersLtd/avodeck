@@ -276,9 +276,9 @@ async def test_a_failed_page_checked_by_eye_is_not_also_said_to_be_unread(
     reason: str,
     opened_first: bool,
 ) -> None:
-    processed(admin, world)
+    processed(admin, world, failed=(3,))
     admin.execute(
-        "update app.pages set state = 'failed', state_reason = %s, unreadable = %s where id = %s",
+        "update app.pages set state_reason = %s, unreadable = %s where id = %s",
         (reason, reason == "ocr_failed", world.pages[2]),
     )
     reads.rows.discard((world.case, world.pages[2], 3, world.expert))
