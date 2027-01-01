@@ -17,6 +17,7 @@ def generator_module(name: str) -> Any:
         spec = importlib.util.spec_from_file_location(f"eval_{name}", generator / f"{name}.py")
         assert spec and spec.loader
         module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module  # dataclasses look their own module up by name
         spec.loader.exec_module(module)
     finally:
         sys.path.remove(str(generator))
