@@ -321,7 +321,11 @@ async def test_seeing_every_entry_reads_the_page_and_unlocks_its_suggestions(
 
 @pytest.mark.parametrize("picture_sent", [True, False])
 async def test_words_seen_without_their_picture_read_the_page_but_open_no_suggestions(
-    client_for: Any, aconn: psycopg.AsyncConnection, admin: psycopg.Connection, world: dict[str, Any], picture_sent: bool
+    client_for: Any,
+    aconn: psycopg.AsyncConnection,
+    admin: psycopg.Connection,
+    world: dict[str, Any],
+    picture_sent: bool,
 ) -> None:
     """Ninth review 3.3, for a page whose picture is not the backfilled one: suggestions wait for the picture."""
     doc = await add_document(aconn, world["case"])
