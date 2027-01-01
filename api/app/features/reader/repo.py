@@ -17,6 +17,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from app.core.ai import provenance
+from app.core.config import focus_obligations_on
 from app.core.contracts.document_words import (
     Correction,
     apply_corrections,
@@ -30,6 +31,7 @@ from app.core.contracts.document_words import (
 from app.core.contracts.fact_flags import POINTS, RECHECK
 from app.core.contracts.fact_values import open_rows, open_value, seal_value, sealing_ready, value_columns
 from app.core.contracts.pipeline import transcription_purpose
+from app.core.contracts.review_obligations import open_obligations
 from app.core.contracts.set_aside import not_set_aside_sql
 from app.core.crypto import CaseCrypto
 from app.features.reader.search_cache import CaseWords, PageWords
@@ -264,17 +266,32 @@ async def page(conn: AsyncConnection, case_id: uuid.UUID, page_no: int, person_i
 
 async def _read_now(conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID, person_id: uuid.UUID) -> bool:
     """Whether a read of this page (there is one) is of its present picture. One that names no picture is, while the
-    picture is the one the page had when versions began; any read is, of a page with no version."""
+    picture is the one the page had when versions began, unless the named expert still owes that picture a read
+    (`_owed`); any read is, of a page with no version."""
     version = await picture_version(conn, case_id, page_id)
     if version is None:
         return True
     cur = await conn.execute(
-        "select exists (select 1 from app.page_reads where case_id = %s and page_id = %s and person_id = %s"
-        " and (source_version_id = %s or (source_version_id is null and %s)))",
-        (case_id, page_id, person_id, version.id, version.legacy),
+        "select coalesce(bool_or(source_version_id = %s), false), coalesce(bool_or(source_version_id is null), false)"
+        " from app.page_reads where case_id = %s and page_id = %s and person_id = %s",
+        (version.id, case_id, page_id, person_id),
     )
     row = await cur.fetchone()
-    return bool(row and row[0])
+    of_this_picture, names_no_picture = row if row else (False, False)
+    if of_this_picture:
+        return True
+    return names_no_picture and version.legacy and not await _owed(conn, case_id, person_id, version.id)
+
+
+async def _owed(conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID, version_id: uuid.UUID) -> bool:
+    """With `FOCUS_OBLIGATIONS` on: whether this person is the named expert and that picture has an open obligation.
+    A read naming no picture never ends one, so the page must offer "I've read this page" again."""
+    if not focus_obligations_on():
+        return False
+    cur = await conn.execute("select 1 from app.cases where id = %s and named_expert_id = %s", (case_id, person_id))
+    if await cur.fetchone() is None:
+        return False
+    return any(o.source_version_id == version_id for o in await open_obligations(conn, case_id))
 
 
 async def page_facts(
