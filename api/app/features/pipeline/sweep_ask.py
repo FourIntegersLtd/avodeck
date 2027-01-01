@@ -57,6 +57,7 @@ class UnknownCitation:
     kind: str
     word_ids: frozenset[str]  # the cited words the page does have
     record_anchor: str
+    fields: tuple[tuple[str, tuple[str, ...]], ...] = ()  # each field's cited words, known or not
 
 
 @dataclass(frozen=True)
@@ -148,7 +149,8 @@ def _unknown(
         code = "anchor_not_offered"
     else:
         return None
-    return UnknownCitation(code, str(kind), frozenset(w for w in ids if w in words), str(record))
+    fields = tuple((str(f["name"]), tuple(str(w) for w in f["word_ids"])) for f in answer.get("fields", []))
+    return UnknownCitation(code, str(kind), frozenset(w for w in ids if w in words), str(record), fields)
 
 
 def read_answer(

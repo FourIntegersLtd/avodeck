@@ -77,7 +77,21 @@ Checks (each is a configurable threshold with a code default):
 - provenance rejections on the page above `LANE_MAX_REJECTED_SHARE` (default 0.2). The share counts each
   fact the lane offered once if it was refused, lost a field to a refusal or is incomplete,
   over the facts it offered from words that are not crossed out (a fact of crossed-out words only is left
-  out); no single refusal escalates;
+  out); no single refusal escalates. A fact given by both the page answer and the sweep counts once:
+  they are one fact when they cite the same words, or when they share the words of a field that names the
+  fact (a mandatory one; its date only when it has no other) that was refused in neither. They are two when
+  any field that tells facts apart (the naming ones and the pack's `identity_fields`, never another date)
+  cites different words in each, unless the first was refused there and the second is not. Where either is
+  faulted, a shared word such as a unit does not make two values one: one citation must hold the other. So a
+  second value is a second fact, whatever the kind. The sweep's sound facts are counted before its faulted
+  ones, so a faulted reading never replaces a sound one, whatever order the sweep gave them in. A sweep answer with a
+  field that cites a word the page does not have is offered and faulted, and counts beside a fact the page
+  answer already had right. Known limits: a fact named only by its date, told twice with two printings of that
+  date, counts twice; a faulted fact that differs from a sound one only by its date is not counted;
+  where the page answer gave only a name and the sweep gave two values that are both faulted, one of them
+  may go uncounted; a sound second reading that lacks the value, or gives another value where the first was
+  refused, replaces a faulted first reading, which is then not counted; and two overlapping citations that
+  each run past the other count as two facts where either is faulted, which can only send more pages up;
 - coverage below the floor in `coverage.py` (unchanged). For the router, `no_facts` fails
   only when entries cover less than half the countable words or a sweep region is open. A region the
   sweep answered "no fact" counts as closed. So a page with no fact from the main call and every region
