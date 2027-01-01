@@ -2879,13 +2879,13 @@ async def linkable_pages(
 ) -> list[tuple[uuid.UUID, int, bool]]:
     """The pages whose opening entry may have to be linked, as (page, number, whether the page before it in the same
     document holds an entry to continue). Without one, only a page still carrying an older link is listed, so that it
-    gets its own anchor back. In page order, within `first` to `last`."""
+    gets its own anchor back; a quarantined page before it holds none. In page order, within `first` to `last`."""
     cur = await conn.execute(
         "select q.id, q.bundle_page_no, e.held from app.pages p join app.pages q on q.document_id = p.document_id"
         " and q.bundle_page_no = p.bundle_page_no + 1"
-        " cross join lateral (select exists (select 1 from app.facts f where f.page_id = p.id and f.case_id = %(case)s"
-        " and f.entry_anchor is not null and f.status <> 'rejected') as held) e"
-        " where not p.quarantined and not q.quarantined"
+        " cross join lateral (select not p.quarantined and exists (select 1 from app.facts f where f.page_id = p.id"
+        " and f.case_id = %(case)s and f.entry_anchor is not null and f.status <> 'rejected') as held) e"
+        " where not q.quarantined"
         " and q.bundle_page_no between coalesce(%(first)s, 0) and coalesce(%(last)s, 2147483647)"
         " and exists (select 1 from app.facts f where f.page_id = q.id and f.case_id = %(case)s"
         " and f.status = 'suggested' and f.opening_anchor is not null"
