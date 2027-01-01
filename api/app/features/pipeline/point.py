@@ -13,7 +13,7 @@ pure pieces, no database, no model call.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -28,6 +28,8 @@ from app.features.pipeline.lane_types import FieldValue, Occurrence, PageWord, P
 PROMPT_VERSION = "2027-01-01.1"
 ANCHOR_MARK = "> "
 _PLACEHOLDER = re.compile(r"\[([A-Z][A-Z_]*)_\d+\]")  # what `pii.strip` puts in place of an identifier
+# Codes that refuse and drop nothing: the field is kept, or only the role label is left off.
+NOT_REFUSALS = ("field_elsewhere", "role_not_printed")
 
 
 class Rules(Protocol):
@@ -42,11 +44,49 @@ class Rules(Protocol):
 
 
 @dataclass(frozen=True)
+class Offered:
+    """One fact an answer offered, as the router counts it. Crossed-out ones are not in the count."""
+
+    kind: str
+    words: frozenset[str]  # the words of the page it cited
+    key: Mapping[str, frozenset[str]]  # what each field that tells it from its neighbours cited (`key_words`)
+    names: frozenset[str]  # the fields that say what it is (`naming_fields`): sharing their words is being one fact
+    stands: frozenset[str]  # the fields not refused by themselves
+    record: str  # its record anchor
+    sound: bool
+    fact: PointedFact | None = None  # None when refused whole
+
+
+def naming_fields(kind: str, pack: MergedPack, rules: Any) -> frozenset[str]:
+    """The kind's mandatory fields except its date, since many facts share one date; its date when it has no other."""
+    mandatory = frozenset(rules.mandatory_fields.get(kind, ()))
+    return mandatory - {dates.date_field(pack, kind)} or mandatory
+
+
+def key_words(
+    kind: str, fields: Iterable[tuple[str, Iterable[str]]], known: Collection[str], pack: MergedPack, rules: Any
+) -> dict[str, frozenset[str]]:
+    """The known words cited by each field that tells two facts of the kind apart: those that name it and the pack's
+    `identity_fields`, except a date that does not name it (one date is often printed twice)."""
+    names = naming_fields(kind, pack, rules)
+    telling = names | (set(pack.extraction_rules().identity_fields.get(kind, ())) - {dates.date_field(pack, kind)})
+    key: dict[str, frozenset[str]] = {}
+    for name, cited in fields:
+        words = frozenset(str(w) for w in cited if str(w) in known)
+        if name in telling and words:
+            key.setdefault(name, words)
+    return key
+
+
+@dataclass(frozen=True)
 class PointResult:
     facts: tuple[PointedFact, ...]
     refused: int  # facts and fields refused
     struck: int  # facts and fields dropped for a crossed-out word
     codes: tuple[str, ...]  # why: distinct fixed codes, in order of first appearance
+    refused_whole: int = 0  # offered facts refused whole, each once
+    crossed_whole: int = 0  # offered facts of crossed-out words only: refused or dropped, never counted
+    offered: tuple[Offered, ...] = ()  # the others, in the answer's order
 
 
 @cache
@@ -227,6 +267,10 @@ class _Page:
         self.crossed_out += 1
         self.codes[extract.CROSSED_OUT] = None
 
+    def known(self, ids: Sequence[str]) -> frozenset[str]:
+        """The cited words that are on the page, a name placeholder standing for the whole name."""
+        return frozenset(w for i in ids if i in self.words for w in self.runs.get(i, (i,)))
+
     def in_order(self, ids: Sequence[str]) -> tuple[str, ...]:
         return tuple(sorted(set(ids), key=self.order.__getitem__))
 
@@ -368,13 +412,45 @@ def read_page(
     where = {i: o for o in occurrences for i in o.word_ids}
     anchored = {str(f.get("record_anchor")) for f in answer.get("facts") or []}
     facts: list[PointedFact] = []
+    refused_whole = crossed_whole = 0
+    counted: list[Offered] = []
+
+    def cited_by(item: Mapping[str, Any]) -> list[str]:
+        return [str(i) for f in item.get("fields") or [] for i in f.get("word_ids") or []]
+
+    def count(
+        item: Mapping[str, Any], sound: bool, fact: PointedFact | None = None, stands: Collection[str] | None = None
+    ) -> None:
+        """`stands` names the fields not refused; None when no field was judged."""
+        nonlocal crossed_whole
+        cited = cited_by(item)
+        if cited and page.struck.issuperset(cited):
+            crossed_whole += 1
+        else:
+            kind, record = str(item.get("kind")), str(item.get("record_anchor"))
+            known = page.known(cited)
+            by_field = [(str(f.get("name")), f.get("word_ids") or []) for f in item.get("fields") or []]
+            key = key_words(kind, by_field, known, pack, rules)
+            names = naming_fields(kind, pack, rules)
+            held = frozenset(key if stands is None else stands)
+            counted.append(Offered(kind, known, key, names, held, record, sound, fact))
+
+    def lose(item: Mapping[str, Any], stands: Collection[str] | None = None) -> None:
+        nonlocal refused_whole
+        before = len(counted)
+        count(item, False, stands=stands)
+        refused_whole += len(counted) - before
+
     for item in answer.get("facts") or []:
+        before = page.refused
         kind, entry, record = item.get("kind"), item.get("entry_anchor"), item.get("record_anchor")
         if kind not in kinds:
             page.refuse("unknown_kind")
+            lose(item)
             continue
         if record not in offered or entry not in offered:
             page.refuse("anchor_not_offered")
+            lose(item)
             continue
         fields: dict[str, FieldValue] = {}
         named: set[str] = set()
@@ -402,22 +478,31 @@ def read_page(
             ids = page.in_order(cited) or page.unmask([i for i in offered[record].word_ids if i not in page.struck])
             if not ids:
                 page.drop_struck()
+                if page.refused > before:  # a field was refused too: not only crossed out
+                    lose(item, fields)
+                else:
+                    crossed_whole += 1
                 continue
             value = page.value(ids)
         except _Refused as exc:
             page.refuse(exc.code)
+            lose(item, fields)
             continue
-        facts.append(
-            PointedFact(
-                kind=kind,
-                entry_anchor=entry,
-                occurrence_id=record,
-                fields=fields,
-                value=value,
-                word_ids=ids,
-                clinician_role=page.role(item.get("clinician_role")),
-                answer_ids=(answer_id,),
-                incomplete=any(name not in fields for name in rules.mandatory_fields.get(kind, ())),
-            )
+        fact = PointedFact(
+            kind=kind,
+            entry_anchor=entry,
+            occurrence_id=record,
+            fields=fields,
+            value=value,
+            word_ids=ids,
+            clinician_role=page.role(item.get("clinician_role")),
+            answer_ids=(answer_id,),
+            incomplete=any(name not in fields for name in rules.mandatory_fields.get(kind, ())),
+            field_refused=page.refused > before,
         )
-    return PointResult(tuple(facts), page.refused, page.crossed_out, tuple(page.codes))
+        facts.append(fact)
+        count(item, not (fact.field_refused or fact.incomplete), fact, fields)
+    codes = tuple(page.codes)
+    return PointResult(
+        tuple(facts), page.refused, page.crossed_out, codes, refused_whole, crossed_whole, tuple(counted)
+    )
