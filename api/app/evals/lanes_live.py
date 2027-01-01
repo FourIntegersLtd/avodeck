@@ -63,7 +63,7 @@ from app.evals.extraction_live import (
     _scratch_from,
     check_scratch_dsn,
 )
-from app.features.pipeline import lane_report, lanes
+from app.features.pipeline import dates, lane_report, lanes
 
 TASKS = ("T-07b", "T-07s")
 PRICED_ON = "2026-12-10"  # Anthropic's first-party list prices, US dollars per million tokens (prompts up to 100k)
@@ -595,8 +595,14 @@ async def _stored(h: Any, numbers: Sequence[int]) -> dict[str, Any]:
 def _truth(numbers: Sequence[int]) -> dict[str, Any]:
     wanted = set(numbers)
     pack = default_library().combine(*CODES)
+
+    def read_date(text: str) -> str | None:
+        found = dates.find([(f"w{n}", word) for n, word in enumerate(text.split(), start=1)], pack)
+        return found[0].value.isoformat() if len(found) == 1 else None
+
     return {
         "facts": [f for f in _expected("facts.json") if f["page"] in wanted],
+        "read_date": read_date,
         "pages": [{"page": p["page"], "source_key": p["source_type"]} for p in _expected("sources.json")],
         "action_kinds": list(pack.extraction_rules().action_kinds),
         "rules": miss_profile.rules_from_pack(pack),
@@ -653,7 +659,7 @@ async def execute(
          "thresholds": {k: v for k, v in cell.items() if _THRESHOLDS.match(k)}}
     )  # fmt: skip
     try:
-        api_db = Database(scratch.api_dsn, max_size=4)
+        api_db = Database(scratch.api_dsn, max_size=10)
         await api_db.open()
         storage = await local_storage(scratch.auth_env)
         try:
@@ -689,6 +695,7 @@ async def execute(
                         expert=expert,
                         case_id=case_id,
                         ocr_store=store,
+                        pool_max=20,
                         names=case["case_names"],
                         dates_of_birth=[dt.date.fromisoformat(case["dob"])],
                     ) as h:

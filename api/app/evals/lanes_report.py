@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import collections
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from app.core.ai.provenance import atoms, contains_whole
@@ -77,8 +77,13 @@ def _percentile(values: Sequence[float], q: int) -> float:
     return ordered[max(0, math.ceil(q / 100 * len(ordered)) - 1)] if ordered else 0.0
 
 
-def _fields(found: Sequence[Mapping[str, Any]], wanted: Sequence[Mapping[str, Any]]) -> tuple[int, int, int]:
-    """Over matched facts' text fields: (right, filled by the pipeline where the gold has one, in the gold)."""
+def _fields(
+    found: Sequence[Mapping[str, Any]],
+    wanted: Sequence[Mapping[str, Any]],
+    read_date: Callable[[str], str | None],
+) -> tuple[int, int, int]:
+    """Over matched facts' text fields: (right, filled by the pipeline where the gold has one, in the gold).
+    A gold date is matched by the printed words that read as it."""
     right = filled = expected = 0
     for got, want in live_score.match_facts(found, wanted)[0]:
         have = got.get("fields") or {}
@@ -90,7 +95,7 @@ def _fields(found: Sequence[Mapping[str, Any]], wanted: Sequence[Mapping[str, An
             mine = have.get(name)
             if isinstance(mine, str) and mine.strip():
                 filled += 1
-                right += atoms(mine) == atoms(value)
+                right += atoms(mine) == atoms(value) or read_date(mine) == value
     return right, filled, expected
 
 
@@ -124,7 +129,9 @@ def _accuracy(state: Mapping[str, Any], truth: Mapping[str, Any]) -> list[Figure
     actions = [c for k, c in score.by_kind.items() if k in set(truth.get("action_kinds") or ())]
     matched = sum(c.matched for c in actions)
     out.append(figure("recall.clinical_actions", matched, matched + sum(c.missed for c in actions), gate=0.90))
-    right, filled, expected_fields = _fields(found, wanted) if whole else (0, 0, 0)
+    right, filled, expected_fields = (
+        _fields(found, wanted, truth.get("read_date") or (lambda text: None)) if whole else (0, 0, 0)
+    )
     out.append(figure("field_association", right, filled, gate=0.97, of="filled fields the gold also has"))
     out.append(figure("field_recall", right, expected_fields, of="gold fields of matched facts"))
 
