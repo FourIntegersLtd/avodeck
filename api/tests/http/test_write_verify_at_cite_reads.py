@@ -22,6 +22,7 @@ from tests.support.contracts import add_fact
 from tests.support.db import ClientFor
 from tests.support.fact_values import seal_case
 from tests.support.packs import LAUNCH
+from tests.support.page_versions import backfilled
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -43,6 +44,7 @@ def world(seed: Seed, admin: psycopg.Connection) -> World:
 
 
 def read(admin: psycopg.Connection, w: World, page: uuid.UUID, person: uuid.UUID, *, citing: bool) -> None:
+    backfilled(admin, [page])
     admin.execute(
         "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds, counts_for_citing)"
         " values (%s, %s, %s, 20, %s)",

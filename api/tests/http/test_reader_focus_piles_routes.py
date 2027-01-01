@@ -308,6 +308,32 @@ async def test_an_entry_read_adds_no_second_row_to_a_page_already_marked_read(
     assert rows == [("page",)]
 
 
+async def test_an_entry_read_after_a_read_that_named_no_picture_names_the_one_sent(
+    client_for: Any, admin: psycopg.Connection, serve: Any, world: dict[str, Any]
+) -> None:
+    """A read from before 0250 names no picture and satisfies nothing (ninth review 4.1), so reading the page again from
+    its group must be recorded with the picture. Until that picture is sent the old read stands and nothing is added."""
+    client, page = await client_for(world["expert"]), world["pages"][1]
+    version = version_page(admin, world["case"], page)
+    admin.execute("update app.page_source_versions set legacy = true where id = %s", (version,))
+    admin.execute(
+        "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds) values (%s, %s, %s, 5)",
+        (world["case"], page, world["expert"]),
+    )
+    url = f"{base(world)}/entries/{world['entries'][1]}/read"
+    got = await client.post(url, json={"dwell_seconds": 5})
+    assert got.status_code == 200 and got.json()["read"] is True and got.json()["pages_read"] == []
+
+    await serve(world, world["expert"], 1)
+    for added in ([1], []):  # once only
+        got = await client.post(url, json={"dwell_seconds": 5})
+        assert got.status_code == 200 and got.json()["pages_read"] == added
+    rows = admin.execute(
+        "select via, source_version_id from app.page_reads where page_id = %s order by seq", (page,)
+    ).fetchall()
+    assert rows == [("page", None), ("entry", version)]
+
+
 async def test_facts_stay_locked_on_pages_of_entries_not_read(
     client_for: Any, serve: Any, world: dict[str, Any]
 ) -> None:
@@ -484,6 +510,21 @@ async def test_with_the_flag_off_the_small_picture_is_not_an_opening(
     assert admin.execute(
         "select person_id from app.page_pictures_served where page_id = %s", (world["pages"][1],)
     ).fetchall() == [(world["assistant"],)]
+
+
+async def test_a_failed_served_row_sends_no_picture(
+    client_for: Any, admin: psycopg.Connection, serve: Any, world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No receipt, no picture (ninth review 3.1). Until 0250 a note that failed still sent the picture."""
+    await serve(world, world["assistant"], 1)  # the picture is there and can be sent: asserts a 200
+
+    async def broken(*_: Any, **__: Any) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("app.features.reader.repo.record_served", broken)
+    got = await (await client_for(world["expert"])).get(f"{base(world)}/pages/1/image")
+    assert got.status_code == 503 and got.json()["error"]["code"] == "unavailable"
+    assert _served_rows(admin, world["pages"][1]) == (1,)  # the assistant's only
 
 
 def _choose(admin: psycopg.Connection, w: dict[str, Any], enabled: bool | None) -> None:

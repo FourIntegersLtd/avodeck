@@ -13,7 +13,8 @@ reads them here.
 - `sign_off_counts(conn, case_id)`: pages read that were owed, counted by origin, and the numbers only of the pages
   still open (seventh review C.3).
 - `ledger_state(conn, case_id)`: whether the case's obligations can be trusted to be complete. An empty list of open
-  obligations means "nothing to read" only when it is True.
+  obligations means "nothing to read" only when it is True. Ask it before `open_obligations`: asked after, a run that
+  ends in between could vouch for a list read before it.
 """
 
 from __future__ import annotations

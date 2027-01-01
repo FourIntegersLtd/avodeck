@@ -38,6 +38,7 @@ from tests.support.ai import CELL_ENV, cell
 from tests.support.contracts import add_fact, add_question
 from tests.support.files import local_storage
 from tests.support.packs import BOTH, Combo
+from tests.support.page_versions import backfilled
 from tests.support.seed import Seed
 
 __all__ = ["CRYPTO", "Reads", "app_for"]
@@ -118,6 +119,7 @@ async def build(seed: Seed, admin: psycopg.Connection, aconn: AsyncConnection, c
     admin.execute("update app.cases set instructing_party_type = 'lawyer' where id = %s", (case,))
     records = seed.document(case)
     pages = [seed.page(case, records, n) for n in (1, 2, 3)]
+    backfilled(admin, pages)
     facts: list[uuid.UUID] = []
     values = ("review 3/52 if no better", "Ferritin 9 ug/L", "Seen again in clinic")
     for n, page in enumerate(pages, start=1):

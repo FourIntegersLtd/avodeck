@@ -25,6 +25,8 @@ from app.core.auth.step_up import check_step_up
 from app.core.errors import ApiError
 from app.core.http import DbConn
 
+MOST_PAGE_NO = 2**31 - 1  # what `pages.bundle_page_no` can hold: a larger number is no page
+
 
 class PageReadLog(Protocol):
     """Who has read which page. Slice B implements it on `page_reads`; `create_app(page_reads=...)`."""
@@ -49,13 +51,15 @@ class PageReads:
     """`PageReadLog` on slice B's `page_reads`, for code with no app to ask (the worker).
 
     `has_read` is the person's own read, so an assistant who has read a page sees its suggestions. It holds only for a
-    read of the source version behind the page's current words (`app.current_read_page_ids`, 9032): a new picture shuts
+    read of the source version behind the page's current words (`app.current_read_page_ids`, 9033): a new picture shuts
     the page again, new words on the same picture do not.
     `read_page_ids` lists only reads that count for citing (the named expert's), so `citable_facts()`
     never unlocks a fact through anyone else's reading.
     """
 
     async def has_read(self, conn: AsyncConnection, case_id: uuid.UUID, page_no: int, person_id: uuid.UUID) -> bool:
+        if page_no > MOST_PAGE_NO:
+            return False
         cur = await conn.execute(
             "select exists (select 1 from app.current_read_page_ids(%s, %s, %s))", (case_id, person_id, page_no)
         )

@@ -17,7 +17,7 @@ Avodeck is a records-review engine for expert witnesses. A bundle of records goe
 **The non-negotiables** (full wording and tests in the root `AGENTS.md`):
 1. The AI never writes opinion.
 2. Every fact cites OCR word IDs on a numbered page; the server rejects anything else; only facts the expert has verified or edited, on pages the named expert has read, can be cited.
-3. Blind read is enforced by the server (for the named expert and any role in the pack's `blind_read_duties`, facts return 423 until they have read the page).
+3. Blind read is enforced by the server (for the named expert and any role in the pack's `blind_read_duties`, facts return 423 until they have read the page's current picture).
 4. The browser talks only to FastAPI.
 5. Data stays in the home region (UK cell at launch); the UK cell's compute runs on Railway, Amsterdam (ADR 0021). One temporary exception, for synthetic data only: ADR 0036.
 6. No patient text in logs.
@@ -638,7 +638,7 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 | POST | `/cases/{case_id}/entries/{entry_id}/read` | Record every page of the entry's span as read through the existing page read log (one action per entry; each page still gets its own `page_reads` row) | `page.read`; unlocks the facts of those pages (rule 3) |
 | GET | `/cases/{case_id}/focus/spot-check` | The sample drawn from the not-matched pile for the current focus version (drawn once, seeded) | `focus.spot_check` |
 | PATCH | `/cases/{case_id}/focus/spot-check/{item_id}` | Mark an item relevant or not relevant; relevant may add a word, which makes a new focus version and re-scores | `focus.spot_check`; named expert only |
-| GET | `/cases/{case_id}/pages/{page_no}/facts` | Suggested + verified facts with bounding boxes | **423** until the page is read |
+| GET | `/cases/{case_id}/pages/{page_no}/facts` | Suggested + verified facts with bounding boxes | **423** until the asker has read the picture the page's current words came from (10.3) |
 | GET | `/cases/{case_id}/pages/{page_no}/words` | The page's words (`word_id`, text, box as a share of the page; null for typed words), for choosing the words a changed fact cites, and `reading` (the page as one text, the expert's corrections in place) to start a type-out from | **423** until the page is read; `private, no-store` |
 | POST | `/cases/{case_id}/facts/{fact_id}/verify` | `{action: correct|not_right|edit, new_value?, word_ids?, reason?, fields?, event_date?, corrected_words?}` | If-Match; append-only history; edit must be in the cited words (422 `invalid`), with `corrected_words {word_ids, text}` in place of the computer's reading of those words (decision 0018); a "Please check" change needs chosen words (422 `words_needed`); `fields` only the pack kind's fields and types (422 `invalid_fields`) |
 | POST | `/cases/{case_id}/facts/{fact_id}/undo` | Undo a check: the fact goes back to suggested (decision 0042). Undo "not right": it goes back to what it was before (0240) | If-Match; named expert only; a check: 409 once an opinion, citation, point or flag rests on it; "not right": 409 when the system withdrew it |
@@ -1385,6 +1385,7 @@ Section 4 says what is stored; this section says how it behaves: who can do what
   - **Clips in an opinion (slice E).** A clip is placed between the paragraphs of an opinion by a `[[clip:n]]` marker alone on its own line; `n` is the place of the clip in `opinions.clip_refs` (`{clip_id, caption?}`), numbered from 1 in order of first appearance. Each saved version keeps its own `clip_refs` (`opinion_versions.clip_refs`, append-only as before).
   - A save is refused with 409 `clip_markers` (`reason` is `not_alone`, `unknown_marker`, `numbering` or `unused_ref`, with the `marker` of the first problem, and `problems`, every one as `{code, marker}`; S15 says each in plain words) or 409 `clip_unknown` (a clip of another case or no clip; only its place is returned, never an id). Only the named expert writes (rule 9).
   - Lint, the word count and the T-14b draft line skip marker lines; the AI never receives a clip, its picture or its marker (rules 1 and 7). `[[cite:n]]` is unchanged. `latest_opinions` hands slice F `clip_refs` beside `citation_refs`.
+- **Which read opens a page (rule 3, focused review).** A page's facts open to a person when they have read, in this case, the picture its current words were read from (`app.current_read_page_ids`). A new picture shuts it again once its words are read from it; new words on the same picture do not. A read that names no picture version (made before 0250, or from the transcript alone) counts only while the page's picture is the backfilled one. A page with no words read is shut. What the named expert still has to read is `open_obligations`, and it can be trusted to be complete only when `ledger_state` says the case is reconciled.
 
 ### 10.4 Facts and citations
 

@@ -52,6 +52,11 @@ def fill(
         " case when (p.bundle_page_no + k) %% 40 <> 0 then date '2015-01-01' + p.bundle_page_no * 3 + k end"
         " from app.pages p, generate_series(1, %(facts)s) k where p.document_id = %(doc)s",
         "update app.facts set status = 'verified' where case_id = %(case)s and word_ids[1] not in ('w1', 'w10')",
+        "insert into app.page_source_versions (case_id, page_id, source_event, legacy)"
+        " select %(case)s, id, 'zz:1', true from app.pages where document_id = %(doc)s",
+        "insert into app.page_text_versions (case_id, page_id, source_version_id, words_fingerprint, word_count,"
+        " source_event) select case_id, page_id, id, decode(repeat('00', 32), 'hex'), 0, 'zz:1'"
+        " from app.page_source_versions where case_id = %(case)s",
         "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds, counts_for_citing)"
         " select %(case)s, id, %(person)s, 5, true from app.pages where document_id = %(doc)s",
         "insert into app.page_analysis (page_id, bundle_id, availability_evidence)"

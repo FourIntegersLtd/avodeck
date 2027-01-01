@@ -132,14 +132,21 @@ async def version_shown(
     return now.id if now and await was_served(conn, page_id, person_id, now.id) else None
 
 
-async def has_read_version(
-    conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID, person_id: uuid.UUID, version: PictureVersion
+async def has_read_before(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    page_id: uuid.UUID,
+    person_id: uuid.UUID,
+    version: PictureVersion | None,
 ) -> bool:
-    """Whether this person has read this version (a read that names none counts for a backfilled one)."""
+    """Whether an earlier read stands for a page whose present picture (`version`) this person has not been sent: one
+    that names no picture, while the page still has the picture it had when versions began, or has no version."""
+    if version is not None and not version.legacy:
+        return False
     cur = await conn.execute(
         "select exists (select 1 from app.page_reads where case_id = %s and page_id = %s and person_id = %s"
-        " and (source_version_id = %s or (source_version_id is null and %s)))",
-        (case_id, page_id, person_id, version.id, version.legacy),
+        " and source_version_id is null)",
+        (case_id, page_id, person_id),
     )
     row = await cur.fetchone()
     return bool(row and row[0])
@@ -237,7 +244,8 @@ async def list_pages(
 
 
 async def page(conn: AsyncConnection, case_id: uuid.UUID, page_no: int, person_id: uuid.UUID) -> dict[str, Any] | None:
-    """One page the person may see (not set aside), with its details; None when there is none."""
+    """One page the person may see (not set aside), with its details; None when there is none. `read` is of the picture
+    the page has now: after a new one the page is to be read again, or its suggestions would stay shut (rule 3)."""
     cur = await conn.execute(
         f"""select {_PAGE_COLUMNS} {_DETAIL_COLUMNS}, p.image_path, p.duplicate_of_page_id,
                    {CONFIRMED_COPY} as is_confirmed_copy
@@ -246,7 +254,27 @@ async def page(conn: AsyncConnection, case_id: uuid.UUID, page_no: int, person_i
         {"case": case_id, "page_no": page_no, "person": person_id},
     )
     row = await cur.fetchone()
-    return _row(cur, row) if row else None
+    if row is None:
+        return None
+    found = _row(cur, row)
+    if found["read"]:
+        found["read"] = await _read_now(conn, case_id, found["id"], person_id)
+    return found
+
+
+async def _read_now(conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID, person_id: uuid.UUID) -> bool:
+    """Whether a read of this page (there is one) is of its present picture. One that names no picture is, while the
+    picture is the one the page had when versions began; any read is, of a page with no version."""
+    version = await picture_version(conn, case_id, page_id)
+    if version is None:
+        return True
+    cur = await conn.execute(
+        "select exists (select 1 from app.page_reads where case_id = %s and page_id = %s and person_id = %s"
+        " and (source_version_id = %s or (source_version_id is null and %s)))",
+        (case_id, page_id, person_id, version.id, version.legacy),
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])
 
 
 async def page_facts(

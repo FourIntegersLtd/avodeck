@@ -25,6 +25,7 @@ from app.features.reader import repo
 from app.features.reader.log import ReaderPageReadLog
 from tests.support.contracts import add_fact
 from tests.support.db import scope_for
+from tests.support.page_versions import backfilled
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -43,13 +44,14 @@ async def worker_db(worker_dsn: str) -> AsyncIterator[Database]:
 
 
 @pytest.fixture
-def world(seed: Seed) -> dict[str, Any]:
+def world(seed: Seed, admin: psycopg.Connection) -> dict[str, Any]:
     expert, assistant, stranger = seed.person(), seed.person(), seed.person()
     org = seed.org(kind="personal", members={expert: "owner"})
     case = seed.case(org, expert, status="active")
     seed.case_member(case, assistant, "assistant", added_by=expert)
     doc = seed.document(case)
     pages = {n: seed.page(case, doc, n) for n in (1, 2)}
+    backfilled(admin, list(pages.values()))
     return {"case": case, "expert": expert, "assistant": assistant, "stranger": stranger, "pages": pages}
 
 
