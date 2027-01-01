@@ -247,6 +247,17 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
   );
 }
 
+/** The server's codes for what is open (`report/manifest.py`), each with its line. */
+const OPEN_WORDS: Record<string, Parameters<typeof w>[0]> = {
+  processing_incomplete: "check.open.processing_incomplete",
+  failed_page_unchecked: "check.open.failed_page_unchecked",
+  open_conflict: "check.open.open_conflict",
+  open_duplicate: "check.open.open_duplicate",
+  open_incomplete: "check.open.open_incomplete",
+  late_facts_unacknowledged: "check.open.late_facts_unacknowledged",
+  region_undecided: "check.open.region_undecided",
+};
+
 /** What the page manifest says still stops a signature (ADR 0050), each page a way to it. */
 function StillOpen({ caseId, items }: { caseId: string; items: NonNullable<Check["processing"]>["open"] }) {
   return (
@@ -255,7 +266,7 @@ function StillOpen({ caseId, items }: { caseId: string; items: NonNullable<Check
       <ul className="rp-fixes" aria-labelledby="open-title">
         {items.map((item) => (
           <li key={item.code}>
-            <Callout title={<span>{w(`check.open.${item.code}` as Parameters<typeof w>[0])}</span>} icon={<AlertIcon />}>
+            <Callout title={<span>{w(OPEN_WORDS[item.code]!)}</span>} icon={<AlertIcon />}>
               <div className="rp-pages">
                 {item.pages.map((page) => (
                   <Link key={page} className="av-text-link rp-pages__link" to={fixPath({ screen: "S09", item: String(page) }, caseId)!}>{w("check.page", { page })}</Link>
