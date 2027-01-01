@@ -30,6 +30,7 @@ from app.features.understand import services
 from app.features.understand.guidelines import in_force
 from tests.support.db import ClientFor
 from tests.support.packs import BOTH, FIXTURE, LAUNCH, Combo
+from tests.support.page_versions import version_page
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -191,6 +192,7 @@ async def test_each_event_carries_a_server_rank_and_whether_it_is_featured(clien
         (case.id, [looked]),
     )
     # a suggestion on an unread page is hidden, so mark the page read for the suggested fact
+    version_page(case.admin, case.id, case.page(1), legacy=True)
     case.admin.execute(
         "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds) values (%s, %s, %s, 20)",
         (case.id, case.page(1), case.expert),

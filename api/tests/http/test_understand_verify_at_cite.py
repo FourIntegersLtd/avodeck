@@ -13,12 +13,14 @@ import pytest
 
 from tests.http.test_understand_routes_timeline import Case, _plain_lanes, _visit_kind
 from tests.support.db import ClientFor
+from tests.support.page_versions import version_page
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
 
 
 def _read(case: Case, page: int) -> None:
+    version_page(case.admin, case.id, case.page(page), legacy=True)
     case.admin.execute(
         "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds) values (%s, %s, %s, 20)",
         (case.id, case.page(page), case.expert),

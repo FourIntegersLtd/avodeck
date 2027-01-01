@@ -68,6 +68,7 @@ from tests.support.db import ClientFor
 from tests.support.facts_seed import insert_fact
 from tests.support.identity import SENTENCE, leaked, record_identity
 from tests.support.packs import LAUNCH
+from tests.support.page_versions import version_page
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -345,6 +346,7 @@ async def test_suggestions_on_unread_pages_are_hidden_on_every_route_that_shows_
     hidden = entry(b, unread, f"unreadmarker {CANARY}", status="suggested")
     shown = entry(b, read, "readmarker", status="suggested")
     visit = entry(b, unread, "checked entry on the unread page")
+    version_page(b.seed.admin, b.case, read, legacy=True)
     b.seed.admin.execute(
         "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds) values (%s, %s, %s, 20)",
         (b.case, read, b.expert),

@@ -11,6 +11,7 @@ import pytest
 from tests.http.test_understand_routes_timeline import Case, _plain_lanes
 from tests.support.db import ClientFor
 from tests.support.packs import BOTH, Combo
+from tests.support.page_versions import version_page
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -157,6 +158,7 @@ async def test_the_record_s_range_says_when_an_end_rests_on_dates_to_check(clien
     old = case.fact(kind, date(1945, 6, 3), status="suggested")
     case.fact(kind, date(2024, 2, 10))
     case.admin.execute("update app.facts set date_basis = 'please_check' where id = %s", (old,))
+    version_page(case.admin, case.id, case.page(1), legacy=True)
     case.admin.execute(  # a suggestion is only shown once its page is read (rule 3)
         "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds) values (%s, %s, %s, 20)",
         (case.id, case.page(1), case.expert),

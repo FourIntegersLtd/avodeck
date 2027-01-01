@@ -15,6 +15,7 @@ import pytest
 
 from tests.http.test_understand_routes_timeline import Case, _plain_lanes
 from tests.support.db import ClientFor
+from tests.support.page_versions import version_page
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -118,6 +119,7 @@ async def test_links_and_the_consultation_view_say_when_a_date_needs_checking(
     case.link(visit, case.question())
     case.admin.execute("update app.facts set date_basis = 'please_check' where case_id = %s", (case.id,))
     for n in (1, 2):  # a suggestion is only shown once its page is read (rule 3)
+        version_page(case.admin, case.id, case.page(n), legacy=True)
         case.admin.execute(
             "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds) values (%s, %s, %s, 20)",
             (case.id, case.page(n), case.expert),

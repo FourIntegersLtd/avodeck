@@ -8,18 +8,26 @@ from typing import Any
 import psycopg
 
 
-def version_page(admin: psycopg.Connection, case: uuid.UUID, page: uuid.UUID) -> uuid.UUID:
-    """The page's current source version, made as the pipeline would if it has none."""
+def version_page(admin: psycopg.Connection, case: uuid.UUID, page: uuid.UUID, *, legacy: bool = False) -> uuid.UUID:
+    """The page's current source version, made as the pipeline would if it has none, with its words (the gate opens only
+    for a page that has some). `legacy`: made as the backfill would, so a read that names no version opens the page."""
     row = admin.execute(
         "select id from app.page_source_versions where page_id = %s and superseded_at is null", (page,)
     ).fetchone()
     if row is None:
         row = admin.execute(
-            "insert into app.page_source_versions (case_id, page_id, source_event) values (%s, %s, %s)"
+            "insert into app.page_source_versions (case_id, page_id, source_event, legacy) values (%s, %s, %s, %s)"
             " returning id",
-            (case, page, f"zz:{uuid.uuid4()}"),
+            (case, page, f"zz:{uuid.uuid4()}", legacy),
         ).fetchone()
     assert row is not None
+    admin.execute(
+        "insert into app.page_text_versions (case_id, page_id, source_version_id, words_fingerprint, word_count,"
+        " source_event) select v.case_id, v.page_id, v.id, %s, 0, %s from app.page_source_versions v where v.id = %s"
+        " and not exists (select 1 from app.page_text_versions t where t.page_id = v.page_id"
+        " and t.superseded_at is null)",
+        (bytes(32), f"zz:{uuid.uuid4()}", row[0]),
+    )
     return uuid.UUID(str(row[0]))
 
 

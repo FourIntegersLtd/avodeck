@@ -14,6 +14,7 @@ import pytest
 
 from tests.http.test_understand_routes_timeline import Case, _plain_lanes
 from tests.support.db import ClientFor
+from tests.support.page_versions import version_page
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -121,6 +122,7 @@ async def test_suggestions_on_unread_pages_stay_hidden_when_paged(client_for: Cl
     shown = case.fact(kind, date(2024, 1, 1), page=1)
     hidden = case.fact(kind, date(2024, 1, 2), page=2, status="suggested")
     read = case.fact(kind, date(2024, 1, 3), page=3, status="suggested")
+    version_page(case.admin, case.id, case.page(3), legacy=True)
     case.admin.execute(
         "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds) values (%s, %s, %s, 20)",
         (case.id, case.page(3), case.expert),
