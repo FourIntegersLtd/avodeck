@@ -64,6 +64,9 @@ def _consult_fact(d: Doc, c: Consultation, field: str, value: str):
         d.fact("prescription", value, event_date=c.d, clinician=who, planted=planted)
 
 
+MEASUREMENTS = {"Body weight", "Blood pressure"}    # of the "Recent Values", the ones somebody measured
+
+
 # ---------------------------------------------------------------- EMIS style
 class EmisPrint:
     def __init__(self, doc_id: str, kind: str, printed: date, printed_by: str, source_type="gp_record"):
@@ -200,6 +203,9 @@ class EmisPrint:
         self.section("Recent Values")
         self.table([("Date", 28), ("Value", 70), ("Result", 70)],
                    [[emis_date(a), b, c] for a, b, c in rows])
+        for when, finding, value in rows:
+            if finding in MEASUREMENTS:
+                self.doc.fact("examination", value, quote=f"{finding} {value}", event_date=when, finding=finding)
 
     def consultations_heading(self):
         self.section("Consultations")

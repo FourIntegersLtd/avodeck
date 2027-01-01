@@ -17,7 +17,7 @@ jobs:
       - uses: ./.github/actions/api-install
       - run: make eval     # fails if precision < 0.95 or manual-reading share rises > 5 points
 
-  # T-11 links recall@10 with the in-process embedder, then embedder plus reranker (ADR 0029). Needs no
+  # T-11 links recall@10 with the in-process embedder (ADR 0029). Needs no
   # cloud account, only the pinned model files.
   links-recall:
     runs-on: ubuntu-latest

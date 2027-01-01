@@ -2,6 +2,8 @@
 
 Date: 2026-10-31 · Status: accepted · Decided by: the founder (spike 4(a), options "relax to throughput" and "smaller reranker")
 
+**Update 2027-01-01.** The reranker was removed (`core/ai/rerank.py`, its pinned files and `RERANKER`). On the completed answer key it scored recall@10 0.348 against 0.409 for the embedder alone, below the 0.35 floor. The `Reranker` seam in `understand/links.py` stays, with `IdentityReranker`. What follows about the reranker is history.
+
 **Problem.** Page embeddings (T-07c candidates, T-11 links) used a hashing stand-in. A real embedder was needed that keeps rule 5 (no data leaves the cell) and rule 7 (identifiers stripped first). The Railway worker holds no data at rest and has no volumes.
 
 **Decision.**

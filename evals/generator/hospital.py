@@ -6,14 +6,19 @@ meaning, never from a fixed template.
 """
 from __future__ import annotations
 
+import re
 from datetime import date
 
 from reportlab.lib.units import mm
 
-from common import Doc, W, H, uk_date, long_date, fmt_nhs, stamp_received
+from common import Doc, W, H, uk_date, long_date, fmt_nhs, stamp_received, Fact
 from story import PATIENT, PRACTICE
 
 P = PATIENT
+
+
+# A result inside a letter's "Investigations" line: "Hb 109 g/L", "platelets 210", "ECG sinus rhythm".
+INVESTIGATION = re.compile(r"(?:^|, )([A-Za-z]+) (\d[\d.]*(?: [A-Za-z]+/[A-Za-z]+)?|sinus rhythm)(?=,|$)")
 
 
 def _addressee(d: Doc, gp: str, y: float, x: float | None = None, size=10, font="Serif"):
@@ -25,6 +30,12 @@ def _addressee(d: Doc, gp: str, y: float, x: float | None = None, size=10, font=
 
 
 # ------------------------------------------------------------ Trust A
+def _letter_fact(d: Doc, facts, value: str, when: date, **fields):
+    """Every clinic letter holds one `letter` fact; `facts` may already name it."""
+    if not any(f.kind == "letter" for f in facts or []):
+        d.pages[0].facts.append(Fact("letter", value, value, when.isoformat(), fields))
+
+
 def northam_letter(doc_id: str, *, dept: str, author: str, author_role: str, dated: date,
                    dictated: date, typed: date, received: date | None, title: str,
                    paragraphs: list[str], diagnosis: list[str] | None = None,
@@ -79,6 +90,7 @@ def northam_letter(doc_id: str, *, dept: str, author: str, author_role: str, dat
         else:
             d.pages[0].availability.append({"kind": "received", "date": received.isoformat(),
                                             "quote": f"RECEIVED {received.strftime('%d %b %Y').upper()}"})
+    _letter_fact(d, facts, title, dated, department=dept)
     for f in facts or []:
         d.pages[0].facts.append(f)
     for r in refs or []:
@@ -139,6 +151,8 @@ def westvale_clinic_letter(doc_id: str, *, specialty: str, consultant: str, seen
         head("Investigations")
         for ln in investigations:
             d.para(d.ml + 4 * mm, ln, W - d.ml - d.mr - 4 * mm, "Sans", 9.5)
+            for test, value in INVESTIGATION.findall(ln):
+                d.fact("result", value, quote=f"{test} {value}", event_date=seen, test=test)
     head("Clinical summary")
     d.text(d.ml, "Dear Dr Patel,", "Sans", 9.5, lead=14)
     for ptext in summary:
@@ -150,6 +164,7 @@ def westvale_clinic_letter(doc_id: str, *, specialty: str, consultant: str, seen
     d.text(d.ml, consultant, "Sans-B", 9.5)
     d.text(d.ml, f"Consultant, {specialty}", "Sans", 9)
     d.text(d.ml, "Copy: patient (by post)", "Sans", 8)
+    _letter_fact(d, facts, diagnosis[0], seen, specialty=specialty)
     for f in facts or []:
         d.pages[0].facts.append(f)
     for r in refs or []:
@@ -213,6 +228,7 @@ def eastmere_discharge(doc_id: str, *, admitted: date, discharged: date, ward: s
         d.text(d.ml + 2 * mm, name, "Cond", 8.8, advance=False)
         d.text(d.ml + 80 * mm, dose, "Cond", 8.8, advance=False)
         d.text(d.ml + 150 * mm, status, "Cond-B", 8.8)
+        d.fact("prescription", name, event_date=discharged, dose=dose, status=status)
     block("ACTIONS FOR GP", gp_actions or ["None"])
     for f in facts or []:
         d.pages[0].facts.append(f)
@@ -248,6 +264,9 @@ def lab_report(doc_id: str, *, collected: date, reported: date, requester: str, 
     d.y -= 10
     for test, val, unit, rng, flag in lines:
         d.text(d.ml, f"{test:<28}{val:>10}  {unit:<10}{rng:<16}{flag}", "Mono", 8.5)
+        if not any(f.fields.get("test") == test for f in facts or []):
+            d.fact("result", f"{val} {unit}".strip(), quote=f"{test} {val} {unit}".strip(), event_date=reported,
+                   test=test, reference_range=rng, flag=flag)
     if comment:
         d.y -= 6
         d.para(d.ml, f"COMMENT: {comment}", W - d.ml - d.mr, "Mono", 8.5)

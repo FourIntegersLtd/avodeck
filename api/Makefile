@@ -79,10 +79,9 @@ eval: eval-links  ## live models against synthetic bundles (and the in-process l
 bench-focus:    ## the bounded screening benchmark on made-up records (ARGS=--dry-run first; evals/focus-measurement.md)
 	unset DEV_SKIP_MFA; set -a && [ -f .env ] && . ./.env; set +a; poetry run python -m app.evals.run --task focus-benchmark $(ARGS)
 
-# No cloud account needed: the in-process embedder, then embedder plus reranker, each against the recall floor.
+# No cloud account needed: the in-process embedder against the recall floor.
 eval-links:     ## T-11 links recall@10 with the in-process models (MODELS_DIR; scripts/fetch_models.py)
 	EMBEDDER=onnx poetry run python -m app.evals.run --task links
-	EMBEDDER=onnx RERANKER=onnx poetry run python -m app.evals.run --task links
 
 eval-focus:     ## focused review searches over the planted bundles; offline and free, counts and row ids only
 	poetry run python -m app.evals.focus_routes

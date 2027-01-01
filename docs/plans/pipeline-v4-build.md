@@ -164,12 +164,14 @@ The run was stopped part way, so it does not settle B9's gates. **The lanes stay
 
 **After tuning from the saved answers, with no new calls.** One row read twice by two lanes is now one record when the faulted reading adds nothing. The first version removed 97 extra facts but lost 14 true ones (13 tasks, 1 prescription), so it was made stricter: when in doubt both readings stay. Recall is unchanged at 467 of 699, precision is 0.390, and field association is 0.970, which only just meets its gate. Most of the 250 repeated rows therefore remain, in view.
 
-**Before any second paid run**, which needs a new yes from the founder:
+**Before any further paid run**, which needs a new yes from the founder:
 
-1. Complete the generator's expected facts, and regenerate the expected files and recorded answers.
-2. Settle one definition each for task, consultation, examination and letter, in the packs and the expected file.
+1. Done: the expected facts are complete (5,893, from 4,272), and the expected files and recorded answers were regenerated from them. A GP has not reviewed the key yet.
+2. Done in the key: one definition each for task, consultation, examination, letter and result is in `evals/README.md`. The packs' prompts are unchanged.
 3. Settle the source types that are confused, mainly letter and hospital.
 4. Pass the free rehearsal. On recorded answers it still misses field association (0.953) and sweep recall (0.249).
+
+The founder approved one paid comparison on 1 January 2027: the old pipeline and v4 on the same 150 pages. Items 3 and 4 were still open when it was approved. It ran once that day; the result is in `docs/spikes/pipeline-v4-comparison.md`. v4 did not win, so both switches stay off.
 
 ## Before and after the merge to main
 
@@ -186,7 +188,7 @@ From the rehearsal (`pipeline-v4-briefs/migration-rehearsal.md`). Merging to `ma
 
 **The weekly acceptance job fails, and did before this merge.** Run by hand on `main` before #511 (run 53151336331) and after it (run 53149936602), the 900-page test fails the same two checks with the same figures. It last passed on 21 December.
 
-- Recall: 3,499 of 4,272 facts are found; the test needs 90%. The miss profile puts 692 of the 773 misses down to the recordings, which cite the first printing for every repeat, so storing keeps one. Fix the recordings (`evals/generator/recordings.py`) with the answer key.
+- Recall: 3,499 of 4,272 facts are found; the test needs 90%. The miss profile puts 692 of the 773 misses down to the recordings, which cite the first printing for every repeat, so storing keeps one. Fixed with the answer key: recorded recall is now 94%.
 - Dates: one fact on page 57 has a date and is marked `please_check`. The test says that mark never has a date; `dates.py` now keeps an impossible date with it. ADR 0017 and the test need to agree with the code, or the code with them.
 
 The lanes evaluation in the same job passes.

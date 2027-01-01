@@ -35,7 +35,7 @@ COPY api/pyproject.toml api/poetry.lock ./
 RUN poetry install --only main --no-root
 
 # ---- Stage 2: the in-process models (throwaway) ---------------------------
-# The embedder and reranker files, pinned by revision and checked by SHA-256 (api/models.lock.json,
+# The embedder files, pinned by revision and checked by SHA-256 (api/models.lock.json,
 # ADR 0029). Railway has no volumes and the worker never downloads at run time.
 FROM python:3.12-slim AS models
 
