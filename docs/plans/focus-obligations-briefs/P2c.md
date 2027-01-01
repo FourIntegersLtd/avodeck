@@ -18,6 +18,7 @@ The screening answers every confirmed issue for every entry, and each `clear` be
 - Which grades require a read comes from the pack (`ai_screening.requires_read`, default `[clear]`). If P5a has not merged, keep the default in one place and say so in the PR.
 - The writer, not a reader, decides staleness: an answer about words that have changed writes no result and no obligation.
 - Nothing here is shown to anyone. The screens are P3b.
+- P2a (merged) left two things for you. `focus_job_marks.core_graded_at` has a column and no writer: write it when every core entry of the run has a final grade or failure, by the same rule as `screened_at`. `docs/spec/failure-modes.md` has no row for a measurement write that fails: the job carries on and logs the error class only; add the row and name its test.
 
 ## Files you may change
 - `api/app/features/pipeline/{focus_read,focus_read_repo,focus_read_job,focus_runs,schemas}.py`, the sizer only to call it, and the task's prompt

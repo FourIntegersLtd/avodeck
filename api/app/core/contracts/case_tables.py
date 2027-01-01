@@ -123,6 +123,12 @@ CASE_TABLES: frozenset[str] = frozenset(
         "ai_request_slots",
         "focus_settings",
         "focus_case_choices",
+        "page_review_obligation_transfers",
+        "page_review_dispositions",
+        "page_review_obligations",
+        "page_text_versions",
+        "page_source_versions",
+        "case_review_ledgers",
     }
 )
 
@@ -256,6 +262,14 @@ PURGE_ORDER: tuple[str, ...] = (
     "document_parts",
     "document_scans",
     "exhibits",
+    # Focused review's page versions and obligations (9030): foreign keys are restrict, so each row goes before the
+    # one it points at (an obligation names its versions).
+    "page_review_obligation_transfers",
+    "page_review_dispositions",
+    "page_review_obligations",
+    "page_text_versions",
+    "page_source_versions",
+    "case_review_ledgers",
     "pages",
     "focus_versions",  # decision 0039: a term references its issue, so terms go before issues
     "focus_terms",

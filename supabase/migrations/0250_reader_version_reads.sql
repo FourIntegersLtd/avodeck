@@ -4,9 +4,10 @@
 -- * `page_reads.source_version_id`: the page's source version the person was sent. Null on reads written before, and on
 --   a read of a page whose current picture this person was never sent (the transcript). The hash covers it only when it
 --   is set, so every earlier row hashes as it did. Its key is (version, page), not (version, page, case): cases that
---   share a bundle share its pages, and a page's versions are held by one of them (0168).
+--   share a bundle share its pages, and a page's versions are held by one of them (0180).
 -- * `page_pictures_served` is rebuilt as the receipt: one row for each person and version of a page. `case_id` is the
---   case that holds the version. Only the API writes it, and nobody changes it.
+--   case that holds the version. Only the API writes it, and nobody changes it. It goes with its page or version
+--   (cascade), so deleting a case needs nothing more for it.
 -- * `app.page_source_version_for(case, page, version)`: the page's version (the current one when `version` is null)
 --   for a person who may read the case's content, also when another case on the bundle holds the versions.
 -- * Earlier receipts named no version. One is carried to the page's backfilled version only when the picture sent must
@@ -38,7 +39,7 @@ alter table app.page_pictures_served rename to page_pictures_served_0233;
 alter table app.page_pictures_served_0233 rename constraint page_pictures_served_pkey to page_pictures_served_0233_pkey;
 
 create table app.page_pictures_served (
-  page_id uuid not null references app.pages (id) on delete restrict,
+  page_id uuid not null references app.pages (id) on delete cascade,
   case_id uuid not null,
   person_id uuid not null references app.people (id),
   source_version_id uuid not null,
@@ -46,7 +47,7 @@ create table app.page_pictures_served (
   created_at timestamptz not null default now(),
   primary key (page_id, person_id, source_version_id),
   foreign key (source_version_id, page_id, case_id)
-    references app.page_source_versions (id, page_id, case_id) on delete restrict
+    references app.page_source_versions (id, page_id, case_id) on delete cascade
 );
 
 insert into app.page_pictures_served (page_id, case_id, person_id, source_version_id, first_served_at, created_at)
