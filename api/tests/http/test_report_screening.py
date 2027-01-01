@@ -339,8 +339,8 @@ async def test_a_page_quarantined_before_it_was_read_is_said_to_be_removed_not_r
 async def test_a_copy_that_owes_again_is_not_said_to_have_moved(
     client_for: ClientFor, worker_db: Database, screen: Screen, admin: psycopg.Connection
 ) -> None:
-    given = screen.owe(1, "core", "period")
-    kept = screen.owe(3, "core", "period")
+    given = screen.owe(3, "core", "period")
+    kept = screen.owe(2, "core", "period")
     admin.execute(
         "insert into app.page_review_obligation_transfers (case_id, from_obligation_id, to_obligation_id, kind)"
         " values (%s, %s, %s, 'transferred_to_duplicate')",
@@ -350,16 +350,16 @@ async def test_a_copy_that_owes_again_is_not_said_to_have_moved(
         "insert into app.page_review_dispositions (obligation_id, case_id, kind) values (%s, %s, 'transferred')",
         (given, screen.w.case),
     )
-    set_quarantine(admin, screen.page(3))
+    set_quarantine(admin, screen.page(2))
     today = long_date(screen.pack.language, screen.pack.date_order, dt.datetime.now(ZoneInfo(screen.pack.timezone)))
-    removed = f"Page 3: closed on {today} because the page was removed."
+    removed = f"Page 2: closed on {today} because the page was removed."
 
-    assert rows_of(await lines(client_for, worker_db, screen.w)) == ["Page 1: I have not read it yet.", removed]
+    assert rows_of(await lines(client_for, worker_db, screen.w)) == [removed, "Page 3: I have not read it yet."]
 
-    at = screen.read(1)
+    at = screen.read(3)
     assert rows_of(await lines(client_for, worker_db, screen.w)) == [
-        f"Page 1: it is dated in the period I had to read in full. Read on {at}.",
         removed,
+        f"Page 3: it is dated in the period I had to read in full. Read on {at}.",
     ]
 
 
