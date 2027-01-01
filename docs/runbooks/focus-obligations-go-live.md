@@ -6,13 +6,13 @@ Run the SQL in the cell's database as its owner (the Supabase SQL editor). Each 
 
 ## Do not start until
 
-1. #521 (`sync/main-into-focus`) is merged into `build/focus-obligations`. It brings in `main` with pipeline v4, which has been live since 1 January 2027, and settles the conflicts between the two.
+1. #521 (`sync/main-into-focus`) is merged into `build/focus-obligations`. It holds every package but P6a and P8, and `main` with pipeline v4.
 2. CI is green on that merge, and the rehearsal has passed on it:
    ```
    NEW_REF=origin/build/focus-obligations scripts/rehearse_focus_upgrade.sh
    ```
    Expect `nothing lost, nothing changed` and a last line starting `== done`. Needs Docker, the Supabase CLI, `psql` and Poetry. `SKIP_TESTS=1` leaves out the four test-suite runs.
-3. For step 6 only: P1e (`slice/b-read-after-upgrade`) is live. It gives back the button to read a page again, and reconciles cases on hold.
+3. P1e is in #521. It gives back the button to read a page again, and reconciles cases on hold (`reconcile_review`).
 
 ## Why this order
 
@@ -60,13 +60,14 @@ Time each migration ran, so the longest it held its locks, on a local database w
 | 0250 | 1.1 to 1.7 s | Everything that touches `page_reads`, `pages` or `people`: reading, and most requests |
 | 0182 | 0.02 to 0.04 s | The AI read of entries (`focus_ai_reads`); writes to `cases` |
 | 0185 | 0.01 s | The AI read of entries (one run) |
+| 0186 | not timed: one row and one function | Nothing |
 | 0386 | 0.01 s | Search words (`focus_terms`) |
 | 0181, 0183, 0184 | 0.02 to 0.03 s each | Writes to `cases`, `pages`, `people`, `jobs`, `focus_versions` |
 | 9030, 9032, 9033 | under 0.01 s each | Nothing |
 
 The live database is a different size and machine, so expect the same order, not the same numbers.
 
-0180, 0181, 0182, 0184, 0185 and 0250 give up after waiting 3 s for a lock; run the workflow again, and it carries on from the one that stopped. **0183 and 0386 have no such limit**: if the run has not ended after 3 minutes, cancel it (`gh run cancel <id>`), wait for running jobs to end and run it again.
+0180, 0181, 0182, 0184, 0185, 0186 and 0250 give up after waiting 3 s for a lock; run the workflow again, and it carries on from the one that stopped. **0183 and 0386 have no such limit**: if the run has not ended after 3 minutes, cancel it (`gh run cancel <id>`), wait for running jobs to end and run it again.
 
 **Way back:** leave the tables. The old code works with them, except for the two focused-review faults in the table above, so do not stay here long. **0250 cannot be undone once one page has been read with the new code**: its down file refuses, because the read log is append-only.
 
@@ -94,7 +95,8 @@ with states as (
   select c.id, c.on_hold, l.case_id is null as no_row,
          exists (select 1 from app.jobs j where j.case_id = c.id and j.status in ('queued', 'running', 'paused')
                   and j.kind in ('process_bundle', 'process_pages', 'reprocess_case', 'retry_unread_pages',
-                                 'extract_entries', 'score_focus', 'compare_copies')) as work_left,
+                                 'extract_entries', 'score_focus', 'compare_copies',
+                                 'reconcile_review')) as work_left,
          l.reconciled_at is not null and l.pages_reconciled = l.pages_total
            and not exists (select 1 from app.jobs j where j.case_id = c.id and j.id is distinct from l.reconciled_job_id
                             and j.finished_at > l.reconciled_at
@@ -127,7 +129,8 @@ select c.id, count(*), 0, 0
  where c.status <> 'deleted'
    and not exists (select 1 from app.jobs j where j.case_id = c.id and j.status in ('queued', 'running', 'paused')
                     and j.kind in ('process_bundle', 'process_pages', 'reprocess_case', 'retry_unread_pages',
-                                   'extract_entries', 'score_focus', 'compare_copies'))
+                                   'extract_entries', 'score_focus', 'compare_copies',
+                                   'reconcile_review'))
  group by c.id, l.case_id, l.initialised_at
 having l.initialised_at is null
     or bool_or(not exists (select 1 from app.page_source_versions v
@@ -140,7 +143,7 @@ on conflict (case_id) do update
 
 Then count again, and repeat until the repair says `INSERT 0 0`. What may be left:
 
-- `waiting_on_hold`: without P1e the job waits until the hold ends, and until then the suggestions on that case's read pages are shut under the new API.
+- `waiting_on_hold`: falls to 0 like the others; a case on hold is reconciled by its own job, `reconcile_review`.
 - `waiting_other`: processing never finished (press "Try again" on the case), or focused review is on and the expert has not set the period to read in full.
 - `no_ledger_row` must be 0. A case with no pages has no row and is not counted; it gets one when its bundle is processed.
 

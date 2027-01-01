@@ -36,6 +36,10 @@ DB_ROLES = {
 WEB_TEST_RE = re.compile(r"\.(test|spec)\.tsx?$")
 # Feat commits already on main whose check fails for a reason fixed later; pushed history is not rewritten.
 EXCUSED = {
+    "c2c9fd5e9a87439c6b0b0cc83cb9ff807457419d": "slice/f-obligations-check (#518): built before the read column (#512) and the open-obligations query (#515) its tests need, so the check could only answer not_run; ce380ac3 finished it once they were in, with every assertion unchanged, history kept (no force push)",
+    "7289e27a9cfb4911cac21023507ba452e8797dd5": "slice/f-screening-appendix (#519): its tests record a read with page_reads.source_version_id, which #512 adds and which was merged in later; they pass on the branch head, history kept (no force push)",
+    "a9b259f5f6707716c4de76371ed9575bf610b96c": "slice/f-screening-appendix (#519): its tests record a read with page_reads.source_version_id, which #512 adds and which was merged in later; they pass on the branch head, history kept (no force push)",
+    "7dab8d5894a991ab1d8af616e489ea53d2fee3bb": "slice/f-screening-appendix (#519): its tests record a read with page_reads.source_version_id, which #512 adds and which was merged in later; they pass on the branch head, history kept (no force push)",
     "c64a1f99646c0bbf6f17e7333d0496483162af4b": "slice/0-lane-run (#498): its test expected a recall figure for clinical actions, which the 18-page subset holds none of, so no code could give it; 15f76d0e dropped that expectation, history kept (no force push)",
     "5d9d2fd2a9dee57342bd9f6e06080ad6b9a3a844": "slice/0-miss-profile (#485): the command that runs the profile was committed after the test commit it names was already green (c4f949d5 made it pass), so it had no failing test of its own; 1242a7ee then added the recorded run's tests, history kept (no force push)",
     "1271ec21ccc81c50d290d3f471e10825f7b68f12": "slice/a-lane-router (#487): one seeded test set a daily token limit too low for the 50 admissions it asserts, so no code could pass it; f3bccc03 raises the limit only, with every assertion unchanged, history kept (no force push)",

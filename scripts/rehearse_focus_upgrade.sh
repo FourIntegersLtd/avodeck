@@ -208,14 +208,14 @@ ledgers() {
     select n.name, c.status, c.on_hold, l.case_id is not null as row, l.reconciled_at is not null as reconciled,
            l.pages_total, l.pages_versioned, l.pages_reconciled,
            (select string_agg(j.status || coalesce(' ' || j.error_code, ''), ',') from app.jobs j
-             where j.case_id = c.id and j.kind = 'compare_copies') as jobs,
+             where j.case_id = c.id and j.kind in ('compare_copies', 'reconcile_review')) as jobs,
            (select count(*) from app.page_review_obligations o where o.case_id = c.id and not exists
              (select 1 from app.page_review_dispositions d where d.obligation_id = o.id)) as obligations
       from names n join app.cases c on c.id = n.id left join app.case_review_ledgers l on l.case_id = c.id
      order by n.name"
 }
 pending_jobs() {
-  sql -At -c "select count(*) from app.jobs where kind = 'compare_copies' and status in ('queued', 'running')
+  sql -At -c "select count(*) from app.jobs where kind in ('compare_copies', 'reconcile_review') and status in ('queued', 'running')
     and error_code is distinct from 'case_on_hold'"
 }
 # worker <old|new> <seconds to keep running after the queue is empty>
@@ -233,7 +233,7 @@ waiting
 say "then the NEW worker runs its housekeeping"
 worker new 5
 waiting
-echo "compare_copies jobs: $(sql -At -c "select count(*) from app.jobs where kind = 'compare_copies'")"
+echo "reconciliation jobs: $(sql -At -c "select count(*) from app.jobs where kind in ('compare_copies', 'reconcile_review')")"
 say "the runbook's repair: cases an old worker took or finished in the gap, then the new worker"
 runbook_sql repair | psql "$DB_URL" -v ON_ERROR_STOP=1 -At
 worker new 5
