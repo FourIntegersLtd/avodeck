@@ -38,12 +38,12 @@ Statuses: not started, running, in review, merged, blocked.
 | P1c merge, never replace | `slice/a-merge-rules` | pipeline-owner | P1e's slot names | merged into build/pipeline-v4 (PR 486) |
 | P1d lane router | `slice/a-lane-router` | pipeline-owner, foundation-owner for config | P1e's slot names | merged into build/pipeline-v4 (PR 487) |
 | P1g lane calls in the AI kit | `slice/0-lane-calls` | foundation-owner | P1d | merged into build/pipeline-v4 (PR 492) |
-| P1f wiring | `slice/a-lane-wiring` | pipeline-owner, foundation-owner for named files | P1a to P1e, P2s | #495 reviewed ready; stopped for the founder on one test |
-| P1f router share | `slice/a-router-share` | pipeline-owner | P1f | #500 open, seventh round in review; three tests wait for the founder |
-| P1h the paid run's command | `slice/0-lane-run` | foundation-owner | P1f, P1g | #498 open, third round of fixes running (P1h-fixes-3.md) |
+| P1f wiring | `slice/a-lane-wiring` | pipeline-owner, foundation-owner for named files | P1a to P1e, P2s | merged into build/pipeline-v4 (PR 495) |
+| P1f router share | `slice/a-router-share` | pipeline-owner | P1f | merged into build/pipeline-v4 (PR 500) |
+| P1h the paid run's command | `slice/0-lane-run` | foundation-owner | P1f, P1g | merged into build/pipeline-v4 (PR 498) |
 | P2s storage and page-state contract | `slice/a-page-state-contract` | pipeline-owner, foundation-owner for named files | none | merged into build/pipeline-v4 (PR 493) |
 | P2a one pass from scan to page files | `slice/a-streaming` | pipeline-owner, foundation-owner for named files | P2s | Merged (#494) |
-| P2e pages read and extracted as they arrive | `slice/a-page-events` | pipeline-owner | P1f, P2a | first round of fixes running (P2e-fixes-1.md) |
+| P2e pages read and extracted as they arrive | `slice/a-page-events` | pipeline-owner | P1f, P2a | merged into build/pipeline-v4 (PR 501) |
 | P2b reader states | `slice/b-page-states` | reader-owner | P2s | **Merged**, #497 |
 | P2c report manifest | `slice/f-page-manifest` | report-owner | P2s, and step 1 of P2b | Merged (#496) |
 | P2c-supplementary the same gate for supplementary reports | `slice/g-supplementary-gate` | after-serving-owner | P2c | #499 merged 1 Jan 2027 |
@@ -145,11 +145,12 @@ From the rehearsal (`pipeline-v4-briefs/migration-rehearsal.md`). Merging to `ma
 - **Before `PIPELINE_PROGRESSIVE_READY` is switched on:** repeat 0173's update in a later migration. Pages the old code processed after 0173 have stale states.
 - After any down run: `supabase migration repair --status reverted <versions>`.
 
-## Stopped for the founder
+## Tests corrected with the founder's approval
 
-- **P1f, one test.** `test_facts_of_words_read_again_meanwhile_are_not_stored` (`api/tests/repository/test_pipeline_lane_sixth.py`) looks wrong. To imitate a new reading it damages the stored text, and the next job cannot open it, so no code can pass. It needs a set-up that seals new words properly; its assertions stand. The fix it covers is written. Everything stacked on P1f (router share, P1h, P2e, the paid run) can be finished and reviewed, and merges once this is decided.
+Approved 1 January 2027, with leave to correct wrongly built tests from then on and report them.
 
-- **Router share, three tests.** In `api/tests/unit/test_pipeline_lane_router_fifth_unit.py`: both cases of `test_a_faulted_second_value_is_counted_when_the_value_is_not_mandatory`, and `test_a_value_a_merged_fact_added_still_tells_the_next_one_apart`. On their made-up pages the sweep's answer is not asked for, or is filed under the wrong region, so a fact never reaches the count. They fail and are unchanged. `..._sixth_unit.py` holds the same cases built correctly, and they pass. The three need removing or their pages correcting.
+- **P1f.** `test_facts_of_words_read_again_meanwhile_are_not_stored` damaged the stored text to imitate a new reading. It now seals new words properly (946c9da6). Its assertions are unchanged.
+- **Router share.** Three tests in `test_pipeline_lane_router_fifth_unit.py` were removed (39f13893): on their pages the sweep's answer was never asked for. The sixth file holds the same cases built correctly. One input shape, two values without a unit between them, is no longer used.
 
 ## Merge log
 
@@ -173,3 +174,9 @@ Into `build/pipeline-v4`, in order. Every finding listed was fixed before the me
 | 494 | P2a one pass from scan to page files | Three rounds: pages of an infected file could stay visible, memory charged wrongly, altered files redrawn over stored pages, verdict and numbering locking in opposite orders. Files too big for the memory limit now use private scratch files on the worker, removed after use. One test still fails until P1f merges (the list of model tasks lacks `T-07s`). 0172's unique index fails if `app.pages` already holds duplicates |
 | 496 | P2c page manifest and the signing gate | 19: a case never processed this way was gated, a cited fact on a failed page was not open, a change between the final check and the seal could be signed, a failed page checked by eye was still called unread, a half-broken signature left a signed file. Left: a page change can still commit between the last rebuild and the signing commit |
 | 502 | Isolation harness | 1: id fields with no foreign value were skipped silently; they now fail unless listed, and two more carry a real value. T01 still fails here and is fixed on #495 |
+| 499 | P2c the signing gate for supplementary reports | Merged 1 Jan 2027. Left: neither screen can take a citation out of a saved change or answer, and a page can still be set aside mid-signature because four older functions do not take the revision lock |
+| 495 | P1f wiring | Seven rounds. One wrongly built test corrected, see above |
+| 500 | P1f router share | Three wrongly built tests removed, see above. Known limits are in ADR 0049 |
+| 498 | P1h the paid run's command | Three rounds. Left: prompts over 100,000 tokens cost five times as much on Haiku 5.5 and are not priced |
+| 501 | P2e page events | Lost pages were marked before the revision lock was taken (fixed; the lock has no test of its own). Untested: a lost page with the flag off. Measure 4,000 pages end to end before switching on |
+| none | Accuracy run's order | Found only with #498 and #501 together: pages were extracted as they arrived, so which pages shared a request changed from run to run. The run now extracts once every page is read. Its speed is therefore not progressive mode's speed |
