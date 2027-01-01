@@ -173,3 +173,84 @@ def test_the_committed_report_is_what_the_target_writes(tmp_path: Path) -> None:
     fresh = tmp_path / "report.md"
     assert focus_spot_check.main(["--out", str(fresh)]) == 0
     assert (REPO / "evals" / "focus-spot-check.md").read_bytes() == fresh.read_bytes()
+
+
+# Answers through the product's own checks -------------------------------------------------------------------
+
+
+def _none(label: str) -> dict[str, Any]:
+    return {"entry": label, "issue_results": [{"issue": "i1", "grade": "none"}]}
+
+
+def _linked(bundle: Bundle, label: str, row: int, grade: str, last: int = 2) -> dict[str, Any]:
+    """`row`: the row's place in the bundle, from 1, which is the page of its word ids."""
+    reason = bundle.pack.focus_raise_reasons()[0].key
+    spans = [{"from": f"p{row}w1", "to": f"p{row}w{last}"}]
+    return {"entry": label, "issue_results": [{"issue": "i1", "grade": grade, "reason": reason, "spans": spans}]}
+
+
+def recorded(bundle: Bundle, *batches: tuple[list[str], list[dict[str, Any]]]) -> None:
+    answers_file(
+        bundle,
+        hand_made=True,
+        prompt_version=focus_spot_check.prompt_version(),
+        batches=[{"rows": rows, "answer": {"results": results}} for rows, results in batches],
+    )
+
+
+def test_stored_answers_are_graded_by_the_products_checks(tmp_path: Path) -> None:
+    bundle = made_up(tmp_path)
+    recorded(
+        bundle,
+        (
+            ["zzs-p01", "zzs-p02", "zzs-n001", "zzs-n002"],
+            [
+                _linked(bundle, "e1", 1, "clear"),
+                _linked(bundle, "e2", 2, "may"),
+                {"entry": "e3", "issue_results": [{"issue": "i1", "grade": "cannot_assess"}]},
+                _none("e4"),
+            ],
+        ),
+    )
+    found = focus_spot_check.spot(bundle)
+    assert (found.reason, found.source) == ("", focus_spot_check.HAND_MADE)
+    assert found.ids == {
+        "clear": ("zzs-p01",),
+        "may": ("zzs-p02",),
+        "none": ("zzs-n002",),
+        "cannot_assess": ("zzs-n001",),
+        "not returned": ("zzs-p03", "zzs-n003"),
+        "failed": (),
+    }
+
+
+def test_an_answer_that_fails_the_checks_is_failed_and_never_none(tmp_path: Path) -> None:
+    bundle = made_up(tmp_path)
+    borrowed = _linked(bundle, "e1", 2, "clear")  # words of another row
+    unknown = {"entry": "e2", "issue_results": [{"issue": "i2", "grade": "none"}]}
+    recorded(
+        bundle,
+        (["zzs-p01", "zzs-p02", "zzs-n002"], [borrowed, unknown, _none("e3")]),
+        (["zzs-p03", "zzs-n001"], [_none("e1")]),  # an entry left out: the whole answer is broken
+    )
+    ids = focus_spot_check.spot(bundle).ids
+    assert ids["failed"] == ("zzs-p01", "zzs-p02", "zzs-p03", "zzs-n001")
+    assert ids["none"] == ("zzs-n002",)
+
+
+def test_a_retry_may_mend_a_failure_and_changes_no_stored_grade(tmp_path: Path) -> None:
+    bundle = made_up(tmp_path)
+    recorded(
+        bundle,
+        (["zzs-p01", "zzs-p02"], [_linked(bundle, "e1", 1, "clear"), {"entry": "e2", "issue_results": []}]),
+        (["zzs-p02"], [_linked(bundle, "e1", 2, "may")]),
+        (["zzs-p01"], [_none("e1")]),
+    )
+    ids = focus_spot_check.spot(bundle).ids
+    assert (ids["clear"], ids["may"], ids["failed"]) == (("zzs-p01",), ("zzs-p02",), ())
+
+
+def test_answers_from_a_model_are_named_as_its_own(tmp_path: Path) -> None:
+    bundle = made_up(tmp_path)
+    answers_file(bundle, model_id="zz-model", prompt_version=focus_spot_check.prompt_version(), batches=[])
+    assert focus_spot_check.spot(bundle).source == "recorded answers of the model zz-model"
