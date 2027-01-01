@@ -102,8 +102,9 @@ class Model(lanes_world.Model):
             return lanes_world.response({"pages": legacy})
         return await super().invoke(request)
 
-    def asked(self, tag: str) -> int:
-        return sum(tag in r.text for r in self.requests if r.task_id == "T-07b")
+    def asked(self, page_no: int) -> int:
+        """Calls that asked about the page (its words also head the next page's prompt, so words will not do)."""
+        return sum(f"=== PAGE {page_no} ===" in r.text for r in self.requests if r.task_id == "T-07b")
 
 
 def _legacy(page: Any, source: str) -> dict[str, Any]:
@@ -269,7 +270,7 @@ async def test_a_copy_makes_no_model_call_and_undoing_it_extracts_the_page(world
     async with world() as w:
         await w.run(born_digital("alpha", "bravo", "alpha"))
         assert set(w.statuses.values()) == {"done"}, w.statuses
-        assert w.model.asked("alpha") == 1
+        assert (w.model.asked(1), w.model.asked(3)) == (1, 0)
         assert w.state(3) == "checked" and w.case_state() == "ready"
         assert [f[0] for f in w.facts()] == [1, 2]
         copy = w.h.pages()[2]
@@ -284,7 +285,7 @@ async def test_a_copy_makes_no_model_call_and_undoing_it_extracts_the_page(world
         )
         assert answer.status_code == 200, answer.text
         await w.drain()
-        assert w.model.asked("alpha") == 2
+        assert (w.model.asked(1), w.model.asked(3)) == (1, 1)
         assert [f[0] for f in w.facts()] == [1, 2, 3]
         assert w.state(3) == "checked" and w.case_state() == "ready"
 
@@ -381,7 +382,9 @@ async def test_a_fact_stored_after_the_read_is_late_and_facts_stay_locked_before
             if request.task_id != "T-07b" or "alpha" not in request.text:
                 return
             page = w.h.pages()[0]
-            w.h.admin.execute(
+            # off the event loop: the insert may wait for a lock the job holds on this loop
+            await asyncio.to_thread(
+                w.h.admin.execute,
                 "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds) values (%s, %s, %s, 5)",
                 (w.h.case_id, page["id"], w.h.expert),
             )
