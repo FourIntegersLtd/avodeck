@@ -1,6 +1,8 @@
 """Random sequences of what can happen to pages that are copies of one another, reconciled after each step. The
 oracle here is its own: it keeps the pages, halves, copies, held pages and reads itself, and takes only the transfer
-rows from the database. Made-up words. `REVIEW_SEEDS` sets how many sequences run and
+rows from the database. Every state is checked as it stands, and again after a reconcile, which some steps go without.
+About half the sequences start from a script that hands a reading on, undoes the copy and then removes a page in the
+middle. Made-up words. `REVIEW_SEEDS` sets how many sequences run and
 `REVIEW_FIRST_SEED` where they start."""
 
 from __future__ import annotations
@@ -34,6 +36,31 @@ FIRST = int(os.environ.get("REVIEW_FIRST_SEED", "31"))
 STEPS = 16
 OPERATIONS = ["copy"] * 4 + ["split"] * 3 + ["replace"] * 3 + ["quarantine"] * 4
 OPERATIONS += ["undo", "picture", "restore", "read"]
+# The page that is owed, then each step: the operation, its pages by name, and whether a reconcile follows it.
+Step = tuple[str, tuple[str, ...], bool]
+SCRIPTS: list[tuple[int, list[Step]]] = [
+    (
+        2,
+        [
+            ("copy", ("p2", "p1"), True),
+            ("undo", ("p2",), True),
+            ("copy", ("p1", "p0"), True),
+            ("replace", ("p1",), True),
+            ("quarantine", ("p0",), True),
+            ("quarantine", ("p1'",), True),
+        ],
+    ),
+    (
+        1,
+        [
+            ("copy", ("p1", "p0"), True),
+            ("undo", ("p1",), True),
+            ("split", ("p0",), False),
+            ("quarantine", ("p0h0",), False),
+            ("quarantine", ("p0h1",), False),
+        ],
+    ),
+]
 
 
 @dataclass
@@ -109,23 +136,29 @@ async def listed(w: World) -> list[tuple[uuid.UUID, str]]:
         return sorted((o.page_id, o.label_key) for o in await open_obligations(conn, w.case_id))
 
 
-async def step(w: World, m: Model, r: random.Random, number: list[int]) -> None:
-    operation = r.choice(OPERATIONS)
+async def step(
+    w: World, m: Model, r: random.Random, number: list[int], forced: tuple[str, tuple[str, ...]] | None = None
+) -> None:
+    operation, names = forced or (r.choice(OPERATIONS), ())
+
+    def pick(pool: list[uuid.UUID], n: int = 0) -> uuid.UUID:
+        return next(p for p in pool if m.name(p) == names[n]) if names else r.choice(pool)
+
     readable = sorted(m.readable(), key=m.name)
     if operation == "copy":
         # onto one of the first two pages or what was made of them, so that chains and shared originals come up
-        targets = [p for p in readable if m.name(p)[:2] in ("p0", "p1")]
+        targets = [p for p in readable if names or m.name(p)[:2] in ("p0", "p1")]
         pool = [p for p in readable if p not in m.copy_of.values()]
         if not pool or not targets:
             return
-        copy, original = r.choice(pool), r.choice(targets)
+        copy, original = pick(pool), pick(targets, 1)
         if copy == original or original in m.copy_of or m.words[copy] != m.words[original]:
             return
         confirm_copy_again(w, copy, original)
         m.copy_of[copy] = original
         m.log.append(f"copy {m.name(copy)}->{m.name(original)}")
     elif operation == "undo" and m.copy_of:
-        copy = r.choice(sorted(m.copy_of, key=m.name))
+        copy = pick(sorted(m.copy_of, key=m.name))
         undo_copy(w, copy)
         del m.copy_of[copy]
         m.log.append(f"undo {m.name(copy)}")
@@ -133,7 +166,7 @@ async def step(w: World, m: Model, r: random.Random, number: list[int]) -> None:
         pool = [p for p in readable if len(m.words[p]) == 2]
         if not pool:
             return
-        page = r.choice(pool)
+        page = pick(pool)
         halves, versions = await cut(w, page, number[0])
         number[0] += 2
         m.halves[page] = halves
@@ -143,7 +176,7 @@ async def step(w: World, m: Model, r: random.Random, number: list[int]) -> None:
         m.versions.update(zip(halves, versions, strict=True))
         m.log.append(f"split {m.name(page)}")
     elif operation == "replace" and readable:
-        page = r.choice(readable)
+        page = pick(readable)
         new = await w.replacement(page, number[0])
         number[0] += 1
         m.versions[new] = await w.version(new)
@@ -152,13 +185,13 @@ async def step(w: World, m: Model, r: random.Random, number: list[int]) -> None:
         m.names[new] = f"{m.name(page)}'"
         m.log.append(f"replace {m.name(page)}")
     elif operation == "picture" and readable:
-        page = r.choice(readable)
+        page = pick(readable)
         number[1] += 1
         m.versions[page] = await w.version(page, f"straighten:{number[1]}", f"v{number[1]}")
         m.read.discard(page)
         m.log.append(f"picture {m.name(page)}")
     elif operation == "quarantine" and readable:
-        page = r.choice(readable)
+        page = pick(readable)
         set_quarantine(w.admin, page)
         m.held.add(page)
         m.log.append(f"quarantine {m.name(page)}")
@@ -168,7 +201,7 @@ async def step(w: World, m: Model, r: random.Random, number: list[int]) -> None:
         m.held.discard(page)
         m.log.append(f"restore {m.name(page)}")
     elif operation == "read" and readable:
-        page = r.choice(readable)
+        page = pick(readable)
         add_read(w.admin, w.case_id, page, w.expert, m.versions[page])
         m.read.add(page)
         m.log.append(f"read {m.name(page)}")
@@ -181,16 +214,23 @@ def openable(m: Model, found: list[tuple[uuid.UUID, str]]) -> str | None:
     return None
 
 
-async def check(w: World, m: Model) -> str | None:
+async def check(w: World, m: Model, reconciling: bool) -> str | None:
+    found = await listed(w)
+    if wrong := openable(m, found) or nothing_lost(w, m, found):
+        return f"{wrong}, before a reconcile"
+    if not reconciling:
+        return None
     await reconcile(w)
     before, found = written(w), await listed(w)
     await reconcile(w)
     if (written(w), await listed(w)) != (before, found):
         return "a second reconcile changed something"
-    if wrong := openable(m, found):
-        return wrong
     if len(set(found)) != len(found):
         return "one page listed twice for one duty"
+    return openable(m, found) or nothing_lost(w, m, found)
+
+
+def nothing_lost(w: World, m: Model, found: list[tuple[uuid.UUID, str]]) -> str | None:
     for label, first in m.duties.items():
         rows = lineage(w, first)
         for word in (0, 1):
@@ -226,18 +266,26 @@ async def run(admin: psycopg.Connection, seed: Seed, dsn: str, number: int) -> s
     m = Model(pages, dict(zip(pages, versions, strict=True)), {})
     m.words = {p: frozenset({0, 1}) for p in pages}
     m.names = {p: f"p{n}" for n, p in enumerate(pages)}
+    owed, script = r.choice(SCRIPTS) if r.random() < 0.5 else (None, [])
     for n in range(r.randint(1, 2)):
-        page = r.choice(pages[:3])
+        page = pages[owed] if owed is not None and n == 0 else r.choice(pages[:3])
         made = await owe(w, page, m.versions[page], "ai_positive", label_key=f"zz_{n}", entry_id=uuid.uuid4())
         assert made is not None
         m.duties[f"zz_{n}"] = made
     counters = [20, 0]
-    for _ in range(STEPS):
+    for n in range(STEPS):
         done = len(m.log)
-        await step(w, m, r, counters)
+        if n < len(script):
+            operation, names, reconciling = script[n]
+            await step(w, m, r, counters, (operation, names))
+        else:
+            reconciling = r.random() < 0.75
+            await step(w, m, r, counters)
         if len(m.log) == done:
             continue  # nothing happened
-        wrong = await check(w, m)
+        if not reconciling:
+            m.log.append("(no reconcile)")
+        wrong = await check(w, m, reconciling)
         if wrong:
             return f"seed {number}: {wrong}. After: {'; '.join(m.log)}"
     wrong = await read_everything(w, m)

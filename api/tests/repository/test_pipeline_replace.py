@@ -164,6 +164,23 @@ async def test_a_page_is_replaced_once_and_a_copy_replaces_one_page(
     assert helped.status_code == 200, helped.status_code
 
 
+async def test_a_page_is_not_replaced_by_itself_or_in_a_loop(h: Harness) -> None:
+    first = page(h, 1)
+    own = {"document_id": str(first["document_id"])}
+    itself = await h.client.post(replace_path(h, first["id"]), json=own)
+    assert itself.status_code == 409, "a page replaced itself"
+
+    document_id = await h.upload(text_pdf(CLEARER), append=True)
+    await h.drain()
+    ok = await h.client.post(replace_path(h, first["id"]), json={"document_id": str(document_id)})
+    assert ok.status_code == 200, ok.status_code
+    newer = page(h, len(BUNDLE) + 1)
+    loop = await h.client.post(replace_path(h, newer["id"]), json=own)
+    assert loop.status_code == 409, "two pages replaced each other"
+    assert page(h, len(BUNDLE) + 1)["superseded_by_page_id"] is None
+    assert audited(h, "page.replaced") == 1
+
+
 async def test_replacements_are_kept_per_case_for_people_who_replace_pages(h: Harness, seed: Seed) -> None:
     viewer, stranger = seed.person(), seed.person()
     seed.case_member(h.case_id, viewer, "viewer", added_by=h.expert)

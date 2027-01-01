@@ -891,3 +891,34 @@ async def test_one_reading_that_met_two_duties_of_a_page_is_told_once(w: World) 
     async with w.job() as conn:
         history = await obligation_history(conn, w.case_id)
     assert len([record for record in history if record.page_id == copy]) == 1
+
+
+async def test_a_reading_handed_on_through_a_page_since_replaced_comes_back_to_the_page_that_gave_it(w: World) -> None:
+    (kept, middle, giver), (_, _, version) = await copies(w, 3)
+    await owe(w, giver, version)
+    await give(w, giver, middle)
+    undo_copy(w, giver)
+    await give(w, middle, kept)
+    new = await replaced(w, middle, 60)
+    set_quarantine(w.admin, kept)
+    set_quarantine(w.admin, new)
+    await reconcile(w)
+    assert await opened(w) == [giver]
+    async with w.job() as conn:
+        assert len((await sign_off_counts(conn, w.case_id)).open_pages) == 1
+
+
+@pytest.mark.parametrize("reconciled", [False, True])
+async def test_held_halves_give_the_reading_back_to_the_page_that_gave_it(w: World, reconciled: bool) -> None:
+    (kept, giver), (_, version) = await copies(w)
+    await owe(w, giver, version)
+    await give(w, giver, kept)
+    undo_copy(w, giver)
+    halves, _ = await cut(w, kept, 4)
+    if reconciled:
+        await reconcile(w)
+    for half in halves:
+        set_quarantine(w.admin, half)
+    if reconciled:
+        await reconcile(w)
+    assert await opened(w) == [giver]
