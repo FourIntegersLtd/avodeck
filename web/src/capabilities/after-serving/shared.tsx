@@ -132,6 +132,10 @@ const PAGE_REASONS = {
   processing_incomplete: "sign.refused.processing_incomplete",
   failed_page_cited: "sign.refused.failed_page_cited",
   region_undecided: "sign.refused.region_undecided",
+  open_conflict: "sign.refused.open_conflict",
+  open_duplicate: "sign.refused.open_duplicate",
+  open_incomplete: "sign.refused.open_incomplete",
+  late_facts_unacknowledged: "sign.refused.late_facts_unacknowledged",
 } as const;
 type PageRefusal = { code: keyof typeof PAGE_REASONS; pages: number[] };
 

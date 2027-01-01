@@ -7,8 +7,9 @@ case's packs.
 
 - `citations_stand`: every saved citation is still to a citable fact whose words and page match, on a page that is
   not set aside (a confirmed copy, quarantined or replaced) and is readable or typed. Ids only, never words.
-  On a case processed progressively (ADR 0050), every cited page's checks have also finished and no part of it is
-  left undecided; otherwise it raises 409 `not_signable`, naming the pages as slice F's `signable` does.
+  On a case processed progressively (ADR 0050), every cited page's checks have also finished, no part of it is
+  left undecided and nothing on it is still open (a conflict, a possible duplicate, an incomplete fact, late facts
+  not acknowledged); otherwise it raises 409 `not_signable`, naming the pages as slice F's `signable` does.
 - `draft_matches`: the stored draft's paragraphs are exactly the ones the sign would lock.
 - `freeze`: the pack declarations and the expert's added wording, the expert, and the pack and guideline versions,
   sealed under the same purpose slice F uses, so `GET .../report/versions/{id}/snapshots` shows them.
@@ -35,15 +36,24 @@ from app.core.hashing import sha256_hex
 from app.core.packs import MergedPack
 from app.features.after_serving.common import fetch_all
 
-# The pages a report may not stand on: a copy the expert confirmed, a quarantined or replaced page, or one the
-# computer cannot read with nothing typed in its place (as slice F's `provenance.py`).
-_UNUSABLE = (
-    "select p.id from app.pages p left join app.page_analysis a on a.page_id = p.id"
-    " where p.id = any(%s) and p.bundle_id = (select bundle_id from app.cases where id = %s) and ("
+# The pages a report may not stand on: one set aside (a copy the expert confirmed, quarantined or replaced), or one
+# the computer cannot read with nothing typed in its place (as slice F's `provenance.py`).
+_SET_ASIDE = (
     "p.quarantined or p.superseded_by_page_id is not null"
     " or (p.duplicate_of_page_id is not null and coalesce(a.duplicate_status, '') = 'confirmed')"
-    " or ((p.unreadable or a.read_failure is not null) and coalesce(length(p.transcribed_by_expert_text), 0) = 0))"
 )
+_UNTYPED = "(p.unreadable or a.read_failure is not null) and coalesce(length(p.transcribed_by_expert_text), 0) = 0"
+
+
+def _pages_where(condition: str) -> str:
+    return (
+        "select p.id from app.pages p left join app.page_analysis a on a.page_id = p.id"  # noqa: S608 (fixed)
+        " where p.id = any(%s) and p.bundle_id = (select bundle_id from app.cases where id = %s)"
+        f" and ({condition})"
+    )
+
+
+_UNUSABLE = _pages_where(f"{_SET_ASIDE} or ({_UNTYPED})")
 
 
 def snapshot_purpose(kind: str) -> str:
@@ -51,17 +61,35 @@ def snapshot_purpose(kind: str) -> str:
     return f"report_snapshot:{kind}"
 
 
-async def _pages_not_signable(conn: Any, case_id: uuid.UUID, page_ids: set[uuid.UUID]) -> list[dict[str, Any]]:
-    """What stops a signature on these cited pages, in the shape of slice F's signing items. A page must be
-    `checked` (a failed one never is, however it was looked at by eye) with every part of it decided."""
+async def _pages_not_signable(
+    conn: Any, case_id: uuid.UUID, page_ids: set[uuid.UUID], reads: PageReadLog | None
+) -> list[dict[str, Any]]:
+    """What stops a signature on these cited pages, in the shape and with the counting of slice F's `signable`. A
+    page must be `checked` (a failed one never is, however it was looked at by eye) with nothing on it still open
+    and every part of it decided. Pages set aside are left to the citation check."""
+    rows = await fetch_all(conn, _pages_where(_SET_ASIDE), (sorted(page_ids), case_id))
+    page_ids = page_ids - {r["id"] for r in rows}
     cited = [p for p in await page_states.page_states(conn, case_id) if p.page_id in page_ids]
-    decided = {d.region_id for r in await page_reviews.page_reviews(conn, case_id) for d in r.region_dispositions}
+    reviews = {r.page_id: r for r in await page_reviews.page_reviews(conn, case_id)}
+    decided = {d.region_id for r in reviews.values() for d in r.region_dispositions}
+    expert = await profile.named_expert(conn, case_id)
+    read = await reads.read_page_ids(conn, case_id, expert.person_id) if reads and expert else set()
+    open_on = [(p.page_no, reviews[p.page_id]) for p in cited if p.page_id in reviews]
+    late = [
+        (no, max(len(r.late_facts), 1))
+        for no, r in open_on
+        if r.page_id in read and (r.late_facts or r.acknowledgement_current is False)
+    ]
     undecided = Counter(
         r.page_id for r in await page_states.page_regions_for(conn, list(page_ids)) if r.id not in decided
     )
     found = {
         "processing_incomplete": [(p.page_no, 1) for p in cited if p.state not in ("checked", "failed")],
         "failed_page_cited": [(p.page_no, 1) for p in cited if p.state == "failed"],
+        "open_conflict": [(no, len(r.conflicts)) for no, r in open_on if r.conflicts],
+        "open_duplicate": [(no, len(r.possible_duplicates)) for no, r in open_on if r.possible_duplicates],
+        "open_incomplete": [(no, len(r.incomplete)) for no, r in open_on if r.incomplete],
+        "late_facts_unacknowledged": late,
         "region_undecided": [(p.page_no, undecided[p.page_id]) for p in cited if undecided[p.page_id]],
     }
     return [
@@ -82,7 +110,7 @@ async def citations_stand(
     if await page_states.is_progressive(conn, case_id):
         # The case's revision lock, shared, before any page or fact is read (page_states' lock order).
         await page_states.current_revision(conn, case_id, lock=True)
-        items = await _pages_not_signable(conn, case_id, {c.page_id for c in refs})
+        items = await _pages_not_signable(conn, case_id, {c.page_id for c in refs}, reads)
         if items:
             raise ApiError("not_signable", "Pages you cite are not ready to sign on.", 409, open=items)
     citable = {f.id: f for f in await citable_facts(conn, case_id, reads, crypto)}
