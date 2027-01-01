@@ -3,7 +3,7 @@
 The single source of truth for building Part B of `docs/chatgpt-audit-review.md` with decisions 0049 and 0050. Update it after every merge. If you have lost the context, read this file and carry on from the status lines.
 
 - The parent session plans, dispatches, reviews, fixes small findings and merges. It writes no slice code.
-- Each package is one cloud session (Sonnet 4.6) on its own branch. At most four at once.
+- Each package is one cloud session (Sonnet 5.6; P0a to P0d ran on Sonnet 5.5) on its own branch. At most four at once.
 - Everything new sits behind `PIPELINE_LANES` and `PIPELINE_PROGRESSIVE_READY`, both off by default.
 - Full briefs are in `docs/plans/pipeline-v4-briefs/`. A later package's brief is written when it is unblocked, because it depends on what was merged before it.
 
