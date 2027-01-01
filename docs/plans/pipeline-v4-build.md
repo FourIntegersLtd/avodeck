@@ -1,0 +1,123 @@
+# Pipeline v4: build plan and status
+
+The single source of truth for building Part B of `docs/chatgpt-audit-review.md` with decisions 0049 and 0050. Update it after every merge. If you have lost the context, read this file and carry on from the status lines.
+
+- The parent session plans, dispatches, reviews, fixes small findings and merges. It writes no slice code.
+- Each package is one cloud session (Sonnet 4.6) on its own branch. At most four at once.
+- Everything new sits behind `PIPELINE_LANES` and `PIPELINE_PROGRESSIVE_READY`, both off by default.
+- Full briefs are in `docs/plans/pipeline-v4-briefs/`. A later package's brief is written when it is unblocked, because it depends on what was merged before it.
+
+## Limits
+
+- No paid live model run without the founder's yes for that run. Phase 3 is a gate.
+- Never read `.env` files or secrets, commit `supabase/config.toml`, force push, or run tests against ports 55322 or 56322. No patient text in logs. Bedrock London in-region model IDs only.
+- Never change a test to make code pass. If a test looks wrong, stop that package and tell the founder.
+- If one package is blocked, carry on with every package that does not depend on it.
+
+## Settled before dispatch
+
+1. **What the "773 recorded misses" are.** The recorded answers come from the evaluation generator, which writes them from `expected/facts.json`. No model wrote them. A direct comparison on 2027-01-01 (kind, page and the value or quote, each used once) found 4,207 of the 4,272 expected facts in the recordings and 65 absent. If the 3,499 figure still holds, about 708 of the 773 are lost after the answer: in our code or in the scoring. So this set can measure pipeline losses, the sweep's reach and whether a signal could fire. It cannot show what a live model misses. Causes such as "the model never named it" and truncation cannot be measured until run 1. P0a must state this in its output, and router observability must be measured again on run 1's misses before run 3.
+2. **Order of Phase 2.** Plan section B6 puts streaming (step 6) after paid runs 2 and 3. The founder's later build order puts it before the paid-run gate, flagged off. We follow the founder's order. B9's condition that the simulation is reviewed applies to switching streaming on.
+3. **Foundation paths.** `api/app/core/`, `api/app/evals/`, `api/app/worker/`, `packs/`, `evals/`, `scripts/` and the 9000 migrations belong to foundation-owner. The evaluation packages are therefore foundation-owner packages. P0b's scanner and sandbox work is split out as P0d. A pipeline package that needs a foundation file lists that file by name, and the change is made under the foundation-owner brief.
+
+## Packages
+
+Statuses: not started, running, in review, merged, blocked.
+
+| Package | Branch | Owner | Needs | Status |
+|---|---|---|---|---|
+| P0a miss profile | `slice/0-miss-profile` | foundation-owner | none | not started |
+| P0b stage timings | `slice/a-stage-timings` | pipeline-owner, foundation-owner for the named files | none | not started |
+| P0c recall gate | `slice/0-recall-gate` | foundation-owner | none | not started |
+| P0d scanner wake and worker sandbox | `slice/0-scan-wake` | foundation-owner | none | not started |
+| P1e pack additions | `slice/0-lane-packs` | foundation-owner | P0a | not started |
+| P1a point, don't write | `slice/a-point-schema` | pipeline-owner | P0a, P1e | not started |
+| P1b recall sweep | `slice/a-recall-sweep` | pipeline-owner | P0a, P1e | not started |
+| P1c merge, never replace | `slice/a-merge-rules` | pipeline-owner | P0a, P1e | not started |
+| P1d lane router | `slice/a-lane-router` | pipeline-owner, foundation-owner for config | P0a, P1e | not started |
+| P2a streaming and page states | `slice/a-streaming` | pipeline-owner | P1a to P1d | not started |
+| P2b reader states | `slice/b-page-states` | reader-owner | P2a's contract | not started |
+| P2c report manifest | `slice/f-page-manifest` | report-owner | P2a's contract | not started |
+| P2d capacity simulation | `slice/0-capacity-sim` | foundation-owner | P1d | not started |
+
+P1e goes first in Phase 1 because the other four read its pack slots. P1a and P1c both change `service.py`, so the second to merge rebases onto the first.
+
+### P0a. Miss profile
+- **Files:** `api/app/evals/miss_profile.py`, `api/app/evals/recorded_run.py`, `api/tests/unit/test_foundation_miss_profile*.py`, `evals/miss-profile.md`.
+- **Tests first:** each cause is assigned from a hand-made example; each escalation signal fires and stays quiet on a hand-made page; counts add up to the total; the output holds no page text.
+- **Acceptance (B9):** router observability, reported per kind, mandatory before run 3 is approved. Also the lane-0 share and the count of misses with a fact-like token on the page.
+
+### P0b. Stage timings
+- **Files:** `api/app/features/pipeline/steplog.py`, `service.py`, `repo.py`, a new `stage_timings.py`, `api/tests/*/test_pipeline_stage_timings*.py`, one `01??` migration. Foundation files: one `90??` purge-order migration, `api/app/core/contracts/case_tables.py`, and the table's entries in the documents `make check-spec` reads.
+- **Tests first:** one row per stage and job with pages, ms, calls and tokens; a failed stage is still recorded; a timing that cannot be written never fails the job; the table holds no free text; the case purge removes the rows.
+- **Acceptance (B9):** none of its own; it supplies "time to first use" and "time to complete".
+
+### P0c. Recall gate
+- **Files:** `api/app/evals/run.py`, a new `api/app/evals/recorded_score.py`, `api/tests/unit/test_foundation_recall_gate*.py`.
+- **Tests first:** recall below 0.90 exits 1 and at 0.90 exits 0; per-kind and per-lane recall and precision; a fact matches once only; merge replay gives the same result in any page order.
+- **Acceptance (B9):** fact recall at or above 0.90; precision per lane and blended at or above 0.95; recall for prescriptions, results and clinical actions each at or above 0.90. The recall gate is expected to fail today.
+
+### P0d. Scanner wake and worker sandbox
+- **Files:** `api/app/core/scan.py`, `uploads.py`, `routes/uploads.py`, `config.py`, `sandbox.py`, `api/app/worker/main.py`, `api/tests/unit/test_foundation_*`, `api/tests/http/test_foundation_upload*`, `api/.env.example`.
+- **Tests first:** starting an upload wakes the scanner once without delaying or failing the request; the file is still scanned in full; the worker's sandbox settings are read separately from the API's and default to today's values.
+- **Acceptance (B9):** none of its own; it supports pages visible at P95 90 s.
+
+### P1a. Point, don't write (0049 rule 1)
+- **Files:** `api/app/features/pipeline/{extract,schemas,service,provenance}*.py`, `prompts/`, pipeline tests.
+- **Tests first:** occurrence segmentation; an entry anchor must come from the offered candidates; fields carry `word_ids` and no value except handwriting; the server builds the value; a span implausible for its pack field type is rejected; `printed_dates` is gone; recorded answers give the same values as today.
+- **Acceptance (B9):** every fact passes provenance; field association at or above 0.97; recall and precision on the recordings not lower than before.
+
+### P1b. Recall sweep (0049 rule 3)
+- **Files:** new `api/app/features/pipeline/sweep*.py`, its call in `service.py`, pipeline tests.
+- **Tests first:** each candidate class from pack vocabulary; context features; the structural completeness checks; batches of `SWEEP_BATCH_REGIONS`; every unresolved region has a reason label; the same code runs under the fixture packs.
+- **Acceptance (B9):** sweep recall reported, target 0.60; sweep recovery, detector precision and lane confirmation rate reported.
+
+### P1c. Merge, never replace (0049 rule 4)
+- **Files:** new `api/app/features/pipeline/merge*.py`, `service.py`, `repo.py`, one or more `01??` migrations, pipeline tests.
+- **Tests first:** every pair listed in rule 4 is a test; `possible_duplicate`; `conflict`; the continuation rule; struck words; results stored by `(page_id, stage, stage_version)`; the "wider entries" exception is gone.
+- **Acceptance (B9):** recall on the recordings not lower than before; every fact passes provenance.
+
+### P1d. Lane router (0049 rule 2)
+- **Files:** new `api/app/features/pipeline/lanes*.py`, `service.py`, pipeline tests. Foundation file: `api/app/core/config.py` and its tests.
+- **Tests first:** lane model IDs go through the existing in-region check; each threshold at and either side of its limit; the risk list reads page words; the sample rate is configurable; reserved quota is returned when a call fails; lane 3 is absent unless configured and takes only a `MaskedImage`.
+- **Acceptance (B9):** router recall at or above 0.95 (measured at run 3); identifiers sent to AI, zero.
+
+### P1e. Pack additions
+- **Files:** `packs/**`, `api/app/core/packs.py`, `api/tests/*/test_foundation_pack*.py`.
+- **Tests first:** the launch and fixture packs both validate with identity fields per kind, risk list, sweep vocabularies, context-feature patterns and `value_is_not_a_span`; a pack that lacks one fails with a clear error.
+- **Acceptance:** core guard tests pass under the fixture packs (rule 11).
+
+### P2a. Streaming and page states (0050 sections 1, 2, 5 and Consequences)
+- **Files:** `api/app/features/pipeline/**`, `01??` migrations, `docs/spec/state-machines.md`.
+- **Tests first:** every allowed transition and every refused one; the split emits pages; reading and extraction work from page events; `_plan_sort` is no longer a barrier; the virus scan still is; nothing changes with the flag off.
+- **Acceptance (B9):** pages visible P95 at or under 90 s and all pages checked P95 under 300 s, at 1k and 4k pages (measured after the gate).
+
+### P2b. Reader states (0050 sections 2 and 4)
+- **Files:** `api/app/features/reader/**`, `web/src/capabilities/reader/**`, `02??` migrations, reader tests, `docs/spec/glossary.md`.
+- **Tests first:** the exact phrase for each state; the late-facts note is acknowledged against a revision; conflict and possible-duplicate resolution; region dispositions; the expert's-own-eyes event; 423 still holds before a page is read.
+- **Acceptance:** blind-read guards and accessibility checks pass.
+
+### P2c. Report manifest (0050 section 4)
+- **Files:** `api/app/features/report/**`, `web/src/capabilities/report/**`, `06??` migrations, report tests.
+- **Tests first:** the manifest covers every page; signing on a stale revision returns 409; the check and the signature are one transaction; the decision 0039 statement is generated from the manifest, which is read through endpoints and never from another slice's tables.
+- **Acceptance:** served reports stay locked (rule 8).
+
+### P2d. Capacity simulation (plan section B7)
+- **Files:** `api/app/evals/capacity_sim*.py`, its unit tests, `evals/capacity-sim.md`.
+- **Tests first:** a seeded run repeats exactly; with one server the result matches the worked queue by hand; quota is never exceeded.
+- **Acceptance (B9):** the simulation is run and reviewed before streaming is switched on. It uses synthetic service times until run 3.
+
+## Review and merge, for every PR
+
+1. `reviewer` and `quality-reviewer` read the diff against the package's acceptance check and AGENTS.md.
+2. `make test-slice` for the slice, the guards, `make lint` and `make check-spec`.
+3. The parent fixes small findings on the branch. Structural ones go back to the same session.
+4. Squash-merge when nothing is open, delete the branch, update this file, start the next package.
+
+## Phase 3: founder gates
+
+Paid runs 1 to 4 (plan step 5), then tuning (step 7). Nothing here starts without an explicit yes for that run.
+
+## Merge log
+
+None yet.
