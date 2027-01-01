@@ -151,3 +151,35 @@ async def test_a_run_stopped_half_way_and_resumed_scores_as_an_unbroken_one(scra
     new_pounds = sum(x["pounds"] for x in new)
     assert resumed["spent_pounds"] == pytest.approx(stopped["spent_pounds"] + new_pounds)
     assert named(resumed)["time_to_complete_seconds"]["value"] is None
+
+
+async def test_the_old_pipeline_runs_on_the_same_pages_and_replays_to_the_same_scores(
+    scratch: Scratch, tmp_path: Path
+) -> None:
+    result = await recorded(scratch, tmp_path / "old.jsonl", pipeline="old")
+    assert not result["partial"], result["stopped"]
+    found = named(result)
+    for name in ("recall.blended", "precision.blended", "provenance", "source_type", "field_association",
+                 "pages_failed", "identifiers_sent", "cost_per_1000_pages"):  # fmt: skip
+        assert found[name]["whole"], name
+    assert found["recall.blended"]["value"] > 0.5, "the recorded answers reach the stored facts"
+    assert found["identifiers_sent"]["part"] == 0
+    saved = [json.loads(line) for line in (tmp_path / "old.jsonl").read_text().splitlines()]
+    assert saved[0]["pipeline"] == "old" and saved[0]["page_numbers"] == list(subset_numbers())
+    assert {x["model"] for x in saved if x["type"] == "answer"} == {"claude-sonnet-4-6"}, "one model, no lanes"
+    assert next(x for x in saved if x["type"] == "state")["reports"] == []
+
+    again = await recorded(scratch, tmp_path / "again.jsonl", pipeline="old", replay=tmp_path / "old.jsonl")
+    assert again["unanswered"] == 0 and scores(again) == scores(result)
+
+
+async def test_an_old_pipeline_run_stopped_at_the_limit_is_scored_on_what_it_read(
+    scratch: Scratch, tmp_path: Path
+) -> None:
+    result = await recorded(scratch, tmp_path / "old.jsonl", pipeline="old", limit_pounds=0.60)
+    assert result["partial"] and result["stopped"] == "money_limit" and result["spent_pounds"] <= 0.60
+    state = next(x for x in map(json.loads, (tmp_path / "old.jsonl").read_text().splitlines()) if x["type"] == "state")
+    read = set(state["read"])
+    assert read and read < set(subset_numbers())
+    assert read == {n for n in state["asked"] if not state["pages"][str(n)]["failed"]}
+    assert named(result)["recall.blended"]["whole"] > 0
