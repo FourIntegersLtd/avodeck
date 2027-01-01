@@ -77,5 +77,7 @@ Use these words in the interface. Users are GPs aged roughly 50–60 who are not
 | Clip (a picture of part of a page that you saved) | Snapshot, crop, screenshot, excerpt, region |
 | Clips (the list of your clips) | Clip tray, snippet list, saved regions |
 | Figure (a clip printed in your report, numbered) | Exhibit, image, plate |
+| This page has not been shown to you yet. We are fetching the picture again. | Version mismatch, no receipt |
+| This page has changed since you opened it. Here is the new picture. Please read it again. | Superseded version, stale page |
 
 **Rules:** short sentences; one main action per screen; say what happens next; never blame the user; no technical codes on screen.

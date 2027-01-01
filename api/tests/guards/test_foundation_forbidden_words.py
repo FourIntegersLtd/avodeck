@@ -7,10 +7,13 @@ Scans `api/app/features`, `web/src/capabilities` and every prompt template. The 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import get_args
 
 import pytest
 
 from app.core import packs
+from app.core.contracts.focus import CoreReason
+from app.features.pipeline import review_obligations
 from tests.support.packs import LAUNCH_ROOT, REPO, write
 
 LINT_WORDS = "packs/schema/lint_words.yaml"
@@ -75,3 +78,18 @@ def test_the_scan_covers_the_shared_contracts(tmp_path: Path) -> None:
     write(tmp_path / "api/app/core/contracts/today.py", "KIND = 'neutral'\n")
     scanned = {p.relative_to(tmp_path).as_posix() for p in packs.slice_code_files(tmp_path)}
     assert "api/app/core/contracts/today.py" in scanned
+
+
+def test_no_review_obligation_label_contains_a_forbidden_word(tmp_path: Path) -> None:
+    """Ninth review 7.4 (x): `label_key` values reach screens and the report, so they are held to the same list."""
+    labels = (
+        *get_args(CoreReason),
+        review_obligations.NO_WORDS,
+        review_obligations.OCR_FAILED,
+        review_obligations.EXTRACTION_FAILED,
+        review_obligations.TOO_LONG,
+        review_obligations.PROCESSING,
+    )
+    write(tmp_path / LINT_WORDS, (REPO / LINT_WORDS).read_text())
+    write(tmp_path / "api/app/features/pipeline/labels.py", "".join(f'"{label}"\n' for label in labels))
+    assert packs.scan_slice_code(tmp_path) == []

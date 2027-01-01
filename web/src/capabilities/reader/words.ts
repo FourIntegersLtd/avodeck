@@ -23,6 +23,8 @@ export const WORDS = {
   "read.needs_check": "We couldn't pick anything out of this page. Please read it carefully yourself.",
   "read.may_have_missed": "This page was hard for us to read, so we may have missed something. Please read it carefully.",
   "read.mark_read": "I've read this page",
+  "read.not_shown": "This page has not been shown to you yet. We are fetching the picture again.",
+  "read.page_changed": "This page has changed since you opened it. Here is the new picture. Please read it again.",
   "read.next": "Next page",
   "read.previous": "Previous page",
   "read.progress": "Page {{page}} of {{total}}. You've read {{read}}. {{left}} to go.",

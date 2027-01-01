@@ -83,10 +83,16 @@ async def arrivals(request: Request, conn: AsyncConnection, case_id: uuid.UUID) 
 
 
 async def read_pages(request: Request, conn: AsyncConnection, case_id: uuid.UUID) -> set[uuid.UUID]:
+    """The pages whose suggestions this person may see (rule 3): read for citing, and read in their present picture."""
     log: PageReadLog | None = getattr(request.app.state, "page_reads", None)
     if log is None:
         return set()
-    return await log.read_page_ids(conn, case_id, await person_id(conn))
+    cached: dict[uuid.UUID, set[uuid.UUID]] = getattr(request.state, "read_pages", {})
+    if case_id not in cached:  # one look for the whole answer
+        me = await person_id(conn)
+        cached[case_id] = await log.read_page_ids(conn, case_id, me) & await log.own_read_page_ids(conn, case_id, me)
+        request.state.read_pages = cached
+    return cached[case_id]
 
 
 _VISIBLE = (

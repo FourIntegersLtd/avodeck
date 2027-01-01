@@ -37,6 +37,7 @@ from tests.repository.test_pipeline_reread import add_fact, fact, h, page_ids, t
 from tests.repository.test_pipeline_support import Harness
 from tests.support.facts_seed import insert_fact
 from tests.support.packs import LAUNCH
+from tests.support.page_versions import read_body
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -529,7 +530,7 @@ async def checked_fact(
     )
     client: httpx.AsyncClient = w["client"]
     base = f"/v1/cases/{w['case']}"
-    assert (await client.post(f"{base}/pages/118/read", json={"dwell_seconds": 20})).status_code == 200
+    assert (await client.post(f"{base}/pages/118/read", json=read_body(w["case"], 118, 20))).status_code == 200
     listed = (await client.get(f"{base}/pages/118/facts")).json()["facts"]
     row = admin.execute(
         "select id from app.facts where page_id = %s and value is not null order by id limit 1", (w["page_id"],)
@@ -1003,7 +1004,7 @@ async def test_pv09_a_suggested_copy_shows_its_own_suggestions_a_confirmed_one_s
     mark_copy(admin, loaded[118].page_id, loaded[1].page_id, status)
     client = await client_for(expert)
     base = f"/v1/cases/{case}"
-    assert (await client.post(f"{base}/pages/1/read", json={"dwell_seconds": 20})).status_code == 200
+    assert (await client.post(f"{base}/pages/1/read", json=read_body(case, 1, 20))).status_code == 200
     facts = (await client.get(f"{base}/pages/1/facts")).json()["facts"]
     assert bool(facts) is shows
 

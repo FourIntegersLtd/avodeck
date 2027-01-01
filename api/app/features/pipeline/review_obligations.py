@@ -13,17 +13,10 @@ from dataclasses import dataclass
 
 from psycopg import AsyncConnection
 
+from app.core.contracts.review_obligations import OPEN
+
 PROCESSING = "processing_exception"
 NO_WORDS, OCR_FAILED, EXTRACTION_FAILED, TOO_LONG = "no_words", "ocr_failed", "extraction_failed", "too_long"
-
-# Ninth review 2.5. P1c moves it to `core/contracts/review_obligations.py`. The read's version is looked up through
-# `to_jsonb` because `page_reads.source_version_id` arrives with 0244 (P1b): until then no read satisfies anything.
-_OPEN = (
-    " not exists (select 1 from app.page_review_dispositions d where d.obligation_id = o.id)"
-    " and not exists (select 1 from app.page_reads r join app.cases c on c.id = r.case_id"
-    " and c.named_expert_id = r.person_id where r.case_id = o.case_id and r.page_id = o.page_id"
-    " and r.counts_for_citing and to_jsonb(r) ->> 'source_version_id' = o.source_version_id::text)"
-)
 
 
 @dataclass(frozen=True)
@@ -98,7 +91,7 @@ async def _open(conn: AsyncConnection, case_id: uuid.UUID, where: str, value: uu
     cur = await conn.execute(
         "select o.id, o.origin, o.label_key, o.issue_id, o.run_id, o.entry_id, o.entry_kind, o.entry_first_n,"  # noqa: S608
         " o.entry_last_n, o.text_version_id from app.page_review_obligations o"
-        f" where o.case_id = %s and {where} and {_OPEN} order by o.created_at, o.id",
+        f" where o.case_id = %s and {where} and {OPEN} order by o.created_at, o.id",
         (case_id, value),
     )
     return [_Open(*r) for r in await cur.fetchall()]

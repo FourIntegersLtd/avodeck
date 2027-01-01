@@ -27,6 +27,7 @@ from app.core.storage import CaseFileStorage, StorageError
 from app.features.pipeline.paths import page_image_path, thumbnail_path
 from app.features.pipeline.render import Pictures, encode
 from tests.support.files import build_app, local_storage
+from tests.support.page_versions import version_page
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -87,6 +88,7 @@ async def world(seed: Seed, admin: psycopg.Connection, admin_dsn: str, storage: 
     page = seed.page(case, seed.document(case), 1)
     image, thumb = page_image_path(case, page), thumbnail_path(case, page)
     admin.execute("update app.pages set image_path = %s where id = %s", (image, page))
+    version_page(admin, case, page)
     pictures = scan()
     async with await psycopg.AsyncConnection.connect(admin_dsn, autocommit=True) as conn:
         for path, data in ((image, pictures.image), (thumb, pictures.thumbnail)):
