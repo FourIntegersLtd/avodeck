@@ -399,7 +399,7 @@ class Benchmark:
         self.budget, self.repeats, self.out = budget, repeats, out
         self.sizes = sizes
         self.answered = {
-            role: {"run": True, "family": model_family(model, settings.model_families)}
+            role: {"run": True, "family": model_family(model, settings.model_families) or "unknown"}
             if model
             else {"run": False, "why": NO_ID}
             for role, model in models.items()
