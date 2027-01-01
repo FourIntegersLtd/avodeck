@@ -7,7 +7,6 @@ database.
   whole when it is broken as a whole (`accepted_schema`), so that one wrong entry costs no other.
 - `issue_groups(issues)`: at most `GROUP_SIZE` issues go in one request. `joined(reads)`: an entry's answers about the
   groups put together, which is only done once every group has answered for it.
-- `batches(rows, pages)`: whole entries in page order, up to so many pages and `MAX_ENTRIES`.
 - `request_text(issues, items, strip)`: the issues and the entries' words, identifiers taken out (rule 7).
 - `checked(items, answer, reasons, issues)`: the entries answered as asked, each span written out as its word ids. A
   word that is not the entry's own (rule 2), an unknown key, a missing or repeated issue leaves that entry without an
@@ -27,13 +26,14 @@ from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Any, Literal, Protocol, cast
+from typing import Any, Literal, cast
 
 from app.core.ai.cell import EndpointNotAllowed, ModelNotAllowed
 from app.core.ai.kit import AiTask, InvalidOutput, OutputTruncated
+from app.core.config import FocusBatchSettings
 from app.core.errors import ProcessingPaused
 from app.core.packs import MergedPack
-from app.features.pipeline import extract
+from app.features.pipeline import extract, focus_batches
 from app.features.pipeline.focus import Raise, Word
 
 log = logging.getLogger(__name__)
@@ -41,9 +41,8 @@ log = logging.getLogger(__name__)
 TASK_ID = "T-07d"
 PROMPT_VERSION = "2027-01-01.1"
 MODEL_ROLE = "sonnet"
-MAX_ENTRIES = 30  # entries in one call: keeps the answer well inside MAX_TOKENS
-MAX_TOKENS = 8192
-GROUP_SIZE = 10  # issues in one request (ninth review 6.4)
+_AS_BUILT = FocusBatchSettings()  # how calls are sized unless the cell says otherwise (`focus_batches.py`)
+MAX_ENTRIES, GROUP_SIZE, MAX_TOKENS = _AS_BUILT.max_entries, _AS_BUILT.group_size, _AS_BUILT.output_cap
 MAX_LINK_WORDS = 40  # words of one link, over both spans
 WORD_ID = r"^p[1-9][0-9]{0,4}w[1-9][0-9]{0,4}$"
 
@@ -105,11 +104,6 @@ NOT_SENT = frozenset({"cost_guard", "model_unavailable", "key_service_unreachabl
 Ask = Callable[[Sequence[Item]], Awaitable[Mapping[str, Any]]]
 
 
-class _OnPage(Protocol):
-    @property
-    def page_id(self) -> uuid.UUID: ...
-
-
 @cache
 def _system() -> str:
     return (Path(__file__).parent / "prompts" / "t07d.txt").read_text()
@@ -168,20 +162,8 @@ def _labels(entries: int) -> list[str]:
     return [_label(n) for n in range(1, entries + 1)]
 
 
-def issue_groups[T](issues: Sequence[T], size: int = GROUP_SIZE) -> list[list[T]]:
-    return [list(issues[at : at + size]) for at in range(0, len(issues), size)]
-
-
-def batches[T: _OnPage](rows: Sequence[T], pages: int) -> list[list[T]]:
-    out: list[list[T]] = []
-    on: set[uuid.UUID] = set()
-    for row in rows:
-        if not out or len(out[-1]) >= MAX_ENTRIES or len(on | {row.page_id}) > pages:
-            out.append([])
-            on = set()
-        out[-1].append(row)
-        on.add(row.page_id)
-    return out
+def issue_groups[T](issues: Sequence[T], size: int = GROUP_SIZE) -> list[tuple[T, ...]]:
+    return focus_batches.issue_groups(issues, size)
 
 
 def request_text(issues: Sequence[str], items: Sequence[Item], strip: Callable[[str], str]) -> str:
@@ -236,9 +218,7 @@ def _read(item: Item, row: Mapping[str, Any], reasons: Collection[str], issues: 
     return _entry_read(item.entry_id, cast("list[IssueRead]", found), tuple(at))
 
 
-def _issue(
-    row: Mapping[str, Any], item: Item, at: Mapping[str, int], reasons: Collection[str]
-) -> IssueRead | None:
+def _issue(row: Mapping[str, Any], item: Item, at: Mapping[str, int], reasons: Collection[str]) -> IssueRead | None:
     grade = row.get("grade")
     if grade in UNRAISED:
         return IssueRead(grade) if row.keys() == {"issue", "grade"} else None
@@ -296,12 +276,10 @@ async def read_batch(ask: Ask, items: Sequence[Item], reasons: Collection[str], 
             answer = await ask(batch)
         except OutputTruncated:
             asked.update(ids)
-            if len(batch) == 1:
-                failed.update(ids)
-                return
-            half = (len(batch) + 1) // 2
-            for part in (batch[:half], batch[half:]):
-                await send(part, again=again, alone=alone)
+            cut = focus_batches.split(focus_batches.Batch[Item, None]((), tuple(batch)))
+            failed.update(item.entry_id for item in cut.failed)
+            for part in cut.retry:
+                await send(part.entries, again=again, alone=alone)
             return
         except InvalidOutput:
             asked.update(ids)

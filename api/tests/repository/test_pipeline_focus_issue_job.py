@@ -1,6 +1,7 @@
 """Slice A, P2c: the `read_focus_entries` job answers every confirmed issue for every entry, and no failure is taken for
 "no link" (ninth review 6.4, 6.5 and 7.4 (y); seventh review D.4). The model is the stand-in of the read-job tests."""
 
+# ruff: noqa: F811  (the fixtures imported by name are asked for by name)
 from __future__ import annotations
 
 import logging
@@ -17,15 +18,13 @@ from tests.repository.test_pipeline_focus_read_job import (  # noqa: F401  (fixt
     Reader,
     ai_read_on,
     h,
-    raised,
     reader,
     reads,
     recorded,
-    run_numbers,
     storage,
 )
 from tests.support.focus import add_focus_version
-from tests.support.focus_job import frozen
+from tests.support.focus_job import frozen, raised, run_numbers
 from tests.support.packs import FIXTURE
 from tests.support.seed import Seed
 
@@ -132,9 +131,7 @@ async def test_a_structural_failure_fails_the_batch_after_one_retry(
     )
 
 
-async def test_a_cut_off_batch_is_split_in_two(
-    h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
-) -> None:
+async def test_a_cut_off_batch_is_split_in_two(h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader) -> None:
     rows = Dated(admin, seed, h)
     for _ in range(4):
         await rows.entry("zz zz")
@@ -156,6 +153,22 @@ async def test_a_batch_of_one_that_is_cut_off_owes_its_page(
     assert reads(admin, h) == {only: ("not_read", None)}
     assert owed(admin, h) == [("processing_exception", "screening_failed", None, only)]
     assert (await run_numbers(h))["ai_read"] == ("failed", 0, 0, 1)
+
+
+async def test_an_entry_whose_answers_were_lost_is_owed_a_read_once_its_tries_are_used(
+    h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
+) -> None:
+    """A call that gave nothing is no failure of the entry, so the next sort asks again. After that nobody asks."""
+    only, _ = await Dated(admin, seed, h).entry("zz zz")
+    freeze(admin, h)
+    reader.script = [RuntimeError("zz")] * 2
+    await run(h)
+    assert owed(admin, h) == [], "a try is left"
+    await run(h)
+    assert reads(admin, h) == {only: ("not_read", None)}
+    assert owed(admin, h) == [("processing_exception", "screening_failed", None, only)]
+    await run(h)
+    assert len(owed(admin, h)) == 1
 
 
 async def test_what_cannot_be_assessed_owes_the_page_and_is_not_no_link(
@@ -203,6 +216,7 @@ def core_marked(admin: psycopg.Connection, h: Any) -> bool:
 async def core_and_other(admin: psycopg.Connection, seed: Seed, h: Any) -> uuid.UUID:
     rows = Dated(admin, seed, h)
     core, page = await rows.entry("zz zz")
+    assert isinstance(page, uuid.UUID)
     other, _ = await rows.entry("zz zz")
     admin.execute("update app.record_entries set event_date = '2020-02-02' where id = %s", (core,))
     freeze(admin, h, period_start="2020-01-01", period_end="2020-12-31")

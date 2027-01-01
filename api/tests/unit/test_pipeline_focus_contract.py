@@ -1,5 +1,5 @@
 """The per-issue contract of T-07d (P2c; seventh review B.1 to B.3, ninth review 6.5): the answer's shape, the server
-checks of each entry, and what a truncated or broken answer does. No database, no model; the answers are made by hand."""
+checks of each entry, and what a cut-off or broken answer does. No database, no model; the answers are made by hand."""
 
 from __future__ import annotations
 
@@ -127,7 +127,10 @@ BAD_ENTRIES = {
     "an issue repeated": [none(1), none(1)],
     "an issue unknown": [none(1), none(3)],
     "too many": [none(1), none(2), none(2)],
-    "a positive without a reason": [none(1), {"issue": "i2", "grade": "clear", "spans": [{"from": "p1w1", "to": "p1w1"}]}],
+    "a positive without a reason": [
+        none(1),
+        {"issue": "i2", "grade": "clear", "spans": [{"from": "p1w1", "to": "p1w1"}]},
+    ],
     "a positive without a span": [none(1), {"issue": "i2", "grade": "may", "reason": REASON, "spans": []}],
     "a reason the pack lacks": [none(1), link(2, "may", "zz_no_such", ("p1w1", "p1w1"))],
     "a none with spans": [none(1), link(2, "none", REASON, ("p1w1", "p1w1"))],
@@ -179,7 +182,8 @@ class Asked:
         step = self.script.pop(0)
         if isinstance(step, Exception):
             raise step
-        return step(items) if callable(step) else step
+        found: Mapping[str, Any] = step(items) if callable(step) else step
+        return found
 
 
 def all_none(items: Sequence[Item], n: int = 1) -> dict[str, Any]:

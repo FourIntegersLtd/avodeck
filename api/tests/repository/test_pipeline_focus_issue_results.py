@@ -11,10 +11,10 @@ from typing import Any
 import psycopg
 import pytest
 
-from app.features.pipeline import focus_read_repo, focus_repo
+from app.features.pipeline import focus_read_repo, focus_repo, page_versions
 from app.features.pipeline.focus_read import IssueRead, Read
 from app.features.pipeline.focus_repo import EntryRow
-from tests.repository.test_pipeline_page_versions_support import World, make_world
+from tests.repository.test_pipeline_page_versions_support import World, make_world, words
 from tests.support.focus import add_focus_version
 from tests.support.seed import Seed
 
@@ -34,7 +34,7 @@ def w(admin: psycopg.Connection, seed: Seed, worker_dsn: str) -> World:
 
 
 def read(entry_id: uuid.UUID, *issues: IssueRead) -> Read:
-    strongest = next((i for g in ("clear", "may", "cannot_assess", "none") for i in issues if i.grade == g))
+    strongest = next(i for g in ("clear", "may", "cannot_assess", "none") for i in issues if i.grade == g)
     return Read(entry_id, strongest.grade, strongest.reason_key, strongest.word_ids, issues, WORDS)
 
 
@@ -128,9 +128,7 @@ async def test_two_workers_storing_the_same_answer_write_one_obligation(w: World
     focus, _, entry = await ready(w)
     job, claim, rows = await claimed(w, focus)
     answer = [read(entry, CLEAR, NONE)]
-    await asyncio.gather(
-        store(w, focus, job, claim, rows, answer), store(w, focus, job, claim, rows, answer)
-    )
+    await asyncio.gather(store(w, focus, job, claim, rows, answer), store(w, focus, job, claim, rows, answer))
     assert len(obligations(w)) == 1
 
 
@@ -191,3 +189,50 @@ async def test_an_entry_too_long_to_ask_about_is_not_left_to_screen(w: World) ->
         )
         assert await focus_read_repo.left_to_screen(conn, w.case_id, focus, uuid.uuid4()) == set()
     assert [(o[0], o[1]) for o in obligations(w)] == [("processing_exception", "too_long")]
+
+
+async def test_an_entry_a_job_died_asking_about_is_owed_a_read_once_its_tries_are_used(w: World) -> None:
+    focus, text, entry = await ready(w)
+    job, claim, rows = await claimed(w, focus)
+    await store(w, focus, job, claim, rows)
+    async with w.job() as conn:
+        await focus_read_repo.owe_unread(conn, w.case_id, focus, uuid.uuid4())
+    assert obligations(w) == [], "a try is left"
+    await claimed(w, focus)  # the second try: this job never stores an answer
+    for _ in range(2):
+        async with w.job() as conn:
+            await focus_read_repo.owe_unread(conn, w.case_id, focus, uuid.uuid4())
+    assert w.rows("select status from app.focus_ai_reads where case_id = %s") == [("asking",)]
+    assert obligations(w) == [("processing_exception", "screening_failed", None, entry, "zz_kind", 1, 2, text, None)]
+
+
+async def test_an_answer_stored_while_the_page_is_read_again_waits_and_is_stale(w: World) -> None:
+    """The page's new words are written but not committed when the answer arrives: they must not be missed."""
+    focus, _, entry = await ready(w)
+    job, claim, rows = await claimed(w, focus)
+    async with w.job() as conn:
+        await page_versions.new_text_version(
+            conn, w.case_id, w.pages[0], "ocr:2", words("zzalpha", "zzgamma"), w.crypto
+        )
+        storing = asyncio.create_task(store(w, focus, job, claim, rows, [read(entry, CLEAR, NONE)]))
+        await asyncio.wait({storing}, timeout=0.5)
+        assert not storing.done()
+    assert await storing == {entry}
+    assert obligations(w) == []
+    assert w.rows("select status from app.focus_ai_reads where case_id = %s") == [("stale",)]
+
+
+async def test_an_entry_that_grew_too_long_after_a_stale_answer_is_not_asked_about_again(w: World) -> None:
+    focus, _, entry = await ready(w)
+    job, claim, rows = await claimed(w, focus)
+    text = await w.text(w.pages[0], "zzalpha", "zzgamma", event="ocr:2")
+    await store(w, focus, job, claim, rows, [read(entry, CLEAR, NONE)])
+    async with w.job() as conn:
+        await focus_read_repo.store_not_eligible(
+            conn, w.case_id, focus, rows[0], "too_long", prompt_version="zz", job_id=uuid.uuid4()
+        )
+        assert await focus_read_repo.to_ask(conn, w.case_id, focus, uuid.uuid4()) == set()
+    assert w.rows(
+        "select status, not_eligible_reason, grade, word_ids, text_version_id from app.focus_ai_reads"
+        " where case_id = %s"
+    ) == [("not_eligible", "too_long", None, [], text)]

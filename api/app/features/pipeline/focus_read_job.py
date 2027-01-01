@@ -7,8 +7,9 @@ ended, however it ended. It asks a batch at a time (`focus_read.py`), and stores
 batch in a transaction of its own, so a job that starts again asks only about what is not stored yet. It does not hold
 the case, and no transaction is open while the model is asked.
 
-Every confirmed issue is asked about, at most ten in one request (`focus_read.GROUP_SIZE`), and an entry is answered
-only once every group has answered for it.
+Every confirmed issue is asked about, in groups of at most ten a request, and an entry is answered only once every
+group has answered for it. The batch sizer (`focus_batches.py`) says how many entries go in a call; one too long for
+any call is not asked about and its page is owed a read. Each call waits for the token limiter (P4a).
 
 It can only raise. An entry without a usable answer is stored as `not_read` and counted as not covered: the run is then
 `partial` or `failed`, never taken for "no link". It is asked about in at most `focus_read_repo.MOST_SORTS` sorts of the
@@ -30,12 +31,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import time
 import uuid
 import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
+from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
 
@@ -44,7 +47,8 @@ from psycopg import AsyncConnection
 from app.core.ai import pii
 from app.core.ai.cell import EndpointNotAllowed, ModelNotAllowed
 from app.core.ai.kit import AiKit, AiTask, OutputTruncated, UsageEvent
-from app.core.ai.limiter import TokenLimiter
+from app.core.ai.limiter import Reservation, TokenLimiter
+from app.core.config import focus_batch_settings
 from app.core.contracts.focus import (
     FocusIssue,
     current_focus_version,
@@ -58,7 +62,7 @@ from app.core.contracts.focus import (
 from app.core.errors import ProcessingPaused
 from app.core.jobs import JobContext, checkout_cap
 from app.features.pipeline import (
-    extract,
+    focus_batches,
     focus_raises_repo,
     focus_read,
     focus_read_repo,
@@ -90,51 +94,120 @@ _limiters: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, tuple[TokenLimit
 )
 
 
+def high_estimate(text: str) -> int:
+    """Input tokens of a text, counted high (two characters a token, no tokeniser): a call that bills more than was
+    asked for can pass the quota, and a batch counted low can pass the input limit."""
+    return len(text) // 2 + 1
+
+
+def _as_is(text: str) -> str:
+    return text
+
+
+class _Quota:
+    """One ask's place in the token quota. The kit may send an ask several times (a busy service, a broken answer), and
+    each send may be billed, so each has a reservation of its own, closed before the next is made."""
+
+    def __init__(self, kit: AiKit, task: AiTask, estimate: int) -> None:
+        loop = asyncio.get_running_loop()
+        if loop not in _limiters:
+            _limiters[loop] = (TokenLimiter.from_settings(kit.settings), asyncio.Lock())
+        self._limiter, self._queue = _limiters[loop]
+        self._kit, self._task, self._estimate = kit, task, estimate
+        self._open: Reservation | None = None
+
+    async def reserve(self) -> None:
+        """Waits at the head of the one queue until admitted. A call the quota can never take is treated as one whose
+        answer would be cut off: it is split."""
+        if self._open is not None:
+            return
+        started = time.monotonic()
+        try:
+            async with self._queue:
+                while True:
+                    got = self._limiter.admit(self._estimate, self._task.max_tokens, time.monotonic())
+                    if got.reservation is not None:
+                        self._open = got.reservation
+                        return
+                    if got.wait_seconds is None:
+                        raise OutputTruncated(self._task.task_id)
+                    await self._kit.sleep(got.wait_seconds)
+        finally:
+            steplog.waited(time.monotonic() - started)
+
+    def _close(self) -> Reservation | None:
+        reservation, self._open = self._open, None
+        return reservation
+
+    def settle(self, input_tokens: int, output_tokens: int) -> None:
+        if (reservation := self._close()) is not None:
+            self._limiter.settle(
+                reservation, input_tokens=input_tokens, output_tokens=output_tokens, now=time.monotonic()
+            )
+
+    def charge(self) -> None:
+        if (reservation := self._close()) is not None:
+            self._limiter.charge(reservation, time.monotonic())
+
+    def release(self) -> None:
+        if (reservation := self._close()) is not None:
+            self._limiter.release(reservation)
+
+
+_quota: ContextVar[_Quota | None] = ContextVar("focus_read_quota", default=None)
+
+
 @contextlib.asynccontextmanager
 async def _limited(kit: AiKit, task: AiTask, estimate: int) -> AsyncIterator[None]:
-    """Holds a call back until the quota has room for it, and settles what it used. The limits are Bedrock's, so the
-    temporary direct provider (ADR 0036) is not counted. A call the token quota can never take is treated as one whose
-    answer would be cut off: it is split."""
+    """Holds an ask, and each time the kit sends it again (`_tap_quota`), until the quota has room for it. The limits
+    are Bedrock's, so the temporary direct provider (ADR 0036) is not counted."""
     if kit.direct is not None:
         yield
         return
-    loop = asyncio.get_running_loop()
-    if loop not in _limiters:
-        _limiters[loop] = (TokenLimiter.from_settings(kit.settings), asyncio.Lock())
-    limiter, queue = _limiters[loop]
-    async with queue:
-        while True:
-            got = limiter.admit(estimate, task.max_tokens, time.monotonic())
-            if got.reservation is not None:
-                break
-            if got.wait_seconds is None:
-                raise OutputTruncated(task.task_id)
-            await kit.sleep(got.wait_seconds)
-    reservation = got.reservation
-    usage = steplog.current_batch()
-    before = (usage.calls, usage.input_tokens, usage.output_tokens) if usage is not None else (0, 0, 0)
-    unsent = False
+    quota = _Quota(kit, task, estimate)
+    await quota.reserve()
+    token = _quota.set(quota)
     try:
         yield
     except ProcessingPaused as why:
-        unsent = why.reason in focus_read.NOT_SENT
+        if why.reason in focus_read.NOT_SENT:  # a reservation still open was for a send that was not made
+            quota.release()
         raise
     except (ModelNotAllowed, EndpointNotAllowed):
-        unsent = True
+        quota.release()
         raise
     finally:
-        now = time.monotonic()
-        if usage is not None and usage.calls > before[0]:
-            limiter.settle(
-                reservation,
-                input_tokens=usage.input_tokens - before[1],
-                output_tokens=usage.output_tokens - before[2],
-                now=now,
-            )
-        elif unsent:
-            limiter.release(reservation)
-        else:
-            limiter.charge(reservation, now)
+        _quota.reset(token)
+        quota.charge()  # whatever is still open: it may have run
+
+
+def _tap_quota(kit: AiKit) -> None:
+    """Has every send of the kit close its reservation, and every later one of the same ask make a new one before it
+    waits for its request slot. The kit tells of neither, so this wraps the two on this one instance, as
+    `steplog.tap_limiter` does; the calls themselves are unchanged. Safe to call again."""
+    inner: Any = kit
+    if getattr(inner, "_quota_tapped", False) or not hasattr(inner, "_send"):
+        return
+    send, slot = inner._send, inner._wait_for_slot_detached
+
+    async def closed(*args: Any, **kwargs: Any) -> Any:
+        quota = _quota.get()
+        try:
+            response = await send(*args, **kwargs)
+        except BaseException:  # a cancelled send too: it may have been billed
+            if quota is not None:
+                quota.charge()
+            raise
+        if quota is not None:
+            quota.settle(response.input_tokens, response.output_tokens)
+        return response
+
+    async def reserved(*args: Any, **kwargs: Any) -> Any:
+        if (quota := _quota.get()) is not None:
+            await quota.reserve()
+        return await slot(*args, **kwargs)
+
+    inner._send, inner._wait_for_slot_detached, inner._quota_tapped = closed, reserved, True
 
 
 def _note_model(event: UsageEvent) -> None:
@@ -203,9 +276,11 @@ async def read_focus_entries(ctx: JobContext) -> None:
     kit = services.kit
     if kit is None and rows:
         log.warning("no AI read for case %s: no model in this cell", ctx.case_id)
-    task, reasons = focus_read.task_for(pack), [reason.key for reason in pack.focus_raise_reasons()]
-    groups, requires_read = focus_read.issue_groups(issues), pack.ai_screening().requires_read
-    size = extract.pages_per_call(kit.settings.extraction_batch_size, kit.primary_limits.pages_per_call) if kit else 1
+    sizes = focus_batch_settings()
+    task = focus_read.task_for(pack, entries=sizes.max_entries, issues=sizes.group_size, max_tokens=sizes.output_cap)
+    reasons = [reason.key for reason in pack.focus_raise_reasons()]
+    groups = focus_batches.issue_groups(issues, sizes.group_size)
+    requires_read = pack.ai_screening().requires_read
     cap = checkout_cap(pool_max=ctx.database.max_size, concurrency=services.worker_concurrency)
     at_once = min(AT_ONCE, cap, kit.primary_limits.concurrency if kit else 1)
     run_id, config = None, None
@@ -218,11 +293,7 @@ async def read_focus_entries(ctx: JobContext) -> None:
             prompt_hash=focus_runs.prompt_hash(task.system, task.schema),
             pack_versions=pack.versions,
             max_output_tokens=task.max_tokens,
-            batch_settings={
-                "entries_per_call": focus_read.MAX_ENTRIES,
-                "pages_per_call": size,
-                "batches_at_once": at_once,
-            },
+            batch_settings={**asdict(sizes), "batches_at_once": at_once},
             code_version=focus_runs.code_version(),
         )
         async with ctx.transaction() as conn:
@@ -231,7 +302,22 @@ async def read_focus_entries(ctx: JobContext) -> None:
             )
     stop, finished, claims = _Stop(asked and kit is not None), 0, list[uuid.UUID]()
     stale = set[uuid.UUID]()
-    todo = focus_read.batches(rows, pages=size)
+    # The calls: as the sizer plans them. Every group of issues is asked about the entries of the first group's calls,
+    # which are the smallest, so an entry is stored once, with all its answers.
+    too_long: list[EntryRow] = []
+    todo = [rows[at : at + sizes.max_entries] for at in range(0, len(rows), sizes.max_entries)]
+    if run_id is not None:
+        async with ctx.transaction() as conn:
+            counted = {
+                item.entry_id: high_estimate(focus_read.request_text([], [item], _as_is))
+                for item in await _items(conn, ctx.case_id, services, rows)
+            }
+        place = {row.entry_id: at for at, row in enumerate(rows)}  # page order, as `entries_to_score` gives them
+        plan = focus_batches.plan(
+            rows, issues, lambda row: counted.get(row.entry_id, 0), sizes, key=lambda row: place[row.entry_id]
+        )
+        todo = [list(batch.entries) for batch in plan.batches if batch.issues == plan.batches[0].issues]
+        too_long = list(plan.too_long)
 
     def strip(text: str) -> str:
         return pii.strip(text, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth).text
@@ -247,13 +333,15 @@ async def read_focus_entries(ctx: JobContext) -> None:
     ) -> Mapping[str, Any]:
         _answered_by.set(None)
         ids = [item.entry_id for item in items]
-        asking = focus_read.task_for(pack, entries=len(items), issues=len(group))
+        asking = focus_read.task_for(pack, entries=len(items), issues=len(group), max_tokens=sizes.output_cap)
         text = focus_read.request_text([issue.text for issue in group], items, strip)
         estimate = (len(asking.system) + len(text)) // 4  # seventh review D.2: a rough count, no tokeniser
+        context = pack.prompt_context(asking.task_id)
+        quota = high_estimate(asking.system + text + json.dumps(asking.schema) + json.dumps(context, default=str))
         usage = steplog.current_batch()
         calls = usage.calls if usage is not None else 0
         try:
-            async with _limited(model, asking, estimate):
+            async with _limited(model, asking, quota):
                 sent.update(ids)
                 answer = await model.run_detached(
                     ctx.database,
@@ -428,12 +516,29 @@ async def read_focus_entries(ctx: JobContext) -> None:
                 await queue_focus_reading(conn, ctx.case_id, registry())
 
     ctx.limit_checkouts(cap)
+    if too_long and run_id is not None:  # never cut: owed a read instead
+        async with ctx.transaction() as conn:
+            await page_versions.lock_pages(conn, [row.page_id for row in too_long])
+            for row in too_long:
+                await focus_read_repo.store_not_eligible(
+                    conn,
+                    ctx.case_id,
+                    version.id,
+                    row,
+                    review_obligations.TOO_LONG,
+                    prompt_version=task.prompt_version,
+                    job_id=ctx.job_id,
+                )
+            await focus_runs.record(conn, ctx.case_id, run_id, ctx.job_id, [row.entry_id for row in too_long])
     if kit is not None:
         kit.usage_hooks.append(_note_model)
         steplog.tap_usage(kit)
         steplog.tap_limiter(kit)
+        _tap_quota(kit)
     try:
         await bounded(todo, one, at_once)
+        async with ctx.transaction() as conn:  # of its own: it locks pages, which a claim does before it locks a run
+            await focus_read_repo.owe_unread(conn, ctx.case_id, version.id, ctx.job_id)
         async with ctx.transaction() as conn:
             await focus_runs.end(conn, ctx.case_id, ctx.job_id)
             latest = await current_focus_version(conn, ctx.case_id)
