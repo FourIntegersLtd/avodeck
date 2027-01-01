@@ -967,6 +967,8 @@ async def replace_page(
         raise _not_found()
     if await repo.replacement_taken(conn, page_id, body.document_id):
         raise ApiError("conflict", "That page or copy has already been used for a clearer copy.", 409)
+    if await repo.replacement_loops(conn, page_id, body.document_id):
+        raise ApiError("conflict", "A page cannot be replaced by itself, or by a page it has replaced.", 409)
     await repo.ask_replacement(conn, case_id, page_id, body.document_id, scope.person_id)
     new_page_id, new_page_no = (await repo.link_replacements(conn, case_id)).get(page_id, (None, None))
     await audit.record(conn, action="page.replaced", target=f"page:{page_id}", case_id=case_id)

@@ -265,10 +265,12 @@ say "final checks: new code, FOCUS_OBLIGATIONS=on"
 FOCUS_OBLIGATIONS=1 checks new flag-on
 say "the expert reads what the new check lists, then checks again"
 runbook_sql reread | sql
-helper new finish "$OUT/cases.json" 2>"$OUT/finish.err" | tee "$OUT/finish.txt"
+FOCUS_OBLIGATIONS=1 helper new finish "$OUT/cases.json" 2>"$OUT/finish.err" | tee "$OUT/finish.txt"
 FOCUS_OBLIGATIONS=1 checks new flag-on-after-reading
 say "with the old path removed (P6a): what the obligations alone would say"
 # An obligation is open until its page's named expert has read that version (P1b adds the version to a read).
+# Nor is one on a quarantined page. This does not restate what a confirmed copy owes (came back or derived) when the page
+# kept is quarantined unread (`core/contracts/review_obligations`): the rehearsal quarantines no page kept.
 if [ "$(sql -At -c "select count(*) from information_schema.columns where table_schema = 'app'
     and table_name = 'page_reads' and column_name = 'source_version_id'")" = 1 ]; then
   same_version="and r.source_version_id = o.source_version_id"
@@ -285,6 +287,7 @@ sql -c "with names(id, name) as (values $(names))
    left join app.case_review_ledgers l on l.case_id = c.id
    left join app.page_review_obligations o on o.case_id = c.id and not exists
         (select 1 from app.page_review_dispositions d where d.obligation_id = o.id)
+    and not exists (select 1 from app.pages q where q.id = o.page_id and q.quarantined)
   group by n.name, l.reconciled_at, l.pages_reconciled, l.pages_total order by 1"
 
 say "stepping back: old code again, after reads that name a picture"

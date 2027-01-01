@@ -214,6 +214,55 @@ async def test_one_paused_while_off_hold_does_not_stand_in_when_the_case_is_held
     assert [s for _, s, _ in jobs_of(h, "reconcile_review")] == ["paused", "queued"]
 
 
+async def test_one_an_old_worker_set_aside_for_the_hold_does_not_stand_in(
+    h: Harness,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A worker from before 0186 does not know the kind runs on a held case, so it leaves the job for the hold."""
+    await before_the_upgrade(h, monkeypatch)
+    hold(h)
+    await sweep(h)
+    h.admin.execute(
+        "update app.jobs set error_code = 'case_on_hold' where case_id = %s and kind = 'reconcile_review'",
+        (h.case_id,),
+    )
+    await sweep(h)
+    await sweep(h)  # one more is queued, and no more than one
+    assert [why for _, _, why in jobs_of(h, "reconcile_review")] == ["case_on_hold", None]
+
+
+@pytest.mark.parametrize(("kind", "ending"), [("process_pages", "failed"), ("score_focus", "done")])
+async def test_one_set_aside_for_the_hold_does_not_stand_in_after_a_later_run(
+    h: Harness,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    ending: str,
+) -> None:
+    """The same, for a ledger already filled that a later run has left behind (0187's second look at the queue)."""
+    await before_the_upgrade(h, monkeypatch)
+    hold(h)
+    await sweep(h)
+    await work(h)
+    queued = (
+        "insert into app.jobs (case_id, kind, priority, code_version) select case_id, %s, priority, code_version"
+        " from app.jobs where case_id = %s and kind = 'reconcile_review' order by created_at limit 1 returning id"
+    )
+    run = h.admin.execute(queued, (kind, h.case_id)).fetchone()
+    assert run is not None
+    for status in ("running", ending):
+        h.admin.execute("update app.jobs set status = %s where id = %s", (status, run[0]))
+    h.admin.execute("update app.jobs set finished_at = now() where id = %s", (run[0],))
+    parked = h.admin.execute(queued, ("reconcile_review", h.case_id)).fetchone()
+    assert parked is not None
+    h.admin.execute("update app.jobs set error_code = 'case_on_hold' where id = %s", (parked[0],))
+    await sweep(h)
+    await sweep(h)  # one more is queued, and no more than one
+    assert [(s, why) for _, s, why in jobs_of(h, "reconcile_review")][1:] == [
+        ("queued", "case_on_hold"),
+        ("queued", None),
+    ]
+
+
 async def test_reconciling_a_held_case_again_changes_nothing(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     await before_the_upgrade(h, monkeypatch)
     hold(h)
