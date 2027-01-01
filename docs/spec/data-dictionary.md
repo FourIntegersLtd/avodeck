@@ -1417,7 +1417,11 @@ Also: `court_bundles.missing_told_at` (when the expert told the instructing part
 | requested_at | When the job asked for a turn |
 | granted_at | When it was let through; empty while it still waits. The limit on requests per minute of the provider it is for decides when |
 | in_flight | Whether the call the turn was granted for is still running (migration 0056): set when it is let through, cleared when the call answers or fails. A call that never reported back stops counting after ten minutes |
-| provider | Which model service the turn is for: `bedrock` (the default) or `anthropic` (the temporary direct API, dummy data only, ADR 0036). Each provider has its own pool and its own limit, counted over every case on the account, not one case |
+| provider | Which model service the turn is for: `bedrock` (the default) or `anthropic` (the temporary direct API, dummy data only, ADR 0036), `azure_ocr`, or `lane1` to `lane3` (a Bedrock model lane, decision 0049). Each provider has its own pool and its own limit, counted over every case on the account, not one case |
+| polled_at | Model lanes only: when a waiting call last asked. One that stops asking no longer holds up the queue |
+| input_tokens / max_tokens | Model lanes only: the tokens reserved when the call was let through (the estimate of what it sends, and the most it may answer with) |
+| spent_input / spent_output | Model lanes only: what the call was charged when it ended (output weighted as the provider counts it); nothing after a failed call, the reservation after one that timed out |
+| settled_at | Model lanes only: when the call was charged; the charge counts for a minute, and for a day against a daily limit |
 
 ### job_support_actions
 | Field | In plain words |
