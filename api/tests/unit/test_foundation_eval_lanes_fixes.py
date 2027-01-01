@@ -339,3 +339,17 @@ def test_a_fact_that_also_cites_its_date_is_found_by_its_field_and_the_strict_co
     figures = {f["name"]: f for f in lanes_report.figures(state, [], {"facts": [{**wanted, "fields": {}}]})}
     assert (figures["recall.blended"]["part"], figures["precision.blended"]["part"]) == (1, 1)
     assert (figures["recall.blended.whole_value"]["part"], figures["recall.blended.whole_value"]["whole"]) == (0, 1)
+
+
+async def test_the_recorded_estimate_counts_everything_that_would_be_sent(tmp_path: Path) -> None:
+    (tmp_path / "answer").mkdir()
+    stand_in = lanes_live.CommittedClient(Source(pages={}, recordings=tmp_path, case={}), [1])
+    bare = ModelRequest(
+        model_id=HAIKU, system="", context={}, text="=== PAGE 1 ===\n> p1w1 zz", schema={}, task_id="T-07b"
+    )
+    full = ModelRequest(
+        model_id=HAIKU, system="s" * 4000, context={"c": "c" * 4000}, text=bare.text, schema={"d": "d" * 4000},
+        task_id="T-07b",
+    )  # fmt: skip
+    extra = (await stand_in.invoke(full)).input_tokens - (await stand_in.invoke(bare)).input_tokens
+    assert extra >= 3000
