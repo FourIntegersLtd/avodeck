@@ -176,8 +176,8 @@ async def test_the_old_pipeline_runs_on_the_same_pages_and_replays_to_the_same_s
 async def test_an_old_pipeline_run_stopped_at_the_limit_is_scored_on_what_it_read(
     scratch: Scratch, tmp_path: Path
 ) -> None:
-    result = await recorded(scratch, tmp_path / "old.jsonl", pipeline="old", limit_pounds=0.60)
-    assert result["partial"] and result["stopped"] == "money_limit" and result["spent_pounds"] <= 0.60
+    result = await recorded(scratch, tmp_path / "old.jsonl", pipeline="old", limit_pounds=0.72)
+    assert result["partial"] and result["stopped"] == "money_limit" and result["spent_pounds"] <= 0.72
     state = next(x for x in map(json.loads, (tmp_path / "old.jsonl").read_text().splitlines()) if x["type"] == "state")
     read = set(state["read"])
     assert read and read < set(subset_numbers())
