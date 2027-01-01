@@ -69,3 +69,27 @@ DATABASE_URL="$TEST_DATABASE_URL" DATABASE_URL_DIRECT="$TEST_DATABASE_URL_DIRECT
 ```
 
 On a real case leave `--recorded` off; a figure that is still missing then reads "not measured".
+
+## The live benchmark (P8)
+
+`make -C api bench-focus` asks the real screening request of the made-up records in the planted bundles and measures what the production limiter and the output cap need. **It costs money and is run only by the person the founder approved.** It uses no database and takes no case.
+
+```
+make -C api bench-focus ARGS="--dry-run --price sonnet=IN,OUT --price haiku=IN,OUT --price-source '<where, when>'"
+make -C api bench-focus ARGS="--confirm-paid --max-calls 60 --max-usd 10 \
+  --price sonnet=IN,OUT --price haiku=IN,OUT --price-source '<where, when>' --out bench.json"
+```
+
+- `IN,OUT` are US dollars a million tokens for the model in the cell's region, read from the provider's price page at the time. The command holds no price of its own.
+- `--out` is relative to `api/`, must be a new `.json` file, and gets a `.md` table beside it. Both are rewritten after every result.
+- Nothing is sent without `--confirm-paid`, past `--max-calls`, or when the spend so far, plus every request in flight at its worst (a token a character of input and the whole output cap), plus the next one, would pass `--max-usd`. A bound reached leaves a report marked partial and exit code 1.
+- Each model has 30 calls at the defaults: a token count probe, one request at a 16,384 output cap, five requests at each of 1, 3, 5 and 10 entries, and a burst of 8 at once past the limiter. `--repeats` and `--issues` (default 10) change the arms.
+- The limiter keeps `BEDROCK_RPM_LIMIT` (default 5), `BEDROCK_CONCURRENCY` and `AI_LIMITER_TPM` from `api/.env`, so at the defaults each model takes several minutes.
+- Sonnet is `BEDROCK_SONNET_MODEL_ID`. There is no Haiku setting: Haiku runs when an in-region Haiku ID is listed in `BEDROCK_OVERFLOW_MODEL_IDS` (set it for this run only, since production would also overflow to it). Without one the command says so and runs Sonnet.
+- The direct API (ADR 0036) is not measured, whatever `AI_PRIMARY_PROVIDER` says.
+- `thinking_tokens` is empty unless the service reports them; Converse names none today, and they are billed inside the output tokens.
+- `429` counts only a throttling code or status; other busy answers are counted apart. A request the service refused is counted at no cost, and one that timed out at its worst case.
+
+### Results
+
+Not run yet.
