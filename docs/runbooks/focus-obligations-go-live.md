@@ -6,7 +6,7 @@ Run the SQL in the cell's database as its owner (the Supabase SQL editor). Each 
 
 ## Do not start until
 
-1. `main` is merged into `build/focus-obligations`. `main` has held pipeline v4 since 1 January 2027 and the two conflict in `bedrock_live.py`, `config.py`, `case_tables.py`, `service.py`, `case_rows.py`, one test and four documents. Failure modes F150 to F152 are used by both, so renumber one set. After the conflicts, 46 of v4's tests still fail (`test_reader_page_reviews_routes.py`, `test_pipeline_page_states_undo.py`, `test_pipeline_page_states_routes.py`): they mark a page read without naming its picture version. And v4's one pass (`ingest.py`, `PIPELINE_PROGRESSIVE_READY`, off) stores a page's picture without a picture version, so keep it off until it writes one: a page opened before its words are read would answer 503 (from reading the code, not rehearsed).
+1. #521 (`sync/main-into-focus`) is merged into `build/focus-obligations`. It brings in `main` with pipeline v4, which has been live since 1 January 2027, and settles the conflicts between the two.
 2. CI is green on that merge, and the rehearsal has passed on it:
    ```
    NEW_REF=origin/build/focus-obligations scripts/rehearse_focus_upgrade.sh
@@ -18,7 +18,7 @@ Run the SQL in the cell's database as its owner (the Supabase SQL editor). Each 
 
 | | What happens | Seen in the rehearsal |
 |---|---|---|
-| New code, old tables | **No page opens.** | Picture 500, marking read 422, facts 500, on every case; 561 tests fail |
+| New code, old tables | **No page opens.** | Picture 500, marking read 422, facts 500, on every case; 708 tests fail |
 | Old code, new tables | Reading page by page and signing work. Until the new API is live, in focused review **an entry cannot be marked read** (the old code cannot write the new receipt), and **adding search words, rewording an issue or setting issues up fails** (0386 replaces the unique index the old statement names). | Pages 200; 83 of 1,603 tests fail |
 | New code, new tables, case not reconciled | Pages open and can be marked read, but **the suggestions on every page already read are shut** | Facts 423 on every case, flag off |
 | A case an **old** worker finished after the migrations | **Its pages do not open at all**, and nothing queues it | Picture 503 until the repair in step 4 |
@@ -52,20 +52,21 @@ gh run list --workflow deploy-migrations.yml --limit 1
 
 Expect `completed success` within a minute or so (the run for v4's 15 migrations took 34 s), and the dry-run step to list only the files the rehearsal names under "migrations to apply".
 
-Time each migration ran, so the longest it held its locks, on a local database with 44,054 pages (40,000 in one case), three runs:
+Time each migration ran, so the longest it held its locks, on a local database with 44,054 pages (40,000 in one case), four runs:
 
 | Migration | Ran for | What waits meanwhile |
 |---|---|---|
 | 0180 | 1.8 to 3.0 s | Writes to `cases` and `pages` |
 | 0250 | 1.1 to 1.7 s | Everything that touches `page_reads`, `pages` or `people`: reading, and most requests |
 | 0182 | 0.02 to 0.04 s | The AI read of entries (`focus_ai_reads`); writes to `cases` |
+| 0185 | 0.01 s | The AI read of entries (one run) |
 | 0386 | 0.01 s | Search words (`focus_terms`) |
 | 0181, 0183, 0184 | 0.02 to 0.03 s each | Writes to `cases`, `pages`, `people`, `jobs`, `focus_versions` |
 | 9030, 9032, 9033 | under 0.01 s each | Nothing |
 
 The live database is a different size and machine, so expect the same order, not the same numbers.
 
-0180, 0181, 0182, 0184 and 0250 give up after waiting 3 s for a lock; run the workflow again, and it carries on from the one that stopped. **0183 and 0386 have no such limit**: if the run has not ended after 3 minutes, cancel it (`gh run cancel <id>`), wait for running jobs to end and run it again.
+0180, 0181, 0182, 0184, 0185 and 0250 give up after waiting 3 s for a lock; run the workflow again, and it carries on from the one that stopped. **0183 and 0386 have no such limit**: if the run has not ended after 3 minutes, cancel it (`gh run cancel <id>`), wait for running jobs to end and run it again.
 
 **Way back:** leave the tables. The old code works with them, except for the two focused-review faults in the table above, so do not stay here long. **0250 cannot be undone once one page has been read with the new code**: its down file refuses, because the read log is append-only.
 
@@ -223,7 +224,7 @@ Merge it only when all of these hold:
 
 ## What the rehearsal showed
 
-Two complete runs on 1 January 2027, the second with the tests, `main` (pipeline v4 in) against the build branch with P1b, P1c, P1d and that `main` merged in:
+The last complete run, with the tests, was on 1 January 2027: `main` with pipeline v4 against #521 at `6153817a`. Two earlier complete runs on the packages merged by hand gave the same results. P1e was not in any of them: rehearse again once it is merged, and expect `0 hidden` on every `FINISH` line.
 
 - 17 cases before the upgrade and one finished in the gap: not started, processing, ready with focus on and off, part read, read in full, drafted, served, on hold, closed, deleted, pages cut in two and copied, 4,000 pages, and 40,000 bare pages.
 - All 2,024 reads and both served versions were the same before and after, and every case's log chain was sound.
@@ -234,5 +235,5 @@ Two complete runs on 1 January 2027, the second with the tests, `main` (pipeline
 
 | | Failed only because of the gap | Mostly |
 |---|---|---|
-| New code, old tables (HTTP tests) | 561 | Opening, reading and checking pages, the timeline, search words, the final check |
+| New code, old tables (HTTP tests) | 708 | Opening, reading and checking pages, the timeline, search words, the final check |
 | Old code, new tables (HTTP and database tests) | 83 | Search words and issues; reading an entry; which pages were opened. Some write the old receipt table themselves, so they fail whatever the code does |
