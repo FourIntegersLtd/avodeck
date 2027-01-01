@@ -51,10 +51,30 @@ Even if every one of that third counted as right, v4 would reach roughly 60%, st
 - A GP has not yet reviewed the answer key.
 - One run each. Model answers vary between runs.
 
-## Next, all free on the saved answers
+## Re-scored with the noise filtered and repeats merged (2027-01-01)
 
-1. Stop v4 storing dates and headings as facts, and merge its repeats.
+Free, on the saved answers, same 107 pages. This is an offline simulation on the stored facts; no pipeline code was changed. The rules were designed on 41 pages and then scored, unchanged, on the 66 pages not looked at.
+
+| | Stored | Matched | Found (recall) | Right (precision) |
+|---|---|---|---|---|
+| v4 as stored | 523 | 218 | 53.3% | 41.7% |
+| v4, date-only and letterhead-only facts dropped, repeats merged | 446 | 217 | 53.1% | 48.7% |
+| v4, also dropping facts with no fields or a missing required field | 413 | 214 | 52.3% | 51.8% |
+| v4, also dropping every lane 2 fact | 319 | 178 | 43.5% | 55.8% |
+| Old as stored | 240 | 195 | 47.7% | 81.3% |
+| Old, same first filter and merge | 230 | 195 | 47.7% | 84.8% |
+
+On the 66 held-out pages the third row gives 48.4%, against 78.1% for the old pipeline as stored.
+
+To reach 81%, v4 could keep about 50 unmatched facts; 199 remain. What remains is mostly one consultation or letter split into fragments, and facts given the wrong kind. A filter cannot repair either.
+
+The key's gaps do not explain the difference. Claude read 50 of v4's 199 remaining extras and all 35 of the old pipeline's. About half of v4's were defensible facts, against most of the old pipeline's. Counting those as right puts v4 at roughly 75% and the old pipeline at roughly 95%. No clinician has checked this reading.
+
+**Result:** v4 stays well below the gate, so the filter was not built into the pipeline. Recommendation: delete v4 and keep the answer key and the comparison tools that do not depend on it. The founder has not yet decided.
+
+## If v4 is kept
+
+1. Stop it splitting one consultation or letter into several facts, which needs changed prompts and so a paid run.
 2. Add the missing hospital-letter and ward-note facts to the key, then have a GP review it.
-3. Find why both pipelines miss most examination findings.
 
-Only then is another paid run worth asking for.
+Useful either way: find why both pipelines miss most examination findings.
