@@ -535,6 +535,11 @@ def _report_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[
         (w.case, draft, "b" * 64),
     )
     admin.execute(
+        "insert into app.report_page_manifests (case_id, report_version_id, revision_number, manifest_hash,"
+        " manifest_rows) values (%s, %s, 0, %s, '[]')",
+        (w.case, draft, "c" * 64),
+    )
+    admin.execute(
         "insert into app.report_servings (case_id, report_version_id, served_on, sent_via)"
         " values (%s, %s, current_date, 'email')",
         (w.case, served),
@@ -593,6 +598,7 @@ def _report_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[
         "citations": 1,
         "final_check_runs": 1,
         "report_snapshots": 1,
+        "report_page_manifests": 1,
         "report_servings": 1,
         "spot_checks": 1,
         "time_entries": 1,
