@@ -763,8 +763,8 @@ def _after_serving_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -
 
 
 def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[str, int]:
-    """Slice A's page versions, obligations and ledger (migrations 0180 to 0182): one obligation carried to a second,
-    with its transfer and disposition."""
+    """Slice A's page versions, obligations, ledger and AI runs (migrations 0180 to 0182, 0184): one obligation
+    carried to a second (with its transfer and disposition), and a run with an event and an answer given twice."""
     page = seed.page(w.case, seed.document(w.case), 980)
 
     def one(query: str, *params: object) -> uuid.UUID:
@@ -785,14 +785,22 @@ def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> di
         source,
         bytes(32),
     )
+    run = one(
+        "insert into app.focus_runs (case_id, focus_version_id, model_id, prompt_version, prompt_hash, pack_versions,"
+        " max_output_tokens, batch_settings, config_hash) select %s, id, 'zz', '1', 'zz', '{}', 1, '{}', 'zz'"
+        " from app.focus_versions where case_id = %s returning id",
+        w.case,
+        w.case,
+    )
     first, second = (
         one(
-            "insert into app.page_review_obligations (case_id, page_id, source_version_id, origin, label_key,"
-            " text_version_id) values (%s, %s, %s, %s, 'zz_label', %s) returning id",
+            "insert into app.page_review_obligations (case_id, page_id, source_version_id, origin, label_key, run_id,"
+            " text_version_id) values (%s, %s, %s, %s, 'zz_label', %s, %s) returning id",
             w.case,
             page,
             source,
             origin,
+            run,
             text,
         )
         for origin in ("core", "ai_positive")
@@ -811,15 +819,37 @@ def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> di
         " values (%s, 1, 1, 0)",
         (w.case,),
     )
+    job = seed.job(w.case, kind="read_focus_entries")
+    admin.execute(
+        "insert into app.focus_run_events (case_id, run_id, kind, job_id) values (%s, %s, 'job_joined', %s)",
+        (w.case, run, job),
+    )
+    entry = uuid.uuid4()
+    earlier = None
+    for _ in range(2):  # the later answer points back at the earlier one
+        earlier = one(
+            "insert into app.focus_run_results (case_id, run_id, entry_id, page_id, text_version_id, batch_id, status,"
+            " supersedes_id) values (%s, %s, %s, %s, %s, gen_random_uuid(), 'not_read', %s) returning id",
+            w.case,
+            run,
+            entry,
+            page,
+            text,
+            earlier,
+        )
     return {
         "documents": 1,
         "pages": 1,
+        "jobs": 1,
         "page_source_versions": 1,
         "page_text_versions": 1,
         "page_review_obligations": 2,
         "page_review_obligation_transfers": 1,
         "page_review_dispositions": 1,
         "case_review_ledgers": 1,
+        "focus_runs": 1,
+        "focus_run_events": 1,
+        "focus_run_results": 2,
     }
 
 
