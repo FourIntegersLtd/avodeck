@@ -33,6 +33,7 @@ from app.core.contracts.instructing_parties import instructing_party_contacts
 from app.core.contracts.wording_lock import try_hold_for_signing
 from app.core.errors import ApiError
 from app.core.http import DbConn
+from app.features.report.assemble import opened_page_ids, served_screening_appendix
 from app.features.report.checks import (
     checks_moved_on,
     declaration_version,
@@ -151,6 +152,10 @@ async def _scope_unchanged(
         raise conflict("final_check_needed", "What you reviewed has changed since the final check. Run it again.")
 
 
+# Shown only once the version is served: it names the issue of pages the expert had not read when they signed.
+SCREENING_SNAPSHOT = "screening_appendix"
+
+
 async def _findings_decided(conn: Any, case_id: uuid.UUID) -> None:
     """The extra checks can run again after the final check passed: nothing they found since is sealed over."""
     if await undecided_finding_ids(conn, case_id):
@@ -263,7 +268,11 @@ async def sign_report(
             " values (%s, %s, %s, %s, %s)",
             (case_id, version_id, fmt, paths[fmt], hashes[fmt]),
         )
-    for snap_kind, content in (await frozen(conn, case_id, pack, signature, figures)).items():
+    sealed_with = await frozen(conn, case_id, pack, signature, figures)
+    screening = await served_screening_appendix(conn, case_id, reads, pack, opened_page_ids)
+    if screening is not None:
+        sealed_with[SCREENING_SNAPSHOT] = {"lines": screening}
+    for snap_kind, content in sealed_with.items():
         plain = canonical(content)
         sealed = await crypto.encrypt(conn, case_id, plain, purpose=snapshot_purpose(snap_kind))
         await conn.execute(
@@ -352,8 +361,10 @@ async def version_snapshots(
     if await cur.fetchone() is None:
         raise not_found()
     cur = await conn.execute(
-        "select kind, content, sha256, created_at from app.report_snapshots where report_version_id = %s order by kind",
-        (version_id,),
+        "select kind, content, sha256, created_at from app.report_snapshots s where report_version_id = %s"
+        " and (kind <> %s or exists (select 1 from app.report_servings v where v.report_version_id ="
+        " s.report_version_id)) order by kind",
+        (version_id, SCREENING_SNAPSHOT),
     )
     out: list[SnapshotOut] = []
     for kind, content, digest, at in await cur.fetchall():

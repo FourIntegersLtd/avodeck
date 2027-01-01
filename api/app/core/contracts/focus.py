@@ -988,3 +988,33 @@ async def _unfinished(conn: AsyncConnection, case_id: uuid.UUID, kind: str) -> L
     assert row is not None
     under_way, newest = row
     return "scoring" if under_way else "failed" if newest == "failed" else None
+
+
+class ScreeningResult(BaseModel):
+    """One answer of the AI screening (`focus_run_results`). `run_finished`: its run has a `run_finished` event.
+    `words_current`: the words it was about have not been superseded. Content: grades of the screening."""
+
+    seq: int
+    run_id: uuid.UUID
+    run_finished: bool
+    entry_id: uuid.UUID
+    page_id: uuid.UUID
+    status: str
+    grade: str | None
+    words_current: bool
+
+
+async def screening_results(conn: AsyncConnection, case_id: uuid.UUID) -> list[ScreeningResult]:
+    """Every answer the screening has given for the case, oldest first, under any focus version. A later answer about
+    an entry replaces an earlier one; nothing is changed or removed."""
+    cur = await conn.execute(
+        "select a.seq, a.run_id,"
+        " exists (select 1 from app.focus_run_events e where e.run_id = a.run_id and e.kind = 'run_finished'),"
+        " a.entry_id, a.page_id, a.status, a.grade,"
+        " coalesce((select v.superseded_at is null from app.page_text_versions v where v.id = a.text_version_id),"
+        " false)"
+        " from app.focus_run_results a where a.case_id = %s order by a.seq",
+        (case_id,),
+    )
+    names = list(ScreeningResult.model_fields)
+    return [ScreeningResult(**dict(zip(names, row, strict=True))) for row in await cur.fetchall()]

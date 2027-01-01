@@ -25,6 +25,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from app.core.config import focus_obligations_on
 from app.core.contracts import ai_calls, focus, opinions, profile, questions
 from app.core.contracts.case_identity import court_number
 from app.core.contracts.case_names import party_names
@@ -43,6 +44,7 @@ from app.features.report import method_help
 from app.features.report.provenance import Completeness, completeness, page_states, usable_pages
 from app.features.report.scope_facts import current_spot_check, fact_lines, gone_words, pile_in_sight, scope_facts
 from app.features.report.scope_unread import software_unread, unread_lines
+from app.features.report.screening_appendix import appendix_lines
 from app.features.report.words import by_number, counted, page_ranges, section_label, word, wording
 
 OPINION = "opinion"
@@ -701,7 +703,33 @@ async def review_scope(
         out.append(Para(word(language, "scope_unopened", pages=page_ranges(unopened))))
     if unreadable:
         out.append(Para(word(language, "scope_unreadable", pages=page_ranges(unreadable))))
+    if focus_obligations_on():
+        page_nos = {pid: s.no for pid, s in states.items()}
+        found = await appendix_lines(conn, case_id, pack, page_nos=page_nos, seen=read | served)
+        out += [Para(line) for line in found]
     return out
+
+
+async def served_screening_appendix(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    reads: PageReadLog | None,
+    pack: MergedPack,
+    opened_pages: OpenedPages = served_page_ids,
+) -> list[str] | None:
+    """The screening appendix as it is kept with a version and shown once that version is served
+    (`screening_appendix`). Signing stores it, the last moment a version takes new rows, so it says what the sealed
+    files say and nothing later changes it. None when there is no such appendix."""
+    if not focus_obligations_on() or await review_scope_active(conn, case_id) is None:
+        return None
+    states = await page_states(conn, case_id)
+    cur = await conn.execute("select named_expert_id from app.cases where id = %s", (case_id,))
+    row = await cur.fetchone()
+    seen: set[uuid.UUID] = set()
+    if reads is not None and row is not None:
+        seen = await reads.read_page_ids(conn, case_id, row[0]) | await opened_pages(conn, case_id, row[0])
+    page_nos = {pid: s.no for pid, s in states.items()}
+    return await appendix_lines(conn, case_id, pack, page_nos=page_nos, seen=seen)
 
 
 async def _spot_check_line(conn: AsyncConnection, case_id: uuid.UUID, language: str, gone: str) -> str:
