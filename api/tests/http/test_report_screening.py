@@ -43,8 +43,8 @@ from tests.http.test_report_focus_scope import (
 )
 from tests.support.db import ClientFor
 from tests.support.focus import add_focus_issue, add_focus_version
-from tests.support.seed import Seed
 from tests.support.review_rows import stamp_basis
+from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
 

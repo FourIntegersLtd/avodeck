@@ -8,6 +8,7 @@ import psycopg
 
 from app.core.packs import default_library
 
+
 def _one(admin: psycopg.Connection, query: str, *params: object) -> uuid.UUID:
     row = admin.execute(query, params).fetchone()
     assert row is not None

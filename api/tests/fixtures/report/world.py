@@ -28,8 +28,8 @@ from app.core.packs import default_library
 from app.core.storage import CaseFileStorage
 from tests.support.contracts import add_fact, add_question
 from tests.support.packs import Combo
-from tests.support.seed import Seed
 from tests.support.review_rows import stamp_basis
+from tests.support.seed import Seed
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "setup" / "template.docx"
 PLAN = "review 3/52 if no better"
