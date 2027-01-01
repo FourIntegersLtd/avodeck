@@ -554,3 +554,20 @@ async def test_a_reading_passed_on_from_a_removed_original_is_not_asked_of_its_c
     assert [o.page_id for o in await open_for(api_db, case, expert)] == [third]
     set_quarantine(admin, third)  # nowhere left that it went: the original's copy answers for it
     assert [o.page_id for o in await open_for(api_db, case, expert)] == [other]
+
+
+async def test_a_copy_with_no_picture_version_is_not_listed_while_another_copy_can_be_read(
+    api_db: Database, admin: psycopg.Connection, seed: Seed
+) -> None:
+    expert = seed.person()
+    case = seed.case(seed.org(members={expert: "owner"}), expert)
+    document = seed.document(case)
+    original, unversioned, readable = (seed.page(case, document, n) for n in (1, 2, 3))
+    version, other = (new_page_version(admin, case, page) for page in (original, readable))
+    owe(admin, case, original, version)
+    set_copy(admin, unversioned, original)
+    set_copy(admin, readable, original)
+    set_quarantine(admin, original)
+    assert [(o.page_id, o.source_version_id) for o in await open_for(api_db, case, expert)] == [(readable, other)]
+    set_quarantine(admin, readable)
+    assert [(o.page_id, o.source_version_id) for o in await open_for(api_db, case, expert)] == [(unversioned, version)]

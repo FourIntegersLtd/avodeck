@@ -692,3 +692,84 @@ async def test_reconciling_several_split_pages_loads_the_ledger_at_most_once(
             await review_reconcile._splits(conn, w.case_id)
         assert len(loads) == expected
     assert all(obligations(w, half) for pair in halves for half in pair)
+
+
+# What a removed page owed is asked of pages that can be read, whatever was split -----------------------------------
+
+
+async def opened(w: World) -> list[uuid.UUID]:
+    return [page for page, _ in await open_pages(w)]
+
+
+async def owed_original_and_copy(w: World) -> tuple[uuid.UUID, uuid.UUID]:
+    (original, copy), (version, _) = await copies(w)
+    await owe(w, original, version)
+    confirm_copy_again(w, copy, original)
+    await reconcile(w)
+    return original, copy
+
+
+async def test_the_halves_of_a_split_copy_owe_and_the_split_copy_is_not_listed(w: World) -> None:
+    original, copy = await owed_original_and_copy(w)
+    halves, _ = await cut(w, copy, 4)
+    await reconcile(w)
+    set_quarantine(w.admin, original)
+    await reconcile(w)
+    assert await opened(w) == halves
+
+
+async def test_a_copy_owes_when_both_halves_of_its_original_are_removed_unread(w: World) -> None:
+    original, copy = await owed_original_and_copy(w)
+    halves, _ = await cut(w, original, 4)
+    await reconcile(w)
+    for half in halves:
+        set_quarantine(w.admin, half)
+    await reconcile(w)
+    assert await opened(w) == [copy]
+
+
+@pytest.mark.parametrize("read", [True, False])
+async def test_new_pictures_of_a_half_do_not_carry_a_handed_on_reading_again(w: World, read: bool) -> None:
+    (kept, copy), (_, copy_version) = await copies(w)
+    await owe(w, copy, copy_version)
+    await give(w, copy, kept)
+    undo_copy(w, copy)
+    halves, versions = await cut(w, copy, 4)
+    await reconcile(w)
+    if read:
+        add_read(w.admin, w.case_id, halves[0], w.expert, versions[0])
+        await reconcile(w)
+    counts = [(await opened(w)).count(halves[0])]
+    for n in range(3):
+        await w.version(halves[0], f"straighten:{n}", f"n{n}")
+        await reconcile(w)
+        counts.append((await opened(w)).count(halves[0]))
+    assert counts == [0 if read else 1] * 4
+
+
+@pytest.mark.parametrize("copy_read", [False, True])
+async def test_a_copys_computed_duty_does_not_change_where_the_original_says_it_moved(
+    w: World, copy_read: bool
+) -> None:
+    (original, copy), (version, copy_version) = await copies(w)
+    first = await owe(w, original, version)
+    await w.version(original, "straighten:2", "b")
+    confirm_copy_again(w, copy, original)
+    set_quarantine(w.admin, original)
+    if copy_read:
+        add_read(w.admin, w.case_id, copy, w.expert, copy_version)
+    async with w.job() as conn:
+        history = await contract.obligation_history(conn, w.case_id)
+    (record,) = [r for r in history if r.disposition == "transferred"]
+    assert (record.id, record.moved_to) == (first, (original,))
+    assert len({r.id for r in history}) == len(history)
+
+
+async def test_another_copy_of_a_removed_page_owes_when_the_copy_that_gave_the_duty_is_removed_too(w: World) -> None:
+    (kept, copy, other), (_, copy_version, _) = await copies(w, 3)
+    await owe(w, copy, copy_version)
+    await give(w, copy, kept)
+    confirm_copy_again(w, other, kept)
+    set_quarantine(w.admin, kept)
+    set_quarantine(w.admin, copy)
+    assert await opened(w) == [other]
