@@ -40,7 +40,7 @@ from tests.repository.test_pipeline_record_entries import add_entry
 from tests.support.facts_seed import insert_fact
 from tests.support.files import build_app, local_storage
 from tests.support.focus import add_focus_issue, add_focus_term, add_focus_version
-from tests.support.page_versions import read_body
+from tests.support.page_versions import read_body, version_page
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -85,6 +85,7 @@ def serve(admin: psycopg.Connection, aconn: psycopg.AsyncConnection, storage: Ca
         page = w["pages"][n]
         path = page_image_path(w["case"], page)
         admin.execute("update app.pages set image_path = %s where id = %s", (path, page))
+        version_page(admin, w["case"], page)
         await storage.put(path, await CRYPTO.encrypt(aconn, w["case"], _jpeg(), purpose=path))
         got = await (await client_for(person)).get(f"/v1/cases/{w['case']}/pages/{n}/image")
         assert got.status_code == 200

@@ -15,9 +15,9 @@ def version_page(admin: psycopg.Connection, case: uuid.UUID, page: uuid.UUID) ->
     ).fetchone()
     if row is None:
         row = admin.execute(
-            "insert into app.page_source_versions (case_id, page_id, source_event) values (%s, %s, 'zz:test')"
+            "insert into app.page_source_versions (case_id, page_id, source_event) values (%s, %s, %s)"
             " returning id",
-            (case, page),
+            (case, page, f"zz:{uuid.uuid4()}"),
         ).fetchone()
     assert row is not None
     return row[0]
@@ -43,6 +43,23 @@ def shown(admin: psycopg.Connection, case: uuid.UUID, page_no: int, person: uuid
         (person, version),
     )
     return str(version)
+
+
+def served(admin: psycopg.Connection, pages: list[uuid.UUID], person: uuid.UUID) -> None:
+    """The receipts of these pages for this person, each for the page's current version (made if it has none)."""
+    admin.execute(
+        "insert into app.page_source_versions (case_id, page_id, source_event)"
+        " select (select c.id from app.cases c where c.bundle_id = p.bundle_id order by c.created_at, c.id limit 1),"
+        " p.id, 'zz:served' from app.pages p where p.id = any(%s) and not exists (select 1 from"
+        " app.page_source_versions v where v.page_id = p.id and v.superseded_at is null)",
+        (pages,),
+    )
+    admin.execute(
+        "insert into app.page_pictures_served (page_id, case_id, person_id, source_version_id)"
+        " select page_id, case_id, %s, id from app.page_source_versions"
+        " where page_id = any(%s) and superseded_at is null on conflict do nothing",
+        (person, pages),
+    )
 
 
 ADMIN_DSN = ""  # set by conftest's `test_database_dsns`, so that a call site needs no database fixture of its own

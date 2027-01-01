@@ -33,7 +33,7 @@ from app.core.storage import CaseFileStorage
 from app.features.pipeline.paths import page_image_path
 from tests.fixtures.stub_facts import load_stub_facts
 from tests.support.files import build_app, local_storage
-from tests.support.page_versions import read_body
+from tests.support.page_versions import read_body, version_page
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -212,6 +212,7 @@ async def test_the_page_picture_is_streamed_and_never_cached(
     path = page_image_path(world["case"], page)
     admin.execute("update app.pages set image_path = %s where id = %s", (path, page))
     picture = b"\xff\xd8\xff synthetic picture"
+    version_page(admin, world["case"], page)
     await storage.put(path, await CRYPTO.encrypt(aconn, world["case"], picture, purpose=path))
 
     response = await (await client_for(world["expert"])).get(f"{base(world)}/pages/1/image")

@@ -30,7 +30,7 @@ from app.core.storage import CaseFileStorage
 from app.features.pipeline.paths import page_image_path
 from tests.fixtures.stub_facts import PAGE_HEIGHT, PAGE_WIDTH, load_stub_facts
 from tests.support.files import build_app, local_storage
-from tests.support.page_versions import read_body
+from tests.support.page_versions import read_body, version_page
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -217,6 +217,7 @@ async def test_the_small_picture_for_the_page_strip_is_small_and_never_cached(
 ) -> None:
     path = page_image_path(world["case"], world["page_id"])
     admin.execute("update app.pages set image_path = %s where id = %s", (path, world["page_id"]))
+    version_page(admin, world["case"], world["page_id"])
     out = io.BytesIO()
     Image.new("RGB", (1000, 1400), "white").save(out, "JPEG")
     await storage.put(path, await CRYPTO.encrypt(aconn, world["case"], out.getvalue(), purpose=path))

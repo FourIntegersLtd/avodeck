@@ -14,6 +14,7 @@ import psycopg
 
 from tests.support.contracts import add_fact, add_question, add_report_version
 from tests.support.focus import add_focus_issue, add_focus_term, add_focus_version
+from tests.support.page_versions import served
 from tests.support.seed import Seed
 
 
@@ -362,7 +363,7 @@ def _reader_logs(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[st
         "insert into app.second_readings (case_id, page_id, requested_by) values (%s, %s, %s)",
         (w.case, page, w.expert),
     )
-    # Tables keyed by the page, the fact or the job only (no `case_id`), so they are not in the counts below.
+    # Tables not in the purge order, so they are not in the counts below.
     admin.execute(
         "insert into app.page_transcriptions (page_id, person_id, text) values (%s, %s, %s)",
         (page, w.expert, b"sealed"),
@@ -372,10 +373,7 @@ def _reader_logs(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[st
         " values (%s, %s, 'needs_clearer_copy', 'x')",
         (page, w.expert),
     )
-    admin.execute(
-        "insert into app.page_pictures_served (page_id, person_id) values (%s, %s)",
-        (page, w.expert),
-    )
+    served(admin, [page], w.expert)
     admin.execute(
         "insert into app.fact_flag_history (fact_id, page_id, flagged_for, flagged_by, flagged_at)"
         " values (%s, %s, 'points', %s, now())",
