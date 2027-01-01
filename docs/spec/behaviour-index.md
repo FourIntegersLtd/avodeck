@@ -92,6 +92,10 @@ One line per table, answering the behaviour questions in plain words: who owns i
 | `page_stage_results` | A | Worker | One per page, stage and version | Never changed; removed when the page is to be read afresh (new words, reprocess or retry), then added again | Case deletion (kept while another case reads the bundle) |
 | `page_regions` | A | Worker | Many per page | Only `superseded_at` is set, once; shown only after the page is read | Case deletion (kept while another case reads the bundle) |
 | `fact_possible_duplicates` | A | Worker adds; named expert resolves | One per pair | `resolved_at` set | Case deletion |
+| `late_fact_acknowledgements` | B | Named expert (verifying), after reading the page | Many per page | Append-only; no longer current when the system changes the page's facts | Case deletion |
+| `fact_resolutions` | B | Named expert (verifying), after reading the page | Many per fact | Append-only; counts only for the fact as it then stood | Case deletion |
+| `region_dispositions` | B | Named expert (verifying), after reading the page | Many per region; the latest counts | Append-only | Case deletion |
+| `own_eyes_checks` | B | Anyone who can read the page, after reading it | Many per page; each says whether it was the named expert's | Append-only | Case deletion |
 | `fact_question_links` | D | Named expert | Many | State machine; stale when fact or question changes | Case deletion |
 | `check_config` | D | The expert | One per check per expert, including checks they add | Edit freely | With the person |
 | `findings` | D | Worker; named expert decides | Many | Decisions kept across re-runs; gone, never deleted; decided gone stays listed | Case deletion |
