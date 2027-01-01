@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 import uuid
 from collections.abc import Iterator
+from pathlib import Path
 
 import psycopg
 import pytest
 
 from app.core.contracts.case_tables import BUNDLE_SCOPED_TABLES, CASE_TABLES, PURGE_ORDER
 from tests.support.contracts import add_fact
+from tests.support.lock_waits import queued_behind_a_lock
 from tests.support.seed import Seed
 
 STATES = ("cut", "words_available", "extracted", "checked", "failed")
@@ -406,7 +409,7 @@ def test_another_persons_read_does_not_make_a_fact_late(
     assert fact is not None and _needs(admin, fact[0]) == []
 
 
-def test_nothing_changes_with_the_flag_off(
+def test_a_case_without_a_processing_state_gets_no_late_facts(
     admin: psycopg.Connection, worker_dsn: str, world: dict[str, uuid.UUID]
 ) -> None:
     """Only the progressive pipeline sets `processing_state`; without it the existing pipeline's facts are as before."""
@@ -473,3 +476,91 @@ def test_the_runtime_roles_hold_only_the_grants_they_need(admin: psycopg.Connect
         ("app_worker", "fact_possible_duplicates", "SELECT"),
         ("app_worker", "fact_possible_duplicates", "INSERT"),
     }
+
+
+# --- late: a fact and a read at the same moment -------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_a_fact_written_while_the_page_is_being_read_is_late(
+    admin: psycopg.Connection, admin_dsn: str, worker_dsn: str, world: dict[str, uuid.UUID]
+) -> None:
+    case, page = world["case"], world["page"]
+    add_word(admin, case, page)
+    admin.execute("update app.cases set processing_state = 'extracting' where id = %s", (case,))
+    async with (
+        await psycopg.AsyncConnection.connect(admin_dsn) as reader,
+        await psycopg.AsyncConnection.connect(worker_dsn) as job,
+    ):
+        await job.execute("select set_config('app.job_case_id', %s, false)", (str(case),))
+        await job.commit()
+        await reader.execute(
+            "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds) values (%s, %s, %s, 5)",
+            (case, page, world["expert"]),
+        )
+        writing = asyncio.create_task(job.execute(INSERT_FACT, (case, page)))
+        waited = await queued_behind_a_lock(writing, admin_dsn)
+        await reader.commit()
+        row = await (await asyncio.wait_for(writing, 5)).fetchone()
+        await job.commit()
+    assert waited, "the write did not wait for the read being recorded"
+    assert row is not None and _needs(admin, row[0]) == ["late"]
+
+
+# --- migrations on a live database --------------------------------------------------------------------
+
+MIGRATIONS = Path(__file__).parents[3] / "supabase" / "migrations"
+
+
+def migration(number: str) -> str:
+    (found,) = MIGRATIONS.glob(f"{number}_pipeline_*.sql")
+    return found.read_text()
+
+
+@pytest.mark.parametrize("number", ["0169", "0170"])
+def test_the_migration_gives_up_soon_rather_than_queue_writes(number: str) -> None:
+    sql = migration(number)
+    assert sql.index("set lock_timeout = '3s';") < sql.index("alter table") < sql.index("reset lock_timeout;")
+
+
+def test_the_checks_on_existing_tables_are_added_without_scanning_them(admin: psycopg.Connection) -> None:
+    rows = admin.execute(
+        "select conname, convalidated from pg_constraint where contype = 'c' and (conrelid, conname) in ("
+        " select a.attrelid, x.conname from pg_attribute a join pg_constraint x"
+        " on x.conrelid = a.attrelid and a.attnum = any(x.conkey)"
+        " where a.attrelid in ('app.pages'::regclass, 'app.cases'::regclass, 'app.facts'::regclass)"
+        " and a.attname = any(%s))",
+        (
+            ["state", "state_reason", "processing_state", "occurrence_id", "entry_anchor", "field_word_ids",
+             "alternate_word_ids", "conflict_word_ids", "needs_resolution"],
+        ),
+    ).fetchall()
+    assert len(rows) == 10 and not any(validated for _, validated in rows), rows
+
+
+def test_the_new_select_policies_are_left_in_the_once_per_query_form() -> None:
+    sql = migration("0170")
+    assert sql.index("create policy fact_possible_duplicates_job") < sql.index(
+        "select app.use_accessible_id_sets();"
+    )
+
+
+def test_the_backfill_gives_existing_pages_their_state(
+    admin: psycopg.Connection, seed: Seed, world: dict[str, uuid.UUID]
+) -> None:
+    read = seed.page(world["case"], world["doc"], 2)
+    admin.execute("update app.pages set text_source = 'ocr' where id = %s", (world["page"],))
+    admin.execute("update app.pages set text_source = 'ocr' where id = %s", (read,))
+    admin.execute(
+        "insert into app.page_analysis (page_id, bundle_id, extracted_at)"
+        " select id, bundle_id, now() from app.pages where id = %s",
+        (read,),
+    )
+    admin.execute(migration("0173"))
+    rows = admin.execute(
+        "select state from app.pages where id = any(%s) order by bundle_page_no", ([world["page"], read],)
+    ).fetchall()
+    assert rows == [("words_available",), ("extracted",)]
+    with pytest.raises(psycopg.Error) as err:  # the guard is back on
+        move(admin, world["page"], "checked")
+    assert refused(err)

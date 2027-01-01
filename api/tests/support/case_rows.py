@@ -768,6 +768,38 @@ def _after_serving_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -
     }
 
 
+def _page_state_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[str, int]:
+    """The P2s tables (0170): made-up ids, word ids and codes only."""
+    page = seed.page(w.case, seed.document(w.case), 801)
+    admin.execute(
+        "insert into app.ocr_words (page_id, bundle_id, n, word_id, text, polygon, confidence, source)"
+        " select id, bundle_id, 1, 'w1', %s, array[0,0,1,0,1,1,0,1]::real[], 0.9, 'ocr' from app.pages where id = %s",
+        (b"sealed", page),
+    )
+    first, second = (add_fact(admin, w.case, page, word_ids=["w1"]) for _ in range(2))
+    admin.execute(
+        "insert into app.fact_possible_duplicates (case_id, fact_id, other_fact_id) values (%s, %s, %s)",
+        (w.case, first, second),
+    )
+    admin.execute(
+        "insert into app.processing_revisions (case_id, number, hash)"
+        " select %s, coalesce(max(number), 0) + 1, %s from app.processing_revisions where case_id = %s",
+        (w.case, "a" * 64, w.case),
+    )
+    admin.execute("insert into app.page_stage_results (page_id, stage, stage_version) values (%s, 'zz', 1)", (page,))
+    admin.execute("insert into app.page_regions (page_id, word_ids, reason) values (%s, '{w1}', 'no_fact')", (page,))
+    return {
+        "documents": 1,
+        "pages": 1,
+        "ocr_words": 1,
+        "facts": 2,
+        "fact_possible_duplicates": 1,
+        "processing_revisions": 1,
+        "page_stage_results": 1,
+        "page_regions": 1,
+    }
+
+
 SEEDERS = (
     _documents_pages_facts,
     _jobs,
@@ -785,6 +817,7 @@ SEEDERS = (
     _report_tables,
     _after_serving_tables,
     _trial_tables,
+    _page_state_tables,
 )
 
 

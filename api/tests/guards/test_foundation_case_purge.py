@@ -71,6 +71,8 @@ BUNDLE_SCOPED_TABLES = frozenset(
         "exhibits",
         "pages",
         "documents",
+        "page_stage_results",
+        "page_regions",
     }
 )
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -14,6 +15,7 @@ from psycopg import AsyncConnection
 from app.core.contracts.facts import citable_facts
 from app.core.contracts.reading import PageReads
 from tests.support.contracts import add_fact
+from tests.support.lock_waits import queued_behind_a_lock
 from tests.support.seed import Seed
 
 
@@ -188,3 +190,109 @@ def test_the_flag_is_off_by_default() -> None:
     assert pipeline_progressive_ready({"PIPELINE_PROGRESSIVE_READY": "1"}) is True
     with pytest.raises(ConfigError):
         pipeline_progressive_ready({"PIPELINE_PROGRESSIVE_READY": "maybe"})
+
+
+def sibling_of(admin: psycopg.Connection, seed: Seed, case: uuid.UUID) -> uuid.UUID:
+    """A second live case that reads the same bundle (ADR 0034)."""
+    expert = seed.person()
+    other = seed.case(seed.org(kind="team", members={expert: "owner"}), expert)
+    admin.execute(
+        "update app.cases set bundle_id = (select bundle_id from app.cases where id = %s) where id = %s",
+        (case, other),
+    )
+    return other
+
+
+def chained(previous: str, *moves: tuple[uuid.UUID, str]) -> str:
+    return hashlib.sha256("\n".join([previous, *(f"{p}:{s}" for p, s in moves)]).encode()).hexdigest()
+
+
+def revisions(admin: psycopg.Connection, case: uuid.UUID) -> list[tuple[int, str]]:
+    return admin.execute(  # type: ignore[return-value]
+        "select number, hash from app.processing_revisions where case_id = %s order by number", (case,)
+    ).fetchall()
+
+
+@pytest.mark.anyio
+async def test_moving_a_page_raises_the_revision_of_every_case_on_the_bundle(
+    admin: psycopg.Connection, seed: Seed, worker_dsn: str, world: dict[str, uuid.UUID]
+) -> None:
+    from app.core.contracts import page_states as contract
+
+    case, page = world["case"], world["page"]
+    other = sibling_of(admin, seed, case)
+    async with worker(worker_dsn, case) as conn:
+        await contract.advance_page(conn, page, "words_available")
+    expected = [(1, chained("", (page, "words_available")))]
+    assert revisions(admin, case) == expected
+    assert revisions(admin, other) == expected
+
+
+@pytest.mark.anyio
+async def test_a_job_records_moves_for_its_own_bundle_only(
+    admin: psycopg.Connection, seed: Seed, worker_dsn: str, api_dsn: str, world: dict[str, uuid.UUID]
+) -> None:
+    stranger = seed.person()
+    elsewhere = seed.case(seed.org(kind="team", members={stranger: "owner"}), stranger)
+    record = "select app.record_page_moves(%s::uuid[])"
+    async with worker(worker_dsn, elsewhere) as conn:
+        with pytest.raises(psycopg.Error) as err:
+            await conn.execute(record, ([world["page"]],))
+        assert err.value.sqlstate == "AV409"
+    async with person(api_dsn, world["expert"]) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            await conn.execute(record, ([world["page"]],))
+    assert revisions(admin, world["case"]) == []
+
+
+@pytest.mark.anyio
+async def test_a_batch_of_moves_makes_one_revision(
+    admin: psycopg.Connection, seed: Seed, worker_dsn: str, world: dict[str, uuid.UUID]
+) -> None:
+    from app.core.contracts import page_states as contract
+
+    case, first = world["case"], world["page"]
+    doc = admin.execute("select document_id from app.pages where id = %s", (first,)).fetchone()
+    assert doc is not None
+    second = seed.page(case, doc[0], 2)
+    async with worker(worker_dsn, case) as conn:
+        await contract.advance_pages(conn, [])
+        await contract.advance_pages(
+            conn,
+            [contract.PageMove(first, "words_available"), contract.PageMove(second, "failed", "ocr_failed")],
+        )
+        await contract.advance_page(conn, first, "extracted")
+        states = [s.state for s in await contract.page_states(conn, case)]
+    one = chained("", (first, "words_available"), (second, "failed"))
+    assert revisions(admin, case) == [(1, one), (2, chained(one, (first, "extracted")))]
+    assert states == ["extracted", "failed"]
+
+
+@pytest.mark.anyio
+async def test_writing_a_fact_and_moving_a_page_at_once_do_not_deadlock(
+    admin: psycopg.Connection, admin_dsn: str, seed: Seed, worker_dsn: str, world: dict[str, uuid.UUID]
+) -> None:
+    """One order for the two locks (the revision's, then the page reads'), whoever writes first."""
+    from app.core.contracts import page_states as contract
+
+    case, page = world["case"], world["page"]
+    doc = admin.execute("select document_id from app.pages where id = %s", (page,)).fetchone()
+    assert doc is not None
+    second = seed.page(case, doc[0], 2)
+    admin.execute("update app.cases set processing_state = 'extracting' where id = %s", (case,))
+    insert = (
+        "insert into app.facts (case_id, page_id, kind, value, word_ids) values (%s, %s, 'zz_result', 'x', '{w1}')"
+    )
+    async with worker(worker_dsn, case) as one, worker(worker_dsn, case) as two:
+        await one.execute(insert, (case, page))
+
+        async def move_then_write() -> None:
+            await contract.advance_page(two, second, "words_available")
+            await two.execute(insert, (case, page))
+            await two.commit()
+
+        other = asyncio.create_task(move_then_write())
+        assert await queued_behind_a_lock(other, admin_dsn)
+        await contract.record_revision(one, case)
+        await one.commit()
+        await asyncio.wait_for(other, 10)
