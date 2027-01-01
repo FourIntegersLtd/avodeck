@@ -7,12 +7,17 @@ from typing import Any
 
 import pytest
 
+from app.core.ai.lane_quota import LaneQuota
+from app.core.config import LaneConfig
 from app.evals import capacity_sim as sim
 from app.evals import capacity_sim_report as report
 
 
 def _inputs(**lane1: Any) -> dict[str, Any]:
     values = report.load_inputs(report.INPUTS)
+    # The report takes each lane's quota from its scenario, so a test that runs the sim itself sets it.
+    values["lanes"]["lane1"]["tpm"] = 10_000_000
+    values["lanes"]["lane2"]["tpm"] = 20_000_000
     values["lanes"]["lane1"].update(lane1)
     return values
 
@@ -48,6 +53,7 @@ def test_one_server_matches_a_queue_worked_by_hand() -> None:
 def test_quota_is_never_passed() -> None:
     values = _inputs(tpm=400_000, rpm=12)
     values["lanes"]["lane2"].update(tpm=300_000)
+    values["limiter_hold"] = "settled"  # the strict rule: its own sums never pass the quota
     for seed in range(25):
         result = sim.simulate(values, pages=400, seed=seed)
         for name, lane in values["lanes"].items():
@@ -286,3 +292,114 @@ def test_the_same_report_comes_from_one_process_or_several() -> None:
     values = report.load_inputs(report.INPUTS)
     sizes: dict[str, Any] = {"runs": 2, "sizes": (100,), "concurrent": ()}
     assert report.render(values, workers=1, **sizes) == report.render(values, workers=3, **sizes)
+
+
+def _lane_quota(config: dict[str, Any]) -> LaneQuota:
+    huge = 10**12
+    return LaneQuota(
+        LaneConfig(
+            lane=1,
+            model_id="made-up",
+            output_burndown=config["weight"],
+            input_tpm=config["tpm"],
+            rpm=config["rpm"],
+            concurrency=config["concurrency"],
+            burst=huge,
+            max_tokens_batch=config["max_tokens"]["batch"],
+            max_tokens_sweep=config["max_tokens"]["sweep"],
+            max_tokens_retry=config["max_tokens"]["retry"],
+            max_reservation=huge,
+            max_in_flight=huge,
+        )
+    )
+
+
+def _replayed(config: dict[str, Any], calls: list[sim.Call]) -> list[float]:
+    """When the real `LaneQuota` would admit these calls, first come first served, each ending after its duration."""
+    quota = _lane_quota(config)
+    times = {t for c in calls for t in (c.ready_s, c.admitted_s, c.ended_s)}
+    times |= {t + sim.WINDOW_S for c in calls for t in (c.admitted_s, c.ended_s)}  # when a charge leaves
+    admitted: list[float] = []
+    open_calls: list[tuple[sim.Call, Any]] = []
+    for now in sorted(times):
+        for call, reserved in [pair for pair in open_calls if pair[0].ended_s <= now]:
+            if call.outcome == "error":
+                quota.release(reserved)
+            else:
+                cache = round(call.input_tokens * config["cache_write_share"])
+                quota.settle(
+                    reserved,
+                    input_tokens=call.input_tokens,
+                    output_tokens=call.output_tokens,
+                    cache_write_tokens=cache,
+                    now=now,
+                )
+            open_calls.remove((call, reserved))
+        while len(admitted) < len(calls) and calls[len(admitted)].ready_s <= now:
+            call = calls[len(admitted)]
+            admission = quota.admit(call.input_tokens, call.reserved - call.input_tokens, now)
+            if admission.reservation is None:
+                break
+            open_calls.append((call, admission.reservation))
+            admitted.append(now)
+    return admitted
+
+
+@pytest.mark.parametrize("limits", [{"tpm": 600_000}, {"rpm": 20}, {"concurrency": 3}])
+def test_the_sim_admits_as_the_real_lane_quota_does(limits: dict[str, int]) -> None:
+    values = _inputs(**limits, error_rate=0.2, service_samples=[[70.0, 100.0], [1.0, 400.0]])
+    values["limiter_hold"] = "reservation"
+    for seed in range(5):
+        result = sim.simulate(values, pages=400, seed=seed)
+        for name, config in values["lanes"].items():
+            calls = [c for c in result.calls if c.lane == name]
+            assert _replayed(config, calls) == pytest.approx([c.admitted_s for c in calls], abs=1e-3)
+        lane1 = result.lanes["lane1"]
+        assert lane1.throttles + lane1.full > 0
+
+
+@pytest.mark.parametrize(("fits_in", "sizes"), [(1, [5, 2, 1, 1, 3, 1, 2, 1, 1]), (2, [5, 2, 3, 1, 2])])
+def test_a_long_page_that_fits_once_split_is_not_escalated(fits_in: int, sizes: list[int]) -> None:
+    values = _plain()
+    values["lanes"]["lane1"].update(
+        truncation_rate=1.0, truncation_fits_split_share=1.0, truncation_fits_group_pages=fits_in
+    )
+    result = sim.simulate(values, pages=5, seed=1, ocr_done=[0.0] * 5)
+    assert [c.pages for c in result.calls] == sizes
+    assert [c.outcome for c in result.calls] == ["truncated" if n > fits_in else "ok" for n in sizes]
+    assert (result.pages_checked, result.pages_failed) == (5, 0)
+
+
+def test_more_quota_never_slows_the_median_under_reservation_beyond_the_noise() -> None:
+    medians = []
+    for tpm in (2_000_000, 5_000_000, 10_000_000, 20_000_000):
+        values = _inputs(tpm=tpm)
+        values["limiter_hold"] = "reservation"
+        medians.append(median(sim.simulate(values, pages=1_000, seed=s).completion_s[0] for s in range(15)))
+    noise = values["noise_s"]
+    assert all(more <= less + noise for less, more in zip(medians, medians[1:], strict=False))
+    assert medians[0] > medians[-1]
+
+
+def test_binding_is_named_only_from_the_noise_up() -> None:
+    assert report._binding(500.0, [420.0, 500.0, 500.0, 500.0, 500.0], 80.0).startswith("the minute quota")
+    assert report._binding(500.0, [500.0, 500.0, 419.0, 500.0, 500.0], 80.0).startswith("cut-off answers")
+    assert report._binding(500.0, [421.0, 500.0, 500.0, 500.0, 500.0], 80.0).startswith("none of these alone")
+    assert report._binding(500.0, [600.0] * 5, 80.0).startswith("none of these alone")
+
+
+def test_a_gate_at_its_limit() -> None:
+    assert report._verdict(90.0, 90, strict=False) == "inside"
+    assert report._verdict(90.1, 90, strict=False) == "outside"
+    assert report._verdict(300.0, 300, strict=True) == "outside"
+    assert report._verdict(299.9, 300, strict=True) == "inside"
+
+
+def test_the_report_states_the_cut_off_assumption_and_lists_only_the_inputs_it_used() -> None:
+    sources: list[tuple[str, Any, str]] = []
+    values = report.load_inputs(report.INPUTS, sources)
+    text = report.render(values, runs=2, sizes=(100,), concurrent=(), sources=sources, workers=1)
+    for wanted in ("endless", "fit alone", "fit in 1-2 pages", "none cut off"):
+        assert wanted in text, wanted
+    assert "| limiter_hold | reservation |" in text
+    assert "| lanes.lane1.tpm |" not in text and "| lanes.lane2.tpm |" not in text
