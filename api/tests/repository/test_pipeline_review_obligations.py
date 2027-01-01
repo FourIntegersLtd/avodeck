@@ -508,14 +508,16 @@ async def test_a_new_picture_of_the_copy_before_the_page_kept_is_removed(w: Worl
     assert await open_pages(w) == []
 
 
-async def test_a_copy_confirmed_again_of_another_page_while_it_owes_still_owes(w: World) -> None:
-    (kept, copy, other), (_, copy_version, _) = await copies(w, 3)
+async def test_a_copy_confirmed_again_of_another_page_while_it_owes_passes_it_to_that_page(w: World) -> None:
+    (kept, copy, other), (_, copy_version, other_version) = await copies(w, 3)
     await owe(w, copy, copy_version)
     await give(w, copy, kept)
     set_quarantine(w.admin, kept)
     confirm_copy_again(w, copy, other)
     async with w.job() as conn:
         await review_obligations.transfer_duplicate(conn, w.case_id, copy, other)
+    assert await open_pages(w) == [(other, other_version)]
+    set_quarantine(w.admin, other)  # removed too: the copy's again
     assert await open_pages(w) == [(copy, copy_version)]
 
 
