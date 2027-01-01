@@ -501,3 +501,43 @@ async def test_the_final_check_holds_no_issue_origin_or_grade_for_an_unread_page
     text = str(found)
     for word in ("zz_reason", "ai_positive", "clear", str(screen.issue())):
         assert word not in text
+
+
+# the sign-off screen ------------------------------------------------------------------------------------------------
+
+
+async def test_the_final_check_counts_the_unopened_may_pages_and_numbers_them_only(
+    client_for: ClientFor, worker_db: Database, screen: Screen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FOCUS_OBLIGATIONS", "true")
+    threshold(monkeypatch, 0.4)
+    run = screen.run()
+    grade_issues(screen, run, 3, {screen.issue(): "may"})
+    screen.grade(run, 2, "clear")
+    await build_now(client_for, worker_db, screen.w)
+
+    found = await check_now(client_for, worker_db, screen.w)
+
+    assert found["screening"] == {"may_pages": [3], "share_clear": 1, "share_screened": 2}
+    assert str(screen.issue()) not in str(found)
+
+
+async def test_with_no_threshold_the_final_check_has_no_share(
+    client_for: ClientFor, worker_db: Database, screen: Screen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FOCUS_OBLIGATIONS", "true")
+    screen.grade(screen.run(), 2, "clear")
+    await build_now(client_for, worker_db, screen.w)
+
+    found = await check_now(client_for, worker_db, screen.w)
+
+    assert found["screening"] == {"may_pages": []}
+
+
+async def test_with_the_flag_off_the_final_check_has_no_screening(
+    client_for: ClientFor, worker_db: Database, screen: Screen
+) -> None:
+    screen.grade(screen.run(), 3, "may")
+    await build_now(client_for, worker_db, screen.w)
+
+    assert "screening" not in await check_now(client_for, worker_db, screen.w)
