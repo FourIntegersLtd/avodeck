@@ -144,7 +144,7 @@ on conflict (case_id) do update
 Then count again, and repeat until the repair says `INSERT 0 0`. What may be left:
 
 - `waiting_on_hold`: falls to 0 like the others; a case on hold is reconciled by its own job, `reconcile_review`.
-- `waiting_other`: processing never finished (press "Try again" on the case), or focused review is on and the expert has not set the period to read in full.
+- `waiting_other`: processing never finished (press "Try again" on the case), or focused review is on and the expert has not set the period to read in full. It also counts a case read before entries existed, which is never reconciled and needs nothing: with focused review off, signing asks for every page read and no ledger.
 - `no_ledger_row` must be 0. A case with no pages has no row and is not counted; it gets one when its bundle is processed.
 
 **Way back:** none needed. The rows are not read by the old code.
@@ -215,7 +215,7 @@ Expect `FOCUS_OBLIGATIONS=1` twice, and both services `SUCCESS`. Then run "Check
 Merge it only when all of these hold:
 
 - The flag has been on, and a report has been checked and signed with it on.
-- Step 4's count shows `waiting_on_hold`, `waiting_for_a_job` and `waiting_other` all 0. After P6a a case that is not reconciled cannot be signed.
+- Step 4's count shows `waiting_on_hold`, `waiting_for_a_job` and `waiting_other` all 0. After P6a a case with focused review on that is not reconciled cannot be signed.
 - P1e is live.
 - P6a still asks for **every page** when focused review is off. Such a case owes only pages that failed to process: in the rehearsal one with three unread pages owed none, so without `all_pages_read` it could be signed unread.
 
