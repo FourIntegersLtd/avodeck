@@ -138,7 +138,9 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     parser = argparse.ArgumentParser(prog="python -m app.evals.run", description=__doc__)
     parser.add_argument("--threshold", type=_threshold, default=0.95, help="lowest extraction precision allowed")
     parser.add_argument(
-        "--task", choices=["extraction", "links", "extraction-live", "extraction-recorded", "lanes-live"], default="extraction"
+        "--task",
+        choices=["extraction", "links", "extraction-live", "extraction-recorded", "lanes-live"],
+        default="extraction",
     )
     live = parser.add_argument_group("extraction-live (paid)")
     live.add_argument("--arm", choices=["off", "on"], help="the strict flat form of over-limit schemas")

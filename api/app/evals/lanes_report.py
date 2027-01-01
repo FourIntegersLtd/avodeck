@@ -24,6 +24,7 @@ from app.evals import live_score, miss_profile, recorded_score, sweep_metrics
 from app.features.pipeline import lane_report
 
 LANES = ("lane1", "lane2")
+TOKEN_COUNTS = (("in", "input"), ("out", "output"), ("cache_read", "cache_read"), ("cache_write", "cache_write"))
 GATED_KINDS = ("prescription", "result")  # B9 names them beside clinical actions
 Figure = dict[str, Any]
 LABELS = {"provenance": "facts_found_in_their_cited_words"}  # what the printed report calls a figure
@@ -236,7 +237,7 @@ def _lanes(state: Mapping[str, Any], calls: Sequence[Mapping[str, Any]]) -> list
     for name, own in groups:
         n = len(own)
         out.append(figure(f"calls.{name}", n, n, kind="total", of="calls"))
-        for label, key in (("in", "input"), ("out", "output"), ("cache_read", "cache_read"), ("cache_write", "cache_write")):  # fmt: skip
+        for label, key in TOKEN_COUNTS:
             total = sum(c["usage"][key] for c in own)
             out.append(figure(f"tokens_{label}.{name}", total, n, kind="total", of="calls"))
         out.append(figure(f"cost_pounds.{name}", sum(c["pounds"] for c in own), n, kind="total", of="calls"))
@@ -245,7 +246,8 @@ def _lanes(state: Mapping[str, Any], calls: Sequence[Mapping[str, Any]]) -> list
             out.append(figure(f"latency_p{q}_seconds.{name}", seconds, n, kind="total", of="calls"))
     source_pages = len(state.get("pages") or {}) if calls else 0
     sonnet = sum(c["pounds"] for c in calls if c["lane"] == "lane2")
-    for name, pounds in (("cost_per_1000_pages", sum(c["pounds"] for c in calls)), ("sonnet_cost_per_1000_pages", sonnet)):  # fmt: skip
+    everything = sum(c["pounds"] for c in calls)
+    for name, pounds in (("cost_per_1000_pages", everything), ("sonnet_cost_per_1000_pages", sonnet)):
         out.append(figure(name, pounds * 1000, source_pages, kind="rate", of="source pages"))
     return out
 
@@ -268,9 +270,7 @@ def _pages(state: Mapping[str, Any]) -> list[Figure]:
     return out
 
 
-def figures(
-    state: Mapping[str, Any], calls: Sequence[Mapping[str, Any]], truth: Mapping[str, Any]
-) -> list[Figure]:
+def figures(state: Mapping[str, Any], calls: Sequence[Mapping[str, Any]], truth: Mapping[str, Any]) -> list[Figure]:
     return [
         *_accuracy(state, truth),
         *_router(state, truth),

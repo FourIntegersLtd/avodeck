@@ -453,7 +453,8 @@ class CommittedClient:
                         return list(among[i:j])
             return None
 
-        facts, taken = [], set()
+        facts: list[dict[str, Any]] = []
+        taken: set[str] = set()
         for fact in recorded.get("facts") or []:
             cited = [w for w in fact.get("word_ids") or [] if w in words]  # word ids are the page's own
             fields: list[dict[str, Any]] = []
@@ -525,7 +526,9 @@ async def _stored(h: Any, numbers: Sequence[int]) -> dict[str, Any]:
     for row in rows:
         by_page[int(row["bundle_page_no"])].append(row)
     reports = [
-        {**report, "page": numbers[n - 1]} for n, own in sorted(by_page.items()) for report in lane_report.from_rows(own)
+        {**report, "page": numbers[n - 1]}
+        for n, own in sorted(by_page.items())
+        for report in lane_report.from_rows(own)
     ]
     failed = {r["page"] for r in reports if r["failed"]}
     pages: dict[str, Any] = {}
