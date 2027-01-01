@@ -9,13 +9,15 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
+from typing import Any
 
 from app.core.config import ConfigError, FocusBatchSettings
 
 
 @dataclass(frozen=True)
 class Batch[E, I]:
-    """One call: a group of issues and the entries asked about them, in the order given."""
+    """One call: a group of issues and the entries asked about them, in key order."""
 
     issues: tuple[I, ...]
     entries: tuple[E, ...]
@@ -53,10 +55,17 @@ def issue_groups[I](issues: Sequence[I], size: int) -> list[tuple[I, ...]]:
 
 
 def plan[E, I](
-    entries: Iterable[E], issues: Sequence[I], count: Callable[[E], int], settings: FocusBatchSettings
+    entries: Iterable[E],
+    issues: Sequence[I],
+    count: Callable[[E], int],
+    settings: FocusBatchSettings,
+    *,
+    key: Callable[[E], Any],
 ) -> Plan[E, I]:
     """The calls for `entries` against `issues`; `count` gives the tokens of one entry's request text.
 
+    Entries are taken in order of `key`, which must differ for every entry, so the order they arrive in never
+    changes the plan and a job that is retried asks the same calls. Issues keep the order given.
     A setting under which a full group leaves room for no entry is refused, however few issues this case has."""
     if entries_per_call(settings.group_size, settings) < 1:
         raise ConfigError(
@@ -64,10 +73,15 @@ def plan[E, I](
         )
     if not issues:
         return Plan((), ())
+    ordered = sorted(((key(entry), entry) for entry in entries), key=lambda pair: pair[0])
+    if any(before[0] == after[0] for before, after in pairwise(ordered)):
+        raise ValueError("two entries have the same key")
     sized: list[tuple[E, int]] = []
     too_long: list[E] = []
-    for entry in entries:
+    for _, entry in ordered:
         tokens = count(entry)
+        if tokens < 0:
+            raise ValueError("an entry's token count is negative")
         if tokens > settings.entry_ceiling:
             too_long.append(entry)
         else:
