@@ -1,9 +1,10 @@
--- 9030 foundation: the page versions, obligations, ledger and AI runs of focused review (0180 to 0182, 0184) join
+-- 9030 foundation: the page versions, obligations, ledger (0180 to 0182) and AI runs (0184) of focused review join
 -- app.case_purge_order(), just before `pages`, in the same place as `PURGE_ORDER` in
 -- api/app/core/contracts/case_tables.py. Their foreign keys are `on delete restrict`, so each goes before what it
--- points at: transfers and dispositions, obligations, runs, then the versions. `focus_ai_reads`, which also names a text
--- version, comes earlier in the order already. Idempotent. Written in the last foundation range so no later fixed-list
--- replacement of the function can wipe it.
+-- points at: transfers and dispositions, obligations, then the runs (an obligation names its run), then the versions.
+-- `page_reads` and `focus_ai_reads`, which also name versions, come earlier in the order already; the picture receipts
+-- are placed by 9032. `focus_job_marks` and `focus_batch_usage` (0183) have no `case_id` and go with their jobs.
+-- Idempotent. Written in the last foundation range so no later fixed-list replacement of the function can wipe it.
 
 set role app_migrator;
 
