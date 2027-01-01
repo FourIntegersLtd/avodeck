@@ -14,7 +14,7 @@ import pytest
 
 from app.core.ai import provenance
 from app.core.packs import default_library
-from app.features.pipeline import occurrences, point
+from app.features.pipeline import extract, occurrences, point
 from app.features.pipeline.lane_types import PageWord, PointedFact
 from tests.support.packs import FIXTURE, LAUNCH
 
@@ -247,3 +247,89 @@ def test_recorded_answers_rewritten_to_point_give_the_same_values(number: str) -
     result = point.read_page({"facts": pointed}, words, found, PACK, Rules(), "recorded")
     assert result.refused == 0
     assert [provenance.atoms(f.value) for f in result.facts] == [provenance.atoms(f["value"]) for f in recorded]
+
+
+def sent_as(words: list[PageWord], stripped: str) -> str:
+    return point.page_text([(w.word_id, w.text) for w in words], stripped, occurrences.segment(words, ()))
+
+
+def test_the_text_without_marks_is_the_text_the_masking_code_reads() -> None:
+    words = page("Dr Zed writes", "Take one")
+    text = sent_as(words, "[NAME_1] writes Take one")
+    assert point.unmarked(text) == extract.page_text([(w.word_id, w.text) for w in words], "[NAME_1] writes Take one")
+
+
+def test_a_cited_name_placeholder_stands_for_every_word_of_the_name() -> None:
+    words = page("From Alice Smith Clinic")
+    sent = sent_as(words, "From [NAME_1] Clinic")
+    for cited, said in ((("w2",), "Alice Smith"), (("w2", "w4"), "Alice Smith Clinic"), (("w3",), "Alice Smith")):
+        answer = fact(cite("from", *cited), kind="letter")
+        one = only(read(answer, words=words, sent=sent))
+        assert one.fields["from"].value == said
+        assert one.value == said
+
+
+def test_any_other_cited_placeholder_is_refused() -> None:
+    words = page("Amoxicillin 14/02/1951")
+    sent = sent_as(words, "Amoxicillin [DATE_OF_BIRTH_1]")
+    result = read(fact(cite("drug", "w1"), cite("date", "w2")), words=words, sent=sent)
+    assert set(only(result).fields) == {"drug"}
+    assert result.refused == 1 and result.codes == ("masked_identifier",)
+    whole = read(fact(), words=words, sent=sent)
+    assert whole.facts == () and whole.codes == ("masked_identifier",)
+
+
+TWO_ROWS = ("Amoxicillin 500mg", "Ramipril 5mg")
+
+
+def test_an_anchor_that_disagrees_with_the_cited_words_is_refused() -> None:
+    words = page(*TWO_ROWS)
+    result = read(fact(cite("drug", "w3"), cite("dose", "w4")), words=words)
+    assert result.facts == () and result.refused == 1 and result.codes == ("anchor_mismatch",)
+
+
+def test_a_field_from_another_record_is_not_taken() -> None:
+    words = page(*TWO_ROWS)
+    result = read(fact(cite("drug", "w1"), cite("dose", "w4")), words=words)
+    assert set(only(result).fields) == {"drug"} and only(result).value == "Amoxicillin"
+    assert result.refused == 1 and result.codes == ("other_record",)
+    optional = read(fact(cite("drug", "w1"), cite("quantity", "w4")), words=words)
+    assert set(only(optional).fields) == {"drug", "quantity"}
+    assert optional.refused == 0 and optional.codes == ("field_elsewhere",)
+
+
+def test_a_field_in_a_heading_is_kept() -> None:
+    words = page("Repeats", "Amoxicillin 500mg")
+    anchors = {"record_anchor": "w2", "entry_anchor": "w1"}
+    result = read(fact(cite("drug", "w1"), cite("dose", "w3"), **anchors), words=words)
+    assert set(only(result).fields) == {"drug", "dose"} and result.refused == 0
+
+
+def test_a_prescription_and_a_result_keep_their_own_fields() -> None:
+    words = page("Amoxicillin 500mg 21", "Sodium 139 mmol/L")
+    result = read(
+        fact(cite("drug", "w1"), cite("dose", "w2"), cite("quantity", "w3")),
+        fact(
+            cite("test", "w4"),
+            cite("value", "w5"),
+            cite("unit", "w6"),
+            kind="result",
+            record_anchor="w4",
+            entry_anchor="w4",
+        ),
+        words=words,
+        rules=Rules(mandatory_fields={"prescription": ("drug",), "result": ("test", "value")}),
+    )
+    assert result.refused == 0 and result.codes == ()
+    got = [{name: (f.value, f.word_ids) for name, f in one.fields.items()} for one in result.facts]
+    assert got == [
+        {"drug": ("Amoxicillin", ("w1",)), "dose": ("500mg", ("w2",)), "quantity": ("21", ("w3",))},
+        {"test": ("Sodium", ("w4",)), "value": ("139", ("w5",)), "unit": ("mmol/L", ("w6",))},
+    ]
+    assert [one.value for one in result.facts] == ["Amoxicillin 500mg 21", "Sodium 139 mmol/L"]
+
+
+def test_a_role_the_page_does_not_print_is_coded() -> None:
+    result = read(fact(clinician_role="surgeon"))
+    assert only(result).clinician_role is None
+    assert result.codes == ("role_not_printed",) and result.refused == 0
