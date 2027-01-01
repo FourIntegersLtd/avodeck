@@ -316,6 +316,8 @@ _FOREIGN_VALUE: dict[str, tuple[str, str]] = {
     "person_id": ("person", "expert"),
     "named_expert_id": ("person", "expert"),
     "granted_to": ("person", "expert"),
+    "issue_id": ("id", "focus_issue"),
+    "missing_item_ids": ("id", "missing_item"),
 }
 
 
@@ -361,9 +363,10 @@ def _top_properties(route: APIRoute) -> tuple[dict[str, Any], dict[str, Any]]:
 
 
 def foreign_body_fields(route: APIRoute) -> list[str]:
-    """The top-level body fields that hold another record's id (uuid or list of uuids) and have a victim value."""
+    """The top-level body fields that hold another record's id (uuid or list of uuids). One with no victim value
+    (`foreign_value`) is returned too, so that no field is left out unseen."""
     props, defs = _top_properties(route)
-    return [n for n, s in props.items() if n in _FOREIGN_VALUE and _is_uuid(s, defs)]
+    return [n for n, s in props.items() if _is_uuid(s, defs)]
 
 
 def body_with_id(route: APIRoute, field: str, value: str) -> Any:
@@ -379,11 +382,8 @@ def body_with_id(route: APIRoute, field: str, value: str) -> Any:
 
 
 def foreign_query_fields(route: APIRoute) -> list[str]:
-    return [
-        q.name
-        for q in route.dependant.query_params
-        if q.name in _FOREIGN_VALUE and "UUID" in str(q.field_info.annotation)
-    ]
+    """The query parameters that hold another record's id, with or without a victim value."""
+    return [q.name for q in route.dependant.query_params if "UUID" in str(q.field_info.annotation)]
 
 
 # --- the tenant's OWN valid values, so a control request can be accepted ---------------------------------------------
