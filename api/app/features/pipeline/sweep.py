@@ -227,10 +227,17 @@ def _month_dates(words: Sequence[PageWord], pack: MergedPack) -> list[tuple[int,
     return found
 
 
+def _is_marked_heading(words: Sequence[PageWord], segment: _Segment) -> bool:
+    """A heading by its colon or its capitals."""
+    said = [words[i].text for i in segment.at]
+    letters = [c for text in said for c in text if c.isalpha()]
+    return said[-1].endswith(":") or (len(letters) >= 3 and all(c.isupper() for c in letters))
+
+
 def _is_heading(words: Sequence[PageWord], segment: _Segment) -> bool:
     said = [words[i].text for i in segment.at]
     letters = [c for text in said for c in text if c.isalpha()]
-    if said[-1].endswith(":") or (len(letters) >= 3 and all(c.isupper() for c in letters)):
+    if _is_marked_heading(words, segment):
         return True
     return (  # a short line in title case, naming nothing the detectors know
         len(said) <= _HEADING_WORDS
@@ -261,13 +268,18 @@ def _said(segment: _Segment, values: Mapping[str, Sequence[str]], within: set[in
 def _carried(
     words: Sequence[PageWord], segments: Sequence[_Segment], rules: SweepRules
 ) -> dict[_Segment, dict[str, str]]:
-    """What the heading above each segment says of it. A heading, or a line with a colon, ends the one before."""
+    """What the heading above each segment says of it. A marked heading, a cue on its own or a line with a colon
+    ends the one before (a title-case line may be a list item, and does not); a colon part-way along a line is a
+    label with its value, which says nothing of the lines below."""
     cues = [p for f in _CARRIED for phrases in rules.context.get(f, {}).values() for p in phrases]
     found: dict[_Segment, dict[str, str]] = {}
     under: dict[str, str] = {}
     for segment in segments:
         found[segment] = under
-        if segment.only(cues) or _is_heading(words, segment) or any(words[i].text.endswith(":") for i in segment.at):
+        colon = any(words[i].text.endswith(":") for i in segment.at)
+        if colon and not words[segment.at[-1]].text.endswith(":"):
+            under = {}
+        elif colon or segment.only(cues) or _is_marked_heading(words, segment):
             said = {f: _said(segment, rules.context.get(f, {}), set(segment.at)) for f in _CARRIED}
             under = {f: v for f, v in said.items() if v is not None}
     return found

@@ -8,6 +8,7 @@ the word IDs of each field. The server builds the values later, from the cited w
 - `question(batch, page_text)`: `page_text` (already identifier-stripped, rule 7) and the regions by word ID,
   with fixed labels only: no word of the page is added.
 - `read_answer(output, batch, words, pack)`: the pointed answers, and the regions still unresolved with a label.
+- `still_open(...)`: after the pointed facts are built, every asked region the sweep still raises.
 """
 
 from __future__ import annotations
@@ -20,8 +21,16 @@ from typing import Any
 
 from app.core.ai.kit import AiTask
 from app.core.packs import MergedPack
+from app.features.pipeline import sweep
 from app.features.pipeline.extract import MODEL_ROLE
-from app.features.pipeline.lane_types import Candidate, PageWord, RegionReason, UnresolvedRegion
+from app.features.pipeline.lane_types import (
+    Candidate,
+    Occurrence,
+    PageWord,
+    PointedFact,
+    RegionReason,
+    UnresolvedRegion,
+)
 
 TASK_ID = "T-07s"
 PROMPT_VERSION = "2027-01-01.1"
@@ -104,9 +113,9 @@ def _pointed(
     kind, entry, record = answer.get("kind"), answer.get("entry_anchor"), answer.get("record_anchor")
     if kind not in fields_of or entry not in words or record not in words:
         return "not_asked"
-    fields = tuple(
-        (f["name"], tuple(f["word_ids"])) for f in answer.get("fields", []) if f["name"] in fields_of[str(kind)]
-    )
+    fields = tuple((f["name"], tuple(f["word_ids"])) for f in answer.get("fields", []))
+    if any(name not in fields_of[str(kind)] for name, _ in fields):
+        return "not_asked"
     ids = [w for _, cited in fields for w in cited]
     if any(w not in words for w in ids) or not set(ids) & set(candidate.word_ids):  # must be about this region
         return "not_asked"
@@ -118,7 +127,10 @@ def _pointed(
 def read_answer(
     output: Mapping[str, Any] | None, batch: Sequence[Candidate], words: Sequence[PageWord], pack: MergedPack
 ) -> SweepAnswer:
-    """A region left out, or answered in a way that cannot be used, is `not_asked`: never taken to hold no fact."""
+    """A region left out, or answered in a way that cannot be used, is `not_asked`: never taken to hold no fact.
+
+    A pointed answer does not mean its region is closed: it may cite only part of it. The caller must build the
+    facts and then run `still_open`, whose result replaces `unresolved`."""
     by_id = {w.word_id: w for w in words}
     fields_of = {k["key"]: k.get("fields", {}) for k in pack.fact_kinds()}
     asked = {c.candidate_id for c in batch}
@@ -145,3 +157,26 @@ def read_answer(
             reason = "struck" if "struck" in read else "not_asked"
         unresolved.append(UnresolvedRegion(candidate.word_ids, reason))
     return SweepAnswer(tuple(pointed), tuple(unresolved), refused)
+
+
+def still_open(
+    asked: Sequence[Candidate],
+    answer: SweepAnswer,
+    words: Sequence[PageWord],
+    occurrences: Sequence[Occurrence],
+    facts: Sequence[PointedFact],
+    pack: MergedPack,
+    rules: sweep.SweepRules,
+) -> tuple[UnresolvedRegion, ...]:
+    """The page's unresolved regions once `facts` (those already held and those built from `answer`) are in: the
+    answer's own, with their reasons, and every other asked region that the sweep still raises on some of its words
+    in the same occurrence."""
+    raised = sweep.candidates(words, occurrences, facts, pack, rules)
+    said = {r.word_ids for r in answer.unresolved}
+    left = [
+        UnresolvedRegion(c.word_ids, "unresolved_after_escalation")
+        for c in asked
+        if c.word_ids not in said
+        and any(r.occurrence_id == c.occurrence_id and set(r.word_ids) & set(c.word_ids) for r in raised)
+    ]
+    return (*answer.unresolved, *left)
