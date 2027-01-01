@@ -218,7 +218,8 @@ def _ai_read(bundle: Bundle) -> Inputs:
     for batch in recorded["batches"]:
         ids = {uuid.uuid5(uuid.NAMESPACE_URL, i): i for i in batch["rows"]}
         items = [focus_read.Item(key, key, _entry(rows[i]).words) for key, i in ids.items()]
-        for key, read in focus_read.checked(items, batch["answer"], reasons).items():
+        asked = int(batch.get("issues", 1))
+        for key, read in focus_read.checked(items, batch["answer"], reasons, asked).items():
             link = focus_read.raised(read)
             found[ids[key]] = {"raised": (link,) if link is not None else ()}
     return found

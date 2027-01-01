@@ -6,7 +6,7 @@
 --   answer about the same entry points back at it (`supersedes_id`), and the old row is not touched.
 -- * All three are append-only; only the purge of a deleted case removes rows (P1a's trigger function).
 -- * Entries are deleted when a page is extracted again, so `entry_id` has no foreign key.
--- * They go with their focus version and page (cascade), which only that purge can do: the trigger refuses it to
+-- * They go with their focus version, page and text version (cascade), which only that purge can do: the trigger refuses it to
 --   anyone else. A later 9000-range migration (P1c) also names them in the purge order: results, events, runs, after
 --   obligations.
 
@@ -88,7 +88,7 @@ create table app.focus_run_results (
   foreign key (case_id) references app.cases (id) on delete restrict,
   foreign key (run_id, case_id) references app.focus_runs (id, case_id) on delete cascade,
   foreign key (text_version_id, page_id, case_id)
-    references app.page_text_versions (id, page_id, case_id) on delete restrict,
+    references app.page_text_versions (id, page_id, case_id) on delete cascade,
   foreign key (supersedes_id, case_id) references app.focus_run_results (id, case_id)
 );
 create index focus_run_results_entry on app.focus_run_results (case_id, entry_id, seq);

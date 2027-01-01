@@ -53,7 +53,7 @@ from tests.support.seed import Seed
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("focus_on", "ai_read_on")]
 NAMED = re.compile(r"\bzzentry[a-z]\b")
-CALLS_IN_A_TRY = 2  # the kit asks once more about an answer outside the schema
+CALLS_IN_A_TRY = 1  # a call that gives nothing is not asked again in the same sort
 
 
 class Held(Reader):
@@ -137,7 +137,7 @@ async def test_two_reads_at_once_never_ask_the_same_entry_together_nor_past_two_
     monkeypatch.setattr(focus_read_job, "AT_ONCE", 1)
     entries = await named_entries(Dated(admin, seed, h), "abcd")
     freeze(admin, h)
-    reader.script = [recorded("unknown_reason")] * 100
+    reader.script = [RuntimeError("zz")] * 100
     for _ in range(tries_before):
         await run(h)
     await overlap(h, admin, reader)
@@ -297,7 +297,7 @@ async def test_a_sort_that_left_an_entry_to_a_read_without_an_answer_gets_one_mo
 ) -> None:
     entries = await named_entries(Dated(admin, seed, h), "a")
     freeze(admin, h)
-    reader.script = [recorded("unknown_reason")] * 2
+    reader.script = [RuntimeError("zz")]
     async with two_at_a_time(h):
         await sorted_beside(h, admin, reader)
         reader.gate.set()
