@@ -9,8 +9,8 @@ import pytest
 from PIL import Image, ImageDraw
 
 from app.core.ai.ocr import OcrWord
-from app.features.pipeline import lane_extract, lane_report, lane_rules, lanes
 from app.core.packs import default_library
+from app.features.pipeline import lane_extract, lane_report, lane_rules
 from tests.support.packs import BOTH, Combo
 
 BOX = (0.5, 0.5, 1.5, 0.5, 1.5, 0.75, 0.5, 0.75)  # inches
@@ -38,7 +38,6 @@ def test_the_adapter_gives_each_module_the_shape_it_reads(combo: Combo) -> None:
     assert rules.identity_fields == source.identity_fields
     assert rules.clause_splitters == source.clause_splitters
     assert rules.sweep == source.sweep and rules.context == source.context
-    assert isinstance(rules, object) and lanes.RouterRules  # the router's slot is the list above
 
 
 def test_a_white_picture_with_no_words_is_blank() -> None:
@@ -76,8 +75,10 @@ def test_the_rates_are_read_from_stored_rows_and_leave_failed_pages_out() -> Non
         {"failed": False, "lanes": [_lane(1, ["check_failure"], 1), _lane(2, [], 2)]},
         {"failed": False, "lanes": [_lane(1, ["qa"], 1), _lane(2, [], 1)]},
         {"failed": False, "lanes": [_lane(1, ["qa"], 2), _lane(2, [], 0)]},
-        {"failed": False, "lanes": [_lane(1, ["sweep"], 0, regions_raised=5, sweep_recovered=1, regions_open=4),
-                                    _lane(2, [], 0)]},  # fmt: skip
+        {
+            "failed": False,
+            "lanes": [_lane(1, ["sweep"], 0, regions_raised=5, sweep_recovered=1, regions_open=4), _lane(2, [], 0)],
+        },  # fmt: skip
         {"failed": True, "lanes": [_lane(1, ["check_failure"], 0)]},
     ]
     found = lane_report.summarise(reports)
@@ -85,7 +86,7 @@ def test_the_rates_are_read_from_stored_rows_and_leave_failed_pages_out() -> Non
     assert found["rates"] == {"first_pass": 0.2, "check_failure": 0.2, "qa_risk": 0.4, "sweep": 0.2}
     assert found["facts_per_lane"] == {1: 7, 2: 3}
     assert found["router"] == {"sampled": 2, "sampled_with_more": 1}
-    assert found["sweep"] == {"raised": 5, "recovered": 1, "open": 4}
+    assert found["sweep"] == {"raised": 5, "recovered": 1, "open": 0}  # what the last lane left
 
 
 def test_no_pages_give_no_rates() -> None:

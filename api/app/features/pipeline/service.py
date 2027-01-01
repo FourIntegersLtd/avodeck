@@ -1191,6 +1191,69 @@ def _entries_of(
     return entries, sorted_entries.rejected
 
 
+def _new_facts(
+    kept: Sequence[Mapping[str, Any]],
+    ordered: list[tuple[str, str]],
+    struck: set[str],
+    lines: Mapping[str, int],
+    polygons: Mapping[str, list[float]],
+    size: tuple[float, float],
+    pack: Any,
+    who: Any,
+    received: date,
+) -> list[repo.NewFact]:
+    """The page's facts to store, one for each of `kept` (already checked against their words): result rows checked,
+    dates repaired and judged, fields kept only where the page supports them."""
+    width, height = size
+    facts: list[repo.NewFact] = []
+    results = pack.focus_rule_facts().results
+    live = {w: t for w, t in ordered if w not in struck}
+    printed = date_repair.printed_on([(w, t) for w, t in ordered if w not in struck], lines, pack)
+    date_words = {w for d in printed for w in d.word_ids}  # a date split over words is no figure either
+    layout = result_rows.Layout([(w, polygons[w]) for w, _ in ordered])
+    read = [f.get("fields") or {} for f in kept if results is not None and f["kind"] == results.fact_kind]
+    units, flags = (
+        {str(fields[key]) for fields in read if key and fields.get(key)}
+        for key in ((results.unit, results.flag) if results is not None else (None, None))
+    )
+    for f in kept:
+        fields = dict(f.get("fields") or {})
+        doubt = None
+        if results is not None and f["kind"] == results.fact_kind:
+            checked = result_rows.check_or_mark(
+                results, fields, str(f["value"]), f["word_ids"], live, layout, date_words, units, flags
+            )
+            doubt = checked.doubt
+            fields = {k: v for k, v in fields.items() if k not in checked.leave_out}
+        dated = date_repair.date_a_fact(
+            str(f["kind"]),
+            fields,
+            f["word_ids"],
+            ordered,
+            struck,
+            lines,
+            pack,
+            anchor=received,
+            dates_of_birth=who.dates_of_birth,
+        )
+        when, basis = dates.checked(dated.when, dated.basis, who.dates_of_birth, received)
+        extra = dated.cite
+        facts.append(
+            repo.NewFact(
+                kind=str(f["kind"]),
+                fields=extract.checked_fields(str(f["kind"]), fields, f["word_ids"], ordered, struck, when, pack),
+                value=str(f["value"]),
+                word_ids=(date_repair.cited_with(f["word_ids"], extra, ordered) if extra else list(f["word_ids"])),
+                bbox=extract.box(f["word_ids"], polygons, width, height),
+                event_date=when,
+                date_basis=basis,
+                date_word_ids=dated.date_word_ids,
+                doubtful=doubt is not None,
+            )
+        )
+    return facts
+
+
 async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScope | None = None) -> int:
     """Extracts every page waiting for it, in batches of up to `extract.pages_per_call` pages sent to
     the model in one call (one call per batch, not per page, to stay inside the account-wide Bedrock
@@ -1221,6 +1284,10 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
     if services.kit is None:
         raise ProcessingPaused("model_unavailable")
     steplog.tap_usage(services.kit)
+    if services.kit.settings.lanes.enabled:
+        from app.features.pipeline import lane_extract  # it builds on this module
+
+        return await lane_extract.extract_by_lanes(ctx, services, scope, waiting, pack, who, received)
     limits = services.kit.primary_limits  # the first-choice provider's own ceilings
     task = extract.task_for(pack, limits.max_output_tokens)
     bedrock_task = extract.task_for(pack)  # a re-split call goes to Bedrock, whose answer limit is the default
@@ -1436,56 +1503,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                         evidence = extract.sort_evidence(output, ordered, struck, pack)
                         entries, entries_rejected = again_entries, again_rejected
                         reason = coverage.reason_for(ordered=ordered, struck=struck, kept=kept, entries=entries)
-            facts = []
-            results = pack.focus_rule_facts().results
-            live = {w: t for w, t in ordered if w not in struck}
-            printed = date_repair.printed_on([(w, t) for w, t in ordered if w not in struck], lines, pack)
-            date_words = {w for d in printed for w in d.word_ids}  # a date split over words is no figure either
-            layout = result_rows.Layout([(w.word_id, w.polygon) for w in stored])
-            read = [f.get("fields") or {} for f in kept if results is not None and f["kind"] == results.fact_kind]
-            units, flags = (
-                {str(fields[key]) for fields in read if key and fields.get(key)}
-                for key in ((results.unit, results.flag) if results is not None else (None, None))
-            )
-            for f in kept:
-                fields = dict(f.get("fields") or {})
-                doubt = None
-                if results is not None and f["kind"] == results.fact_kind:
-                    checked = result_rows.check_or_mark(
-                        results, fields, str(f["value"]), f["word_ids"], live, layout, date_words, units, flags
-                    )
-                    doubt = checked.doubt
-                    fields = {k: v for k, v in fields.items() if k not in checked.leave_out}
-                dated = date_repair.date_a_fact(
-                    str(f["kind"]),
-                    fields,
-                    f["word_ids"],
-                    ordered,
-                    struck,
-                    lines,
-                    pack,
-                    anchor=received,
-                    dates_of_birth=who.dates_of_birth,
-                )
-                when, basis = dates.checked(dated.when, dated.basis, who.dates_of_birth, received)
-                extra = dated.cite
-                facts.append(
-                    repo.NewFact(
-                        kind=str(f["kind"]),
-                        fields=extract.checked_fields(
-                            str(f["kind"]), fields, f["word_ids"], ordered, struck, when, pack
-                        ),
-                        value=str(f["value"]),
-                        word_ids=(
-                            date_repair.cited_with(f["word_ids"], extra, ordered) if extra else list(f["word_ids"])
-                        ),
-                        bbox=extract.box(f["word_ids"], polygons, width, height),
-                        event_date=when,
-                        date_basis=basis,
-                        date_word_ids=dated.date_word_ids,
-                        doubtful=doubt is not None,
-                    )
-                )
+            facts = _new_facts(kept, ordered, struck, lines, polygons, (width, height), pack, who, received)
             async with writes, ctx.transaction() as conn:
                 if scope is not None and not await _may_write(conn, scope, page_id):
                     return  # the page was set aside meanwhile: write nothing (F64)

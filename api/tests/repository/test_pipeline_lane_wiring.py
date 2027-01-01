@@ -9,7 +9,6 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import re
-import uuid
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -221,7 +220,8 @@ def reports(h: Harness, page: int | None = None) -> list[dict[str, Any]]:
     found = rows(
         h,
         "select p.bundle_page_no, r.report from app.page_stage_results r join app.pages p on p.id = r.page_id"
-        " where p.bundle_id = (select bundle_id from app.cases where id = %s) order by 1",
+        " where p.bundle_id = (select bundle_id from app.cases where id = %s)"
+        " order by 1",
         h.case_id,
     )
     return [r["report"] for r in found if page is None or r["bundle_page_no"] == page]
@@ -270,7 +270,7 @@ async def test_with_the_flag_off_nothing_goes_to_a_lane(world: Opener) -> None:
     asked: list[str] = []
 
     async def invoke(request: ModelRequest) -> ModelResponse:
-        asked.append(request.task_id)
+        asked.append(str(request.task_id))
         assert request.model_id not in LANE_IDS.values()
         return response({"pages": [answer(p, [], model.source) for p in pages_in(request.text)]})
 
@@ -296,7 +296,14 @@ async def test_a_page_that_passes_lane_1_makes_no_lane_2_call(world: Opener) -> 
         stages = {r["stage"] for r in rows(h, "select stage from app.stage_timings where case_id = %s", h.case_id)}
         assert "lane1" in stages
         assert rows(h, "select 1 from app.processing_revisions where case_id = %s", h.case_id)
-        assert rows(h, "select state from app.pages where case_id = %s", h.case_id)[0]["state"] == "extracted"
+        assert (
+            rows(
+                h,
+                "select state from app.pages where bundle_id = (select bundle_id from app.cases where id = %s)",
+                h.case_id,
+            )[0]["state"]
+            == "extracted"
+        )
 
 
 def _bad_words(page: Page) -> list[dict[str, Any]]:
@@ -358,15 +365,16 @@ async def test_lane_2_finding_fewer_facts_loses_nothing(world: Opener) -> None:
 
 
 async def test_lanes_that_disagree_keep_both_values_as_a_conflict(world: Opener) -> None:
+    # A quantity is not one of a prescription's identity fields (the pack's), so two readings of it are one record.
     def script(lane: int, page: Page) -> list[dict[str, Any]]:
-        fact = page.fact("result", test="Potassium", value="5.9" if lane == 1 else "mmol")
-        return [fact, _bad_words(page)[0]] if lane == 1 else [fact]
+        fact = page.fact("prescription", drug="Amlodipine", dose="5 mg", quantity="28" if lane == 1 else "56")
+        unknown = {**fact, "fields": [{"name": "drug", "word_ids": ["p9w999"]}]}
+        return [fact, unknown] if lane == 1 else [fact]
 
-    model = model_of(script)
-    async with world(model, [RESULT]) as h:
-        (fact,) = [f for f in facts_of(h) if f["fields"].get("value")]
+    async with world(model_of(script), [["Surgery note 12 Mar 2021", "Amlodipine 5 mg 28 or 56"]]) as h:
+        (fact,) = [f for f in facts_of(h) if f["fields"]]  # the refused reading keeps its line, as `point` does
         assert "conflict" in fact["needs_resolution"]
-        assert len(fact["conflict_word_ids"]["value"]) == 2
+        assert len(fact["conflict_word_ids"]["quantity"]) == 2 and fact["fields"]["quantity"] == "28"
 
 
 def _pointing(lane: int, text: str) -> dict[str, Any]:
@@ -374,9 +382,10 @@ def _pointing(lane: int, text: str) -> dict[str, Any]:
     page = pages_in(text)[0]
     found = no_fact(text)
     region = found["regions"][0]
-    region.update(
-        has_fact=True, kind="result", entry_anchor=page.first, record_anchor=page.anchor_of[page.find("Sodium")[0]],
-        fields=[{"name": "test", "word_ids": page.find("Sodium")}, {"name": "value", "word_ids": page.find("Surgery")}],
+    first = page.words[0][0]  # the region question shows no anchor marks
+    region.update(  # the words are said to be written in the date line: the server refuses the anchor
+        has_fact=True, kind="result", entry_anchor=first, record_anchor=first,
+        fields=[{"name": "test", "word_ids": page.find("Sodium")}],
     )  # fmt: skip
     return found
 
@@ -389,7 +398,7 @@ async def test_a_region_the_server_refuses_stays_open_reaches_lane_2_and_is_stor
         regions = rows(
             h,
             "select r.reason, r.word_ids from app.page_regions r join app.pages p on p.id = r.page_id"
-            " where p.case_id = %s and r.superseded_at is null",
+            " where p.bundle_id = (select bundle_id from app.cases where id = %s) and r.superseded_at is null",
             h.case_id,
         )
         assert regions and {r["reason"] for r in regions} & {"unresolved_after_escalation", "not_asked"}
@@ -448,7 +457,9 @@ async def test_a_page_both_lanes_fail_on_leaves_the_others_finished(world: Opene
         found = rows(
             h,
             "select p.bundle_page_no, p.state, a.needs_human, a.reason from app.pages p"
-            " join app.page_analysis a on a.page_id = p.id where p.case_id = %s order by 1",
+            " join app.page_analysis a on a.page_id = p.id"
+            " where p.bundle_id = (select bundle_id from app.cases where id = %s)"
+            " order by 1",
             h.case_id,
         )
         assert [(r["state"], r["needs_human"]) for r in found] == [("extracted", False), ("failed", True)]
@@ -469,9 +480,9 @@ async def test_the_flow_runs_under_the_fixture_packs(world: Opener) -> None:
         assert lane_report.summarise(reports(h))["pages"] == 1
 
 
-async def test_a_blank_page_goes_to_no_model(world: Opener) -> None:
+async def test_a_cover_sheet_goes_to_no_model(world: Opener) -> None:
     model = model_of(lambda lane, page: [])
-    async with world(model, [[]]) as h:
-        assert model.requests == [] or all(r.task_id != "T-07b" for r in model.requests)
+    async with world(model, [["Confidential", "Printed by"]]) as h:
+        assert all(r.task_id != "T-07b" for r in model.requests)
         (report,) = reports(h)
         assert report["lane_reached"] == 0

@@ -170,3 +170,8 @@ def regions(answers_regions: Sequence[Sequence[UnresolvedRegion]]) -> tuple[Unre
             if region.reason != "no_fact" or frozenset(region.word_ids) in stands:
                 kept.setdefault((frozenset(region.word_ids), region.reason), region)
     return tuple(kept.values())
+
+
+def same_record(first: PointedFact, later: PointedFact, rules: Rules) -> bool:
+    """Whether `merge_page` would make the two one fact."""
+    return _record(first, rules) == _record(later, rules)
