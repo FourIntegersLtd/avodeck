@@ -64,7 +64,8 @@ With a local Supabase and `TEST_DATABASE_*` set as `scripts/local_api_env.sh` an
 
 ```
 poetry run pytest -q -s tests/repository/test_pipeline_focus_tokens.py -k recorded   # prints case_id=...
-DATABASE_URL_DIRECT="$TEST_DATABASE_URL_DIRECT" poetry run python -m app.features.pipeline.focus_measure <case_id> --recorded
+DATABASE_URL="$TEST_DATABASE_URL" DATABASE_URL_DIRECT="$TEST_DATABASE_URL_DIRECT" \
+  poetry run python -m app.features.pipeline.focus_measure <case_id> --recorded
 ```
 
 On a real case leave `--recorded` off; a figure that is still missing then reads "not measured".
