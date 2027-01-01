@@ -71,3 +71,22 @@ def test_a_page_that_failed_and_is_no_copy_still_fails() -> None:
     got = figures({"1": page("143", failed=True)}, [], [wanted(1, "143")])
     assert got["pages_failed"] == (1, 1)
     assert got["recall.blended"] == (0, 1)
+
+
+def test_a_page_a_model_was_asked_about_and_failed_on_is_a_failure_though_later_found_to_be_a_copy() -> None:
+    asked = {"page": 2, "failed": True, "lanes": []}
+    pages = {"1": page("143"), "2": skipped(1, "143")}
+    got = figures(pages, [stored(1, "143")], [wanted(1, "143"), wanted(2, "143")], reports=[asked])
+    assert got["pages_failed"] == (1, 2)
+    assert got["pages_copies_not_read"] == (0, 2)
+    assert got["recall.blended"] == (1, 2)
+
+
+def test_the_same_value_on_another_date_is_another_fact() -> None:
+    gold = [{**wanted(1, "143"), "event_date": "2020-01-01"}, {**wanted(2, "143"), "event_date": "2021-01-01"}]
+    assert figures({"1": page("143"), "2": skipped(1, "143")}, [stored(1, "143")], gold)["recall.blended"] == (1, 2)
+
+
+def test_a_skipped_copy_is_not_a_page_read() -> None:
+    got = figures({"1": page("143"), "2": skipped(1, "143")}, [stored(1, "143")], [wanted(1, "143")])
+    assert got["pages_read"] == (1, 2)
