@@ -43,13 +43,13 @@ describe("The way into the groups", () => {
 
 const TERM = "11111111-1111-4111-8111-111111111111";
 const ENTRY = "00000000-0000-4000-8000-000000000001";
-const TERMS = [{ id: TERM, term: "anaemia" }];
+const OPENED = [{ id: ENTRY, first_page: 118, read: true, matched: [{ term_id: TERM, term: "anaemia", page_no: 118, word_ids: ["p118w1a", "p118w1b"] }] }];
 
 describe("Focused review is the expert's choice for the case, beneath the flag", () => {
   const OFF = { available: true, case_choice: false, on: false };
 
   test("flag on but the case's choice off: no way into the groups, and no match marks", async () => {
-    const api = mockReader(launchPack, { alreadyRead: true, flags: { focus_filter: true }, focusChoice: OFF, terms: TERMS });
+    const api = mockReader(launchPack, { alreadyRead: true, flags: { focus_filter: true }, focusChoice: OFF, entries: OPENED });
     renderAt(`/cases/${CASE_ID}/read/118?match=p118w1a,p118w1b&term_id=${TERM}`);
     await screen.findByRole("link", { name: "Read by transcript" });
     expect(screen.queryByRole("link", { name: "Your reading order" })).toBeNull();
@@ -75,10 +75,11 @@ describe("Focused review is the expert's choice for the case, beneath the flag",
 
 describe("The words that matched, on the page", () => {
   const AT = `/cases/${CASE_ID}/read/118?match=p118w1a,p118w1b&term_id=${TERM}`;
+  const OPENED_AT = `/cases/${CASE_ID}/read/118?entry=${ENTRY}&match=p118w1a,p118w1b&term_id=${TERM}`;
 
   test("are marked once the page is read, and the term is named from the expert's own list", async () => {
-    mockReader(launchPack, { alreadyRead: true, flags: { focus_filter: true }, terms: TERMS });
-    renderAt(AT);
+    mockReader(launchPack, { alreadyRead: true, flags: { focus_filter: true }, entries: OPENED });
+    renderAt(OPENED_AT);
     expect(await screen.findByTestId("match-mark-0")).toBeInTheDocument();
     expect(screen.getByTestId("match-mark-1")).toBeInTheDocument();
     expect(screen.queryByTestId("match-mark-2")).toBeNull();
@@ -86,7 +87,7 @@ describe("The words that matched, on the page", () => {
   });
 
   test("a word put in the address is never shown or used: only term ids are looked up", async () => {
-    mockReader(launchPack, { alreadyRead: true, flags: { focus_filter: true }, terms: TERMS });
+    mockReader(launchPack, { alreadyRead: true, flags: { focus_filter: true }, entries: OPENED });
     renderAt(`/cases/${CASE_ID}/read/118?match=p118w1a&term=planted`);
     expect(await screen.findByTestId("match-mark-0")).toBeInTheDocument();
     expect(screen.queryByText(/planted/)).toBeNull();
@@ -94,7 +95,7 @@ describe("The words that matched, on the page", () => {
   });
 
   test("an unknown term id names nothing and still marks the words", async () => {
-    mockReader(launchPack, { alreadyRead: true, flags: { focus_filter: true }, terms: TERMS });
+    mockReader(launchPack, { alreadyRead: true, flags: { focus_filter: true }, entries: OPENED });
     renderAt(`/cases/${CASE_ID}/read/118?match=p118w1a&term_id=22222222-2222-4222-8222-222222222222`);
     expect(await screen.findByTestId("match-mark-0")).toBeInTheDocument();
     expect(screen.getByText("Marked on this page: the words that matched")).toBeVisible();

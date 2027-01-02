@@ -14,6 +14,7 @@ import psycopg
 
 from tests.support.contracts import add_fact, add_question, add_report_version
 from tests.support.focus import add_focus_issue, add_focus_term, add_focus_version
+from tests.support.page_versions import served
 from tests.support.seed import Seed
 
 
@@ -308,6 +309,11 @@ def _pipeline_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dic
         " values (%s, %s, 'ocr', 0, 1, 100, 100)",
         (run_job, w.case),
     )
+    admin.execute(
+        "insert into app.stage_timings (case_id, job_id, stage, attempt, pages, ms, outcome, started_at, finished_at)"
+        " values (%s, %s, 'ocr', 1, 1, 1, 'ok', now(), now())",
+        (w.case, uuid.uuid4()),
+    )
     return {
         "jobs": 1,
         "pipeline_runs": 1,
@@ -331,6 +337,7 @@ def _pipeline_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dic
         "focus_spot_checks": 1,
         "focus_settings": 1,
         "focus_case_choices": 1,
+        "stage_timings": 1,
         "clips": 1,
         "document_parts": 1,
         "document_scans": 1,
@@ -370,10 +377,6 @@ def _reader_logs(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[st
     admin.execute(
         "insert into app.page_changes (page_id, person_id, field, new_value)"
         " values (%s, %s, 'needs_clearer_copy', 'x')",
-        (page, w.expert),
-    )
-    admin.execute(
-        "insert into app.page_pictures_served (page_id, person_id) values (%s, %s)",
         (page, w.expert),
     )
     admin.execute(
@@ -529,6 +532,11 @@ def _report_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[
         (w.case, draft, "b" * 64),
     )
     admin.execute(
+        "insert into app.report_page_manifests (case_id, report_version_id, revision_number, manifest_hash,"
+        " manifest_rows) values (%s, %s, 0, %s, '[]')",
+        (w.case, draft, "c" * 64),
+    )
+    admin.execute(
         "insert into app.report_servings (case_id, report_version_id, served_on, sent_via)"
         " values (%s, %s, current_date, 'email')",
         (w.case, served),
@@ -587,6 +595,7 @@ def _report_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[
         "citations": 1,
         "final_check_runs": 1,
         "report_snapshots": 1,
+        "report_page_manifests": 1,
         "report_servings": 1,
         "spot_checks": 1,
         "time_entries": 1,
@@ -762,6 +771,186 @@ def _after_serving_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -
     }
 
 
+def _page_review_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[str, int]:
+    """Slice A's page versions, obligations, ledger and AI runs (migrations 0180 to 0184, 0250): one obligation
+    carried to a second (with its transfer and disposition), and a run with an event and an answer given twice."""
+    page = seed.page(w.case, seed.document(w.case), 980)
+
+    def one(query: str, *params: object) -> uuid.UUID:
+        row = admin.execute(query, params).fetchone()
+        assert row is not None
+        return uuid.UUID(str(row[0]))
+
+    source = one(
+        "insert into app.page_source_versions (case_id, page_id, source_event) values (%s, %s, 'zz:1') returning id",
+        w.case,
+        page,
+    )
+    text = one(
+        "insert into app.page_text_versions (case_id, page_id, source_version_id, words_fingerprint, word_count,"
+        " source_event) values (%s, %s, %s, %s, 0, 'zz:1') returning id",
+        w.case,
+        page,
+        source,
+        bytes(32),
+    )
+    served(admin, [page], w.expert)  # a receipt on that version (0250)
+    run = one(
+        "insert into app.focus_runs (case_id, focus_version_id, model_id, prompt_version, prompt_hash, pack_versions,"
+        " max_output_tokens, batch_settings, config_hash) select %s, id, 'zz', '1', 'zz', '{}', 1, '{}', 'zz'"
+        " from app.focus_versions where case_id = %s returning id",
+        w.case,
+        w.case,
+    )
+    first, second = (
+        one(
+            "insert into app.page_review_obligations (case_id, page_id, source_version_id, origin, label_key, run_id,"
+            " text_version_id) values (%s, %s, %s, %s, 'zz_label', %s, %s) returning id",
+            w.case,
+            page,
+            source,
+            origin,
+            run,
+            text,
+        )
+        for origin in ("core", "ai_positive")
+    )
+    admin.execute(
+        "insert into app.page_review_obligation_transfers (case_id, from_obligation_id, to_obligation_id, kind)"
+        " values (%s, %s, %s, 'carried_to_new_version')",
+        (w.case, first, second),
+    )
+    admin.execute(
+        "insert into app.page_review_dispositions (obligation_id, case_id, kind) values (%s, %s, 'transferred')",
+        (first, w.case),
+    )
+    admin.execute(
+        "insert into app.case_review_ledgers (case_id, pages_total, pages_versioned, pages_reconciled)"
+        " values (%s, 1, 1, 0)",
+        (w.case,),
+    )
+    job = seed.job(w.case, kind="read_focus_entries")
+    admin.execute(
+        "insert into app.focus_run_events (case_id, run_id, kind, job_id) values (%s, %s, 'job_joined', %s)",
+        (w.case, run, job),
+    )
+    entry = uuid.uuid4()
+    earlier = None
+    for _ in range(2):  # the later answer points back at the earlier one
+        earlier = one(
+            "insert into app.focus_run_results (case_id, run_id, entry_id, page_id, text_version_id, batch_id, status,"
+            " supersedes_id) values (%s, %s, %s, %s, %s, gen_random_uuid(), 'not_read', %s) returning id",
+            w.case,
+            run,
+            entry,
+            page,
+            text,
+            earlier,
+        )
+    admin.execute("insert into app.focus_job_marks (job_id) values (%s)", (job,))  # no `case_id`: not counted
+    admin.execute(
+        "insert into app.focus_batch_usage (job_id, batch_id, entries, issues, calls, limiter_wait_ms, rate_limited,"
+        " wall_ms) values (%s, gen_random_uuid(), 1, 1, 0, 0, 0, 0)",
+        (job,),
+    )
+    return {
+        "documents": 1,
+        "pages": 1,
+        "jobs": 1,
+        "page_source_versions": 1,
+        "page_pictures_served": 1,
+        "page_text_versions": 1,
+        "page_review_obligations": 2,
+        "page_review_obligation_transfers": 1,
+        "page_review_dispositions": 1,
+        "case_review_ledgers": 1,
+        "focus_runs": 1,
+        "focus_run_events": 1,
+        "focus_run_results": 2,
+    }
+
+
+def _page_state_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[str, int]:
+    """The P2s tables (0170): made-up ids, word ids and codes only."""
+    page = seed.page(w.case, seed.document(w.case), 801)
+    admin.execute(
+        "insert into app.ocr_words (page_id, bundle_id, n, word_id, text, polygon, confidence, source)"
+        " select id, bundle_id, 1, 'w1', %s, array[0,0,1,0,1,1,0,1]::real[], 0.9, 'ocr' from app.pages where id = %s",
+        (b"sealed", page),
+    )
+    first, second = (add_fact(admin, w.case, page, word_ids=["w1"]) for _ in range(2))
+    admin.execute(
+        "insert into app.fact_possible_duplicates (case_id, fact_id, other_fact_id) values (%s, %s, %s)",
+        (w.case, first, second),
+    )
+    admin.execute(
+        "insert into app.processing_revisions (case_id, number, hash)"
+        " select %s, coalesce(max(number), 0) + 1, %s from app.processing_revisions where case_id = %s",
+        (w.case, "a" * 64, w.case),
+    )
+    admin.execute("insert into app.page_stage_results (page_id, stage, stage_version) values (%s, 'zz', 1)", (page,))
+    admin.execute("insert into app.page_regions (page_id, word_ids, reason) values (%s, '{w1}', 'no_fact')", (page,))
+    return {
+        "documents": 1,
+        "pages": 1,
+        "ocr_words": 1,
+        "facts": 2,
+        "fact_possible_duplicates": 1,
+        "processing_revisions": 1,
+        "page_stage_results": 1,
+        "page_regions": 1,
+    }
+
+
+def _page_review_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[str, int]:
+    """The reader's events (0244): made-up ids, codes and hashes only."""
+    page = seed.page(w.case, seed.document(w.case), 802)
+    admin.execute(
+        "insert into app.ocr_words (page_id, bundle_id, n, word_id, text, polygon, confidence, source)"
+        " select id, bundle_id, 1, 'w1', %s, array[0,0,1,0,1,1,0,1]::real[], 0.9, 'ocr' from app.pages where id = %s",
+        (b"sealed", page),
+    )
+    fact = add_fact(admin, w.case, page, word_ids=["w1"])
+    region = admin.execute(
+        "insert into app.page_regions (page_id, word_ids, reason) values (%s, '{w1}', 'no_fact') returning id",
+        (page,),
+    ).fetchone()
+    person = admin.execute("select named_expert_id from app.cases where id = %s", (w.case,)).fetchone()
+    assert region is not None and person is not None
+    who = (w.case, page, person[0])
+    admin.execute(
+        "insert into app.late_fact_acknowledgements (case_id, page_id, person_id, revision, fact_ids,"
+        " fact_versions, result_hash) values (%s, %s, %s, 0, %s, '{1}', %s)",
+        (*who, [fact], "a" * 64),
+    )
+    admin.execute(
+        "insert into app.fact_resolutions (case_id, page_id, person_id, revision, fact_id, result_version, item,"
+        " choice) values (%s, %s, %s, 0, %s, 1, 'incomplete', 'complete_as_is')",
+        (*who, fact),
+    )
+    admin.execute(
+        "insert into app.region_dispositions (case_id, page_id, person_id, revision, region_id, disposition)"
+        " values (%s, %s, %s, 0, %s, 'no_fact')",
+        (*who, region[0]),
+    )
+    admin.execute(
+        "insert into app.own_eyes_checks (case_id, page_id, person_id, revision, image_sha256, outcome)"
+        " values (%s, %s, %s, 0, %s, 'legible')",
+        (*who, "b" * 64),
+    )
+    return {
+        "documents": 1,
+        "pages": 1,
+        "ocr_words": 1,
+        "facts": 1,
+        "page_regions": 1,
+        "late_fact_acknowledgements": 1,
+        "fact_resolutions": 1,
+        "region_dispositions": 1,
+        "own_eyes_checks": 1,
+    }
+
+
 SEEDERS = (
     _documents_pages_facts,
     _jobs,
@@ -779,6 +968,9 @@ SEEDERS = (
     _report_tables,
     _after_serving_tables,
     _trial_tables,
+    _page_review_rows,
+    _page_state_tables,
+    _page_review_tables,
 )
 
 

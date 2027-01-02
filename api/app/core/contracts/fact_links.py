@@ -31,6 +31,7 @@ async def confirmed_links(
         " join app.facts f on f.id = l.fact_id"
         " where l.case_id = %s and l.status = %s and f.status = any(%s)"
         " and not exists (select 1 from app.fact_flags g where g.fact_id = f.id and g.flagged_for = %s)"
+        " and cardinality(f.needs_resolution) = 0"
     )
     params: list[object] = [case_id, CONFIRMED, sorted(CITABLE_STATUSES), RECHECK]
     if question_id is not None:

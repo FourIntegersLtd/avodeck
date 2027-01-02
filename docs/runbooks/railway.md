@@ -28,7 +28,7 @@ Back to the scale-up layout: unset the three `SANDBOX_*` variables and `WORKER_Q
 
 Railway puts a Serverless service to sleep after about 10 minutes with no **outbound** traffic, and wakes it on the next inbound request, public or private (`<service>.railway.internal:<port>`). A woken service starts afresh. So a visitor wakes the `api`, and the `api` wakes the workers.
 
-- **Workers** (`app/worker/idle.py`): with `WORKER_IDLE_SECONDS` set, a worker listens on `PORT` (default 8080, IPv4 and IPv6). After that long with nothing to do it closes its database pools and sends nothing, but keeps listening; any request wakes it. "Nothing to do" counts running jobs, queued jobs, retries scheduled for later, paused jobs that resume by themselves and deferred work not yet delivered (function `app.worker_has_outstanding_work`, migration 0094). If that check fails, the worker stays awake. Unset, a worker behaves as before and opens no port. At least 120.
+- **Workers** (`app/worker/idle.py`): with `WORKER_IDLE_SECONDS` set, a worker listens on `PORT` (default 8080, IPv4 and IPv6). After that long with nothing to do it closes its database pools and sends nothing, but keeps listening; any request wakes it. "Nothing to do" counts running jobs, queued jobs, retries scheduled for later, paused jobs that resume by themselves and deferred work not yet delivered (function `app.worker_has_outstanding_work`, migration 0095). If that check fails, the worker stays awake. Unset, a worker behaves as before and opens no port. At least 120.
 - **API and cron** (`app/core/wake.py`): with `WORKER_WAKE_URLS` set, the API wakes the workers when it starts and after any POST, PUT, PATCH or DELETE (at most once a minute, in the background, with retries); the daily `cron` run wakes them when it finishes. The request carries nothing.
 - **Open browser tabs**: a hidden tab, or one with no input for 5 minutes, sends no time heartbeat and closes its progress stream unless a job is still running.
 
@@ -42,7 +42,7 @@ Railway puts a Serverless service to sleep after about 10 minutes with no **outb
 
 In demo mode there is no `worker-interactive`: `WORKER_WAKE_URLS=http://worker.railway.internal:8080`. Use each service's own private domain (Settings > Networking) if it is named differently. The workers need no public domain and no health check path.
 
-Order: apply migration 0094 to the database, deploy the code, set the variables, then turn Serverless on.
+Order: apply migration 0095 to the database, deploy the code, set the variables, then turn Serverless on.
 
 The `api` keeps 4 database connections open in each process by default, and the pooler pings each one every minute; answering counts as outbound traffic, so it never sleeps. With `API_DB_POOL_MIN_SIZE=0` and `API_DB_MAX_IDLE_SECONDS=60` an idle process closes one connection a minute until none are left (at most about 9 minutes with `API_DB_POOL_MAX=8`), then Railway's 10 quiet minutes start. With a minimum of 0 any request may have to open a connection, so every wait for one is at least 10 seconds, whatever `API_DB_ACQUIRE_TIMEOUT_SECONDS` says; a pool that keeps connections still fails fast. Unset, the pool is as before.
 
@@ -104,11 +104,11 @@ Copy every name from `api/.env.example` into both services (Railway "shared vari
   pooler lets only its **pool size** of clients in at once per role (Supabase default 15, set under Database > Connection
   pooling). Keep `WORKER_DB_POOL_MAX + WORKER_QUEUE_POOL_MAX` below the pooler's pool size, or the pooler answers
   `EMAXCONNSESSION` and jobs stop. Raise the pooler's pool size first, then these. Model calls in flight follow
-  `WORKER_DB_POOL_MAX` (less a reserve of two): with the defaults, only about **8 model calls run at once**, on 10 + 4
-  pooler connections per worker replica. A **second worker replica**, or any other client connecting as the same pooler
+  the provider's limit, not the pool: the sort step's database work holds at most `WORKER_DB_POOL_MAX` less two per
+  job, on 10 + 4 pooler connections per worker replica by default. A **second worker replica**, or any other client connecting as the same pooler
   role (`app_worker`), adds its own connections to the same pool of 15 and needs more pooler capacity first: raise the
   Supabase pool size, then `WORKER_DB_POOL_MAX` / `WORKER_QUEUE_POOL_MAX`, keeping every replica's two pools together
-  below the pooler's pool size. More model calls at once need a bigger `WORKER_DB_POOL_MAX`, never a bigger reserve.
+  below the pooler's pool size.
 - `WEB_CONCURRENCY` (default 1) and `API_DB_POOL_MAX` (default 10), API only: uvicorn processes per replica, and the database pool of each process. The `api` service sets 2 and 8 (connection budget above); change them only together with that table.
 - `API_DB_ACQUIRE_TIMEOUT_SECONDS` (default 2), `API_DB_MAX_WAITING` (default 50), `API_DB_STATEMENT_TIMEOUT_MS` (default 5000, 0 = off): the API pool fails fast. A request that cannot get a connection in time, finds more than that many already waiting, or runs a statement past the limit gets 503 `busy` with `Retry-After: 2` (failure mode F53). The worker's pool has none of these limits.
 - `OPS_METRICS_TOKEN`: long random string. `GET /v1/internal/metrics` with `Authorization: Bearer <token>` returns the API's pool, event-loop lag and provider 429 counts, plus queue depth, oldest wait and job run times from the database (numbers only). Unset, the route answers 404. The worker logs the same snapshot every 60 seconds. Generate with `openssl rand -base64 32`; never paste it into chat.

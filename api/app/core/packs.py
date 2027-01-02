@@ -35,7 +35,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import jsonschema_rs
 import yaml
 
-from app.core import focus_rules
+from app.core import focus_rules, pack_extraction
 
 log = logging.getLogger(__name__)
 REPO = Path(__file__).resolve().parents[3]
@@ -58,12 +58,12 @@ OPTIONAL: dict[str, frozenset[str]] = {
     "specialty": frozenset(
         {"checks.yaml", "final_checks.yaml", "vocabulary.yaml"}
         | {"entries.yaml", "specialties.yaml", "result_groups.yaml", "reading_prompts.yaml", "transcript.yaml"}
-        | {"focus_topics.yaml"}
+        | {"focus_topics.yaml", "extraction.yaml"}
     ),
     "overlay": frozenset(
         {"records.yaml", "guidelines.yaml", "vocabulary.yaml", "speech_phrases.yaml", "drug_monitoring.yaml"}
         | {"checks.yaml", "lanes.yaml", "sources.yaml", "final_checks.yaml", "facts.yaml"}
-        | {"focus_codes.yaml"}
+        | {"focus_codes.yaml", "extraction.yaml"}
     ),
 }
 # Lists whose items carry a `key`: unioned by key across layers (3.2).
@@ -239,6 +239,16 @@ def match_focus_topics(topics: list[dict[str, Any]], text: str) -> list[dict[str
     ]
 
 
+def focus_terms_of(topic: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every term of a focus topic in the object form, with what a bare string leaves unsaid filled in."""
+    found = []
+    for term in topic.get("terms", []):
+        written = copy.deepcopy(term) if isinstance(term, dict) else {"text": str(term)}
+        defaults = {"strength": "moderate", "auto": False, "variants": [], "guards": {}, "strength_conditions": {}}
+        found.append(defaults | written | {"text": " ".join(str(written["text"]).split())})
+    return found
+
+
 def _union(earlier: list[Any], later: list[Any]) -> list[Any]:
     by_key: dict[Any, Any] = {}
     loose: list[Any] = []
@@ -272,6 +282,25 @@ def _merge(earlier: Any, later: Any) -> Any:
 
 def _enabled(items: list[Any]) -> list[dict[str, Any]]:
     return [copy.deepcopy(i) for i in items if isinstance(i, dict) and i.get("enabled", True) is not False]
+
+
+# --- AI screening settings ----------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class AiScreening:
+    """`requires_read`: the screening grades whose pages must be read before sign-off. `clear_share_warning`: the share
+    of entries graded `clear` above which the expert is warned; None means never."""
+
+    requires_read: tuple[str, ...]
+    clear_share_warning: float | None
+
+
+def _ai_screening(case_type: Mapping[str, Any], overlay: Mapping[str, Any]) -> AiScreening:
+    """The case type's `ai_screening` block with the overlay's keys over it, and the defaults for any key left out."""
+    block = {**case_type.get("ai_screening", {}), **overlay.get("ai_screening", {})}
+    share = block.get("clear_share_warning")
+    return AiScreening(tuple(block.get("requires_read", ["clear"])), None if share is None else float(share))
 
 
 # --- one pack -----------------------------------------------------------------------------------------------------
@@ -309,6 +338,8 @@ def _read_pack(root: Path, layer: str, code: str, folder: Path) -> Pack:
         sources[path.name] = rel
         if path.suffix == ".yaml":
             files[path.name] = _normalise(_yaml(text, rel), rel)
+            if path.name == pack_extraction.FILE and (twice := pack_extraction.listed_twice(files[path.name])):
+                raise PackError(f"{rel}: high_stakes: listed twice: {', '.join(twice)}")
         elif path.suffix == ".md":
             files[path.name] = _front_matter(text, rel)
         else:
@@ -414,6 +445,7 @@ class MergedPack:
         jurisdiction, case_type, specialty, *rest = layers
         self._j, self._ct, self._sp = jurisdiction.meta, case_type.meta, specialty.meta
         self.codes = (jurisdiction.code, case_type.code, specialty.code)
+        self._ai_screening = _ai_screening(self._ct, rest[0].meta if rest else {})
         label = "+".join(self.codes)
         self.versions = {
             "jurisdiction": f"{jurisdiction.code}@{self._j['version']}",
@@ -425,7 +457,8 @@ class MergedPack:
         files: dict[str, Any] = {}
         for pack in layers:
             for name, content in pack.files.items():
-                files[name] = _merge(files[name], content) if name in files else copy.deepcopy(content)
+                merge = pack_extraction.merge if name == pack_extraction.FILE else _merge
+                files[name] = merge(files[name], content) if name in files else copy.deepcopy(content)
         self.vocabulary: dict[str, Any] = files.pop("vocabulary.yaml", {})
         for kind in ("party_roles", "instructing_party_types"):
             labels = self.vocabulary.get(kind, {})
@@ -459,10 +492,26 @@ class MergedPack:
                 self.vocabulary[key] = _fill(word, values, f"{label}: vocabulary {key}")
         self._files = {name: _fill(content, values, f"{label}: {name}") for name, content in files.items()}
         self._check_kinds(label)
+        self._extraction = self._build_extraction(label)
         known_parts = {p["key"] for q in self.question_types() for p in q.get("parts", [])}
         for key in self._sp.get("outside_expertise_parts", []):
             if key not in known_parts:
                 raise PackError(f"{label}: outside_expertise_parts '{key}' is not a part of any question type")
+
+    def _build_extraction(self, label: str) -> pack_extraction.ExtractionRules | None:
+        data = self._files.get(pack_extraction.FILE)
+        if data is None:
+            return None
+        rules, faults = pack_extraction.build(label, data, self.fact_kinds())
+        if faults:
+            raise PackError("; ".join(faults))
+        return rules
+
+    def extraction_rules(self) -> pack_extraction.ExtractionRules:
+        """The slots of `extraction.yaml` (decision 0049). `PackError` for a specialty without the file."""
+        if self._extraction is None:
+            raise PackError(f"specialty '{self.codes[2]}' has no {pack_extraction.FILE}")
+        return self._extraction
 
     # settings
     @property
@@ -652,6 +701,10 @@ class MergedPack:
         """Case roles who may verify a fact."""
         return list(self._ct.get("verification_duties", ["named_expert"]))
 
+    def ai_screening(self) -> AiScreening:
+        """How the screening's grades bear on sign-off. Nothing reads this yet."""
+        return self._ai_screening
+
     def written_question_classifications(self) -> list[str]:
         """How the jurisdiction sorts written questions from the other side (first: within the rules)."""
         return [str(k) for k in self._j.get("written_question_classifications", [])]
@@ -777,6 +830,13 @@ class MergedPack:
             "source_types": list(data.get("source_types", [])),
             "days_around_index": int(data.get("days_around_index", 0)),
         }
+
+    def focus_priority_levels(self) -> tuple[tuple[dict[str, str], ...], ...]:
+        """The levels an entry is ordered by before its page is read, the first first (`priority_levels` in
+        `focus_topics.yaml`): each lists the evidence (`route`, `strength`, `grade`) that puts an entry on it.
+        () when the pack names none."""
+        levels = self._files.get("focus_topics.yaml", {}).get("priority_levels", [])
+        return tuple(tuple(dict(matcher) for matcher in level) for level in levels)
 
     def focus_unreadable(self) -> dict[str, Any]:
         """The OCR confidence below which a page is always shown, whatever the focus."""
@@ -1203,6 +1263,9 @@ class PackLibrary:
         for name, content in pack.files.items():
             files[name] = _merge(files[name], content) if name in files else content
         meta = {**parent.meta, **pack.meta}
+        ours, theirs = pack.meta.get("ai_screening"), parent.meta.get("ai_screening")
+        if isinstance(ours, dict) and isinstance(theirs, dict):  # key by key; a wrong block is left for the schema
+            meta["ai_screening"] = {**theirs, **ours}
         return Pack(layer, code, pack.root, meta, files, {**parent.sources, **pack.sources}, pack.raw_text)
 
     def _check_overlays(self) -> None:

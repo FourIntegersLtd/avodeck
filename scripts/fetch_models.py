@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download the pinned embedder and reranker files into DEST and check their SHA-256 (ADR 0029).
+"""Download the pinned embedder files into DEST and check their SHA-256 (ADR 0029).
 
 Used by the api/Dockerfile builder stage (DEST=/opt/models) and by CI (a cached folder). The
 running worker never downloads anything. Each file lands at DEST/<name>/<basename>.

@@ -31,7 +31,8 @@ from app.core.contracts.clips import ClipUnavailable, clip_image
 from app.core.contracts.facts import Fact, citable_facts
 from app.core.contracts.findings import undecided_finding_ids
 from app.core.contracts.reading import PageReadLog, served_page_ids
-from app.core.contracts.record_entries import entries_for_case, entries_unread_pages
+from app.core.contracts.record_entries import entries_for_case
+from app.core.contracts.review_obligations import PIPELINE_RUN_KINDS, ledger_state, open_obligations
 from app.core.contracts.step_meters import answered_count
 from app.core.contracts.wording_lock import hold_for_a_check
 from app.core.crypto import CaseCrypto
@@ -39,6 +40,7 @@ from app.core.errors import ProcessingPaused
 from app.core.packs import MergedPack
 from app.core.storage import CaseFileStorage
 from app.features.report import ai_tasks, docx_out, method_help, pdf_out
+from app.features.report import manifest as manifests
 from app.features.report.assemble import (
     DECLARATIONS,
     METHODOLOGY,
@@ -88,8 +90,10 @@ CORE = (
     "declaration_acknowledged",
     "age_consistent",
 )
-FOCUSED = ("core_read_in_full", "review_scope_stated", "spot_check_done")  # in `all_pages_read`'s place
+FOCUSED = ("review_scope_stated", "spot_check_done")  # in `all_pages_read`'s place
 WORDS = "words_confirmed"  # before them, only while words we unticked wait for the expert to confirm again
+OBLIGATIONS = "obligations_read"  # after them, for every case: what the named expert still has to read
+CLIPS = ("clips_resolve", "clips_read")  # only for a report that placed clips
 MAX_FIXES = 50
 
 _NUMERIC = re.compile(r"\b(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-](\d{4}|\d{2}))\b")
@@ -215,6 +219,7 @@ class Reading:
     )
     unticked: int = 0  # words we unticked for the expert, waiting for them to confirm the issues again
     opened_pages: OpenedPages = served_page_ids
+    eyed: set[uuid.UUID] = field(default_factory=set)  # failed pages the named expert checked by eye (ADR 0050)
 
 
 @dataclass(kw_only=True)
@@ -341,6 +346,7 @@ async def gather(
         section_refs={k: refs for k, (_, refs) in texts.items()},
         states=states,
         completeness=await completeness(conn, case_id, states),
+        eyed=await manifests.checked_by_eye(conn, case_id),
         addressed=list(addressed or []),
         acknowledged=acknowledged,
         court_track=track,
@@ -392,6 +398,7 @@ async def gather_reading(
         focused=focused,
         unticked=await words_waiting(conn, case_id) if focused else 0,
         opened_pages=opened_page_ids,
+        eyed=await manifests.checked_by_eye(conn, case_id),
     )
 
 
@@ -404,10 +411,9 @@ async def scope_problems(
     version_id: uuid.UUID,
 ) -> bool:
     """Whether the reading checks of the final check would fail now: for a focused review `words_confirmed` (while
-    words we unticked wait to be confirmed), `core_read_in_full`,
-    `review_scope_stated` (the built appendix still says what the read log and the confirmed focus say) and
-    `spot_check_done`, otherwise `all_pages_read`. Signing re-runs them so an appendix is never sealed that is no
-    longer true."""
+    words we unticked wait to be confirmed), `review_scope_stated` (the built appendix still says what the read log
+    and the confirmed focus say) and `spot_check_done`, otherwise `all_pages_read`; then `obligations_read`. Signing
+    re-runs them so an appendix is never sealed that is no longer true."""
     i = await gather_reading(conn, case_id, pack, crypto, reads, version_id)
     keys = reading_keys(i.focused, i.unticked)
     return any([(await READING_CHECKS[key](i, Result(key, "core"))).outcome == "failed" for key in keys])
@@ -418,6 +424,42 @@ def _said(result: Mapping[str, Any]) -> tuple[Any, ...]:
     it."""
     places = tuple((f["screen"], f["item"]) for f in result.get("fixes") or ())
     return (*(result.get(k) for k in ("key", "outcome", "count", "code", "checked", "total")), places)
+
+
+async def _scope_differs(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    pack: MergedPack,
+    reads: PageReadLog | None,
+    opened_pages: OpenedPages,
+    built: list[str],
+    manifest: manifests.Manifest | None = None,
+) -> bool:
+    """Whether the built "What I reviewed" appendix says something other than it would say now."""
+    now = await review_scope(conn, case_id, reads, pack, opened_pages, manifest)
+    return built != [p.text for p in now or []]
+
+
+async def statement_moved_on(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    pack: MergedPack,
+    crypto: CaseCrypto,
+    reads: PageReadLog | None,
+    version_id: uuid.UUID,
+    manifest: manifests.Manifest,
+) -> bool:
+    """Whether the draft's "What I reviewed" appendix says something other than the page manifest says now. Asked
+    only of a progressive case, every one of them: `review_scope_stated` is for focused review only."""
+    cur = await conn.execute(
+        "select text from app.report_paragraphs where report_version_id = %s and section = %s order by para_no",
+        (version_id, REVIEW_SCOPE),
+    )
+    built = [
+        (await crypto.decrypt(conn, case_id, bytes(text), purpose=PARAGRAPH_PURPOSE)).decode()
+        for (text,) in await cur.fetchall()
+    ]
+    return await _scope_differs(conn, case_id, pack, reads, opened_page_ids, built, manifest)
 
 
 async def reading_moved_on(
@@ -438,7 +480,9 @@ async def reading_moved_on(
     log is the expert's."""
     focused = await review_scope_active(conn, case_id) is not None
     keys = reading_keys(focused, await words_waiting(conn, case_id) if focused else 0)
-    stored = [r for r in results if r["source"] == "core" and r["key"] in ("all_pages_read", WORDS, *FOCUSED)]
+    # every other core row is the same for every case, so what is left is the reading checks, retired ones included
+    others = {*CORE, *CLIPS} - {"all_pages_read"}
+    stored = [r for r in results if r["source"] == "core" and r["key"] not in others]
     if {r["key"] for r in stored} != set(keys):
         return True
     if not own_reads:
@@ -593,20 +637,69 @@ async def _quotes_verbatim(i: Inputs, r: Result) -> Result:
     )
 
 
+def _untyped(i: Reading) -> list[int]:
+    """The pages still to type in: a failed page the named expert checked by eye is not one (ADR 0050)."""
+    stood_in = {i.states[pid].no for pid in i.eyed if pid in i.states}
+    return [no for no in i.completeness.untyped if no not in stood_in]
+
+
 async def _all_pages_read(i: Reading, r: Result) -> Result:
     """Every page still in the records is read by the named expert, can be read (or the expert typed it in) and the
     records are fully processed (PV-15). A page set aside as a copy, quarantined or replaced is not one to read."""
     pages = {pid: s for pid, s in i.states.items() if not s.set_aside}
     read = await i.reads.read_page_ids(i.conn, i.case_id, i.named_expert) if i.reads is not None else set()
-    unread = [fix("S09", s.no) for pid, s in pages.items() if pid not in read]
-    fixes = unread + [fix("S10", no) for no in i.completeness.untyped]
+    unread = [fix("S09", s.no) for pid, s in pages.items() if pid not in read | i.eyed]
+    fixes = unread + [fix("S10", no) for no in _untyped(i)]
     if i.completeness.processing_open:
         fixes.append(fix("S07", "processing"))
-    if i.scope_text:
+    stale = bool(i.scope_text)
+    if stale and await manifests.progressive(i.conn, i.case_id):  # every report has one then: is it still so?
+        stale = await _scope_differs(i.conn, i.case_id, i.pack, i.reads, i.opened_pages, i.scope_text)
+    if stale:
         # Focused review (or the confirmed focus) went away after this build: its "What I reviewed" appendix is stale
         # and is sealed in the files, so the report is built again without it.
         fixes.append(fix("S16", "build"))
     return r.counted(len(pages) - len(unread), "page", len(pages)).failing(fixes)
+
+
+async def _obligations_read(i: Reading, r: Result) -> Result:
+    """No page is still to be read by the named expert (ninth review 4.3): one place for each page with an open
+    obligation, by number only (seventh review C.3). With focused review on, until the case is reconciled the list may
+    not be complete, an empty one included, so it fails: `still_checking` while a job that will finish it is queued or
+    running, otherwise `checking_stopped`, with the place to put it right.
+
+    A focused review never passes on a sort that has not finished: with no must-read period set by the expert, or
+    no search on record (decision 0048), the core is not known; while a sort runs or after it failed, neither is
+    what it may add. An entry the sort never reached (made after it) has been looked at by nothing, so its page is
+    to be read too."""
+    unsorted_pages: list[int] = []
+    if i.focused:
+        settings = await focus.version_settings(i.conn, i.case_id)
+        if settings is None or settings.period is None or settings.period.source != "expert":
+            return _sort_again(r)
+        sort = await focus.scoring_status(i.conn, i.case_id)
+        if sort == "scoring":
+            r.code = "sorting"
+            return r.failing([fix("S07", "processing")])
+        if sort == "failed" or not await focus.route_runs(i.conn, i.case_id):
+            return _sort_again(r)
+    # With focused review off `all_pages_read` decides, so no reconciled ledger is asked for: a case read before
+    # entries existed is never reconciled. What is recorded as owed still counts. A check that began as a focused one
+    # never asks for every page, so it needs the ledger even if focused review went off since.
+    basis = await focus.core_basis(i.conn, i.case_id)
+    if (i.focused or basis != "off") and not await ledger_state(i.conn, i.case_id):
+        return await _not_reconciled(i, r, basis)
+    if i.focused:
+        unsorted = await unsorted_entries(i.conn, i.case_id)
+        read = await i.reads.read_page_ids(i.conn, i.case_id, i.named_expert) if i.reads is not None else set()
+        unsorted_pages = [
+            e.page_no
+            for e in await entries_for_case(i.conn, i.case_id)
+            if e.id in unsorted and e.page_id not in read | i.eyed
+            if (page := i.states.get(e.page_id)) is not None and not page.set_aside
+        ]
+    owed = [o.page_no for o in await open_obligations(i.conn, i.case_id)]
+    return r.failing([fix("S09", no) for no in sorted({*owed, *unsorted_pages})])
 
 
 def _clip_place(item: dict[str, Any]) -> dict[str, str]:
@@ -660,48 +753,29 @@ async def _review_scope_stated(i: Reading, r: Result) -> Result:
     """The built report's "What I reviewed" appendix says what the read log and the focus say now, word for word:
     a page read, a spot-check mark or a new focus version since the build means the report must be built again.
     It also keeps the unreadable-page and records-still-processing guards of `all_pages_read`."""
-    now = await review_scope(i.conn, i.case_id, i.reads, i.pack, i.opened_pages)
-    fixes = [] if now is not None and i.scope_text == [p.text for p in now] else [fix("S16", "build")]
+    stale = await _scope_differs(i.conn, i.case_id, i.pack, i.reads, i.opened_pages, i.scope_text)
+    fixes = [fix("S16", "build")] if stale else []
     # The page gate's other two guards stay (PV-15): a page that cannot be read and has no typing, and records that
     # are still being processed, block signing here as they do in `all_pages_read`.
-    fixes += [fix("S10", no) for no in i.completeness.untyped]
+    fixes += [fix("S10", no) for no in _untyped(i)]
     if i.completeness.processing_open:
         fixes.append(fix("S07", "processing"))
     return r.failing(fixes)
 
 
-async def _core_read_in_full(i: Reading, r: Result) -> Result:
-    """Every entry to read in full (decision 0048) is on a page the named expert has read in this case, pages set aside
-    left out. A version with no period set by the expert, one sorted before the core was worked out, or one whose sort
-    failed or is under way, never passes: what an earlier sort left may not be the whole core. Two things are in no
-    core and have to be read in full too: an entry the sort never reached (made after it), and a page whose
-    entries could not be listed. Two unread entries on one page are one place to go; `checked` and `total` count
-    entries, and are left out when only pages with no entries listed are still to read."""
-    settings = await focus.version_settings(i.conn, i.case_id)
-    if settings is None or settings.period is None or settings.period.source != "expert":
-        return _sort_again(r)
-    sort = await focus.scoring_status(i.conn, i.case_id)
-    if sort == "scoring":
-        r.code = "sorting"
-        return r.failing([fix("S07", "processing")])
-    if sort == "failed" or not await focus.route_runs(i.conn, i.case_id):
-        return _sort_again(r)
-    ids = {c.entry_id for c in await focus.core_entries(i.conn, i.case_id)}
-    ids |= await unsorted_entries(i.conn, i.case_id)
-    core = [
-        e
-        for e in await entries_for_case(i.conn, i.case_id)
-        if e.id in ids and (page := i.states.get(e.page_id)) is not None and not page.set_aside
-    ]
-    read = await i.reads.read_page_ids(i.conn, i.case_id, i.named_expert) if i.reads is not None else set()
-    unread = [e.page_no for e in core if e.page_id not in read]
-    read_nos = {page.no for pid, page in i.states.items() if pid in read}
-    unlisted = [no for no in await entries_unread_pages(i.conn, i.case_id) if no not in read_nos]
-    if unlisted:
-        r.code = "pages_unlisted"
-    if unread or not unlisted:
-        r.counted(len(core) - len(unread), "entry", len(core))
-    return r.failing([fix("S09", no) for no in sorted([*unread, *unlisted])])
+async def _not_reconciled(i: Reading, r: Result, basis: str) -> Result:
+    """`still_checking` only when waiting will do it. With no period set no job can finish the list, so the expert is
+    sent to the issues; with nothing queued or running that reconciles, to the processing screen. Both still block."""
+    if basis.startswith("unset:"):
+        r.code = "checking_stopped"
+        return r.failing([fix("issues", "confirm")])
+    cur = await i.conn.execute(  # a job parked for a hold waits for the hold to end, not for us
+        "select 1 from app.jobs where case_id = %s and kind = any(%s) and status in ('queued', 'running')"
+        " and error_code is distinct from 'case_on_hold' limit 1",
+        (i.case_id, [*PIPELINE_RUN_KINDS, "compare_copies", "reconcile_review"]),
+    )
+    r.code = "still_checking" if await cur.fetchone() else "checking_stopped"
+    return r.failing([fix("S07", "processing")])
 
 
 def _sort_again(r: Result) -> Result:
@@ -952,9 +1026,9 @@ Check = Callable[[Inputs, Result], Awaitable[Result]]
 READING_CHECKS: dict[str, Callable[[Reading, Result], Awaitable[Result]]] = {
     "all_pages_read": _all_pages_read,
     "words_confirmed": _words_confirmed,
-    "core_read_in_full": _core_read_in_full,
     "review_scope_stated": _review_scope_stated,
     "spot_check_done": _spot_check_done,
+    OBLIGATIONS: _obligations_read,
 }
 CORE_CHECKS: dict[str, Check] = {
     "report_built": _report_built,
@@ -987,10 +1061,10 @@ PACK_CHECKS: dict[str, Check] = {
 
 def reading_keys(focused: bool, unticked: int) -> tuple[str, ...]:
     """The checks of what the expert reviewed: every page, or with a confirmed focus the focused-review checks (the
-    expert reviews the records the issues point to, not every page), `words_confirmed` first while it applies."""
-    if not focused:
-        return ("all_pages_read",)
-    return (WORDS, *FOCUSED) if unticked else FOCUSED
+    expert reviews the records the issues point to, not every page), `words_confirmed` first while it applies.
+    `obligations_read` follows either."""
+    keys: tuple[str, ...] = ((WORDS, *FOCUSED) if unticked else FOCUSED) if focused else ("all_pages_read",)
+    return (*keys, OBLIGATIONS)
 
 
 def core_keys(focused: bool, unticked: int = 0) -> list[str]:

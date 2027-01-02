@@ -6,7 +6,10 @@
    without access to the case, before anything is sent.
 3. `pii.strip` removes identifiers (rule 7).
 4. The model gets the task's system prompt, the pack's prompt context as data, the stripped text
-   and the output schema, at temperature 0.
+   and the output schema, at temperature 0 (a model lane is sent no temperature).
+   A task asks a model lane with `model` `lane1`, `lane2` or `lane3` (decision 0049): lane 3 takes a picture
+   only, and each lane call reserves its tokens under the lane's shared quota (`lane_slots`) before it is sent,
+   so it runs only through `run_detached` or `run_image_detached`.
 5. Busy service: exponential back-off, then processing pauses (F5). Model gone: processing pauses,
    with no fallback to another model or region (F24).
    TEMPORARY, dummy data only (ADR 0036): with `AI_PRIMARY_PROVIDER=anthropic` the direct API is asked
@@ -22,22 +25,27 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import io
+import json
 import logging
 import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 
 import jsonschema_rs
+from PIL import Image
 from psycopg import AsyncConnection
 
-from app.core.ai import pii
+from app.core.ai import lane_slots, pii
 from app.core.ai.bedrock import (
     CALL_ATTEMPT,
     BedrockClient,
+    ModelCallFailure,
     ModelRequest,
     ModelRequestRefused,
     ModelResponse,
@@ -45,8 +53,15 @@ from app.core.ai.bedrock import (
     ServiceBusy,
 )
 from app.core.ai.cell import check_endpoint, model_for
+from app.core.ai.lane_quota import (
+    LANE_ROLES,
+    LaneRequestTooLarge,
+    estimate_input_tokens,
+    lane_role,
+)
 from app.core.ai.mask import MaskedImage, is_genuine
-from app.core.config import AiSettings, ProviderLimits
+from app.core.ai.prompt import context_block, document_block, system_text
+from app.core.config import AiSettings, LaneConfig, ProviderLimits
 from app.core.db import Database
 from app.core.errors import ProcessingPaused
 from app.core.http_retry import backoff
@@ -61,6 +76,8 @@ DIRECT_MAX_WAIT_SECONDS = 30.0
 # A granted slot's release: called once the call it was granted for has answered or failed.
 _Release = Callable[[], Awaitable[None]]
 _Wait = Callable[[str], Awaitable[_Release | None]]
+# The slots of calls that have answered, held until the answer's `ai_calls` row is written (`AiKit._recording`).
+_ANSWERED: ContextVar[list[_Release] | None] = ContextVar("ai_answered_slots", default=None)
 
 
 @dataclass(frozen=True)
@@ -72,6 +89,9 @@ class AiTask:
     schema: Mapping[str, Any] = field(repr=False)
     max_tokens: int = 4096  # the model's default; a task may ask for more (e.g. a multi-page batch)
     mends_labels: bool = False  # a batch answer keeps going when one label is off its list (`mend_labels`)
+    # What an answer is held to, when the task checks the finer points of `schema` itself, part by part, so that one
+    # wrong part does not refuse the whole. The model is always given `schema`.
+    accepts: Mapping[str, Any] | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -243,6 +263,49 @@ def backoff_delays(retries: int, base: float = 2.0, limit: float = MAX_WAIT_SECO
     return delays
 
 
+class _LaneHold:
+    """A granted lane call. Closing it (it is a slot release) writes what the call is charged: the true count once
+    answered, nothing after a failure, and the whole reservation when it may have run without saying so."""
+
+    def __init__(
+        self, close: Callable[[int, int], Awaitable[None]], lane: LaneConfig, input_tokens: int, max_tokens: int
+    ) -> None:
+        self._close = close
+        self._burndown = lane.output_burndown
+        self.spent = (input_tokens, max_tokens)
+
+    def answered(self, response: ModelResponse) -> None:
+        self.spent = (response.input_tokens, response.output_tokens * self._burndown)
+
+    def failed(self, failure: BaseException) -> None:
+        if isinstance(failure, ModelCallFailure) and not failure.timed_out:
+            self.unsent()
+
+    def unsent(self) -> None:
+        self.spent = (0, 0)
+
+    async def __call__(self) -> None:
+        await self._close(*self.spent)
+
+
+def _check_picture(masked: MaskedImage) -> None:
+    if not isinstance(masked, MaskedImage):
+        raise TypeError("run_image takes a MaskedImage made by mask.mask_page")
+    if not is_genuine(masked):
+        raise TypeError("the picture is not the one that was masked")
+
+
+def _refuse_without_picture(task: AiTask) -> None:
+    if task.model == lane_role(3):
+        raise TypeError("lane 3 takes only a masked page picture")
+
+
+def _refuse_held_connection(task: AiTask) -> None:
+    """A lane's reservation must be committed before the call is sent, or no other process counts it."""
+    if task.model in LANE_ROLES:
+        raise ValueError("a lane task runs through run_detached or run_image_detached")
+
+
 def _needs_case(case_id: uuid.UUID | None) -> None:
     if case_id is None:
         raise ValueError("this call needs a case id: only `run` has a per-person allowance for a call with no case")
@@ -335,13 +398,17 @@ class AiKit:
 
         A call with no case has no case allowance. `person_token_limit` gives it one per person: the caller's own
         case-less calls of the last day are counted (AUDIT-14 M10), and the call is paused at the limit."""
+        _refuse_without_picture(task)
+        _refuse_held_connection(task)
         model_id = self._prepare(provider, task)
         if case_id is not None:
             await self._cost_guard(conn, case_id)
         elif person_token_limit is not None:
             await self._person_guard(conn, person_token_limit)
         stripped = pii.strip(text, pack=pack, names=names, dates_of_birth=dates_of_birth)
-        return await self._ask(conn, task, model_id, case_id, pack, stripped.text, subject, None, job_id, provider)
+        return await self._ask(
+            conn, task, model_id, case_id, pack, stripped.text, subject, None, job_id, provider, person_token_limit
+        )
 
     async def run_image(
         self,
@@ -361,10 +428,8 @@ class AiKit:
         """Like `run`, with a page picture whose identifiers `mask.mask_page` painted out. Raw bytes are refused.
         A call needs a case: it has no per-person allowance, so with no case it would have no cost guard."""
         _needs_case(case_id)
-        if not isinstance(masked, MaskedImage):
-            raise TypeError("run_image takes a MaskedImage made by mask.mask_page")
-        if not is_genuine(masked):
-            raise TypeError("the picture is not the one that was masked")
+        _check_picture(masked)
+        _refuse_held_connection(task)
         model_id = self._prepare(provider, task)
         if case_id is not None:
             await self._cost_guard(conn, case_id)
@@ -388,12 +453,39 @@ class AiKit:
         """Like ``run``, but for worker jobs: opens short-lived transactions for each DB
         operation so no pool connection is held during slot waits or model calls."""
         _needs_case(case_id)
+        _refuse_without_picture(task)
         model_id = self._prepare(provider, task)
         async with database.job(case_id) as conn:
             await self._cost_guard(conn, case_id)
         stripped = pii.strip(text, pack=pack, names=names, dates_of_birth=dates_of_birth)
         return await self._ask_detached(
             database, case_id, task, model_id, pack, stripped.text, subject, job_id, provider
+        )
+
+    async def run_image_detached(
+        self,
+        database: Database,
+        case_id: uuid.UUID,
+        task: AiTask,
+        masked: MaskedImage,
+        *,
+        pack: MergedPack,
+        text: str = "",
+        names: Sequence[str] = (),
+        dates_of_birth: Sequence[date] = (),
+        subject: str | None = None,
+        job_id: uuid.UUID,
+        provider: str | None = None,
+    ) -> dict[str, Any]:
+        """``run_detached`` with a page picture, under ``run_image``'s checks."""
+        _needs_case(case_id)
+        _check_picture(masked)
+        model_id = self._prepare(provider, task)
+        async with database.job(case_id) as conn:
+            await self._cost_guard(conn, case_id)
+        stripped = pii.strip(text, pack=pack, names=names, dates_of_birth=dates_of_birth)
+        return await self._ask_detached(
+            database, case_id, task, model_id, pack, stripped.text, subject, job_id, provider, masked
         )
 
     async def _ask_detached(
@@ -407,6 +499,7 @@ class AiKit:
         subject: str | None,
         job_id: uuid.UUID,
         provider: str | None = None,
+        masked: MaskedImage | None = None,
     ) -> dict[str, Any]:
         request = ModelRequest(
             model_id=model_id,
@@ -417,30 +510,41 @@ class AiKit:
             max_tokens=task.max_tokens,
             task_id=task.task_id,
             subject=subject,
-            image_sha256=None,
-            image=None,
+            image_sha256=masked.sha256 if masked else None,
+            image=masked,
+            temperature=None if task.model in LANE_ROLES else 0.0,
+            thinking=self._thinking(task),
         )
 
-        async def wait(slot_provider: str) -> _Release:
+        async def wait_for_slot(slot_provider: str) -> _Release:
+            # Bedrock calls of a lane count against the lane's own quota; a direct one takes the direct slots.
+            if task.model in LANE_ROLES and slot_provider == "bedrock":
+                return await self._wait_for_lane(database, case_id, job_id, LANE_ROLES[task.model], request)
             slot_id = await self._wait_for_slot_detached(database, case_id, job_id, slot_provider)
             return lambda: self._release_slot_detached(database, case_id, slot_id)
 
-        validator = jsonschema_rs.validator_for(dict(task.schema))
-        for attempt in range(2):
-            response = await self._answer(request, task, provider, wait)
-            provider = self._same_provider(provider, response)
-            response, valid = self._checked(task, response, validator)
-            self._log_validation(task, model_id, response, valid, attempt, validator, request.max_tokens)
+        async def guard() -> None:
             async with database.job(case_id) as conn:
-                await self._log(
-                    conn,
-                    task,
-                    response.model_id or model_id,
-                    case_id,
-                    response,
-                    "ok" if valid else "invalid_output",
-                    job_id,
-                )
+                await self._cost_guard(conn, case_id)
+
+        wait = self._guarded(wait_for_slot, guard)
+        validator = jsonschema_rs.validator_for(dict(task.accepts or task.schema))
+        for attempt in range(2):
+            async with self._recording():
+                response = await self._answer(request, task, provider, wait)
+                provider = self._same_provider(provider, response)
+                response, valid = self._checked(task, response, validator)
+                self._log_validation(task, model_id, response, valid, attempt, validator, request.max_tokens)
+                async with database.job(case_id) as conn:
+                    await self._log(
+                        conn,
+                        task,
+                        response.model_id or model_id,
+                        case_id,
+                        response,
+                        "ok" if valid else "invalid_output",
+                        job_id,
+                    )
             if valid:
                 return response.output
             if looks_cut_off(response.output_tokens, request.max_tokens, response.output, validator):
@@ -454,27 +558,115 @@ class AiKit:
         logger.warning("task %s output did not match its schema twice", task.task_id)
         raise InvalidOutput(task.task_id)
 
-    async def _try_overflow(
-        self, request: ModelRequest, wait_for_slot: Callable[[], Awaitable[_Release | None]] | None
-    ) -> ModelResponse | None:
-        """The primary model is throttled: try each in-region overflow model once (its own quota bucket).
-        A busy or unavailable overflow model is skipped. None when none answered."""
-        assert self.bedrock is not None
-        for model_id in self.settings.overflow_models:
-            if model_id == request.model_id:
-                continue
+    def _thinking(self, task: AiTask) -> str:
+        lane = LANE_ROLES.get(task.model)
+        return "off" if lane is None else self.settings.lanes.lanes[lane].thinking
+
+    async def _wait_for_lane(
+        self, database: Database, case_id: uuid.UUID, job_id: uuid.UUID, number: int, request: ModelRequest
+    ) -> _LaneHold:
+        """Wait until the lane's shared quota admits this call, holding no connection while waiting."""
+        lane = self.settings.lanes.lanes[number]
+        provider = lane_role(number)
+        image_size = None
+        if request.image is not None:
+            with Image.open(io.BytesIO(request.image.data)) as picture:
+                image_size = picture.size
+        estimate = estimate_input_tokens(
+            system_text(request.system),
+            context_block(request.context),
+            document_block(request.text),
+            json.dumps(dict(request.schema)),
+            image_size=image_size,
+        )
+        async with database.job(case_id) as conn:
+            slot_id = await lane_slots.queue(conn, job_id, provider)
+        started = time.monotonic()
+        waited = False
+        try:
+            while True:
+                async with database.job(case_id) as conn:
+                    grant = await lane_slots.admit(conn, slot_id, lane, estimate, request.max_tokens)
+                    if not grant.granted and grant.wait_seconds is None:
+                        raise LaneRequestTooLarge(number, grant.reason or "size")
+                    if not grant.granted:
+                        await conn.execute("update app.jobs set step = 'waiting_for_capacity' where id = %s", (job_id,))
+                if grant.granted:
+                    break
+                if not waited:
+                    logger.info("slot waiting: provider=%s reason=%s", provider, grant.reason)
+                waited = True
+                await self.sleep(self.slot_poll_seconds)
+        except BaseException:
+
+            async def give_up() -> None:
+                async with database.job(case_id) as conn:
+                    await lane_slots.discard(conn, slot_id)
+                    await lane_slots.close(conn, slot_id, 0, 0)  # stopped just as it was granted: nothing was sent
+
+            await self._release(give_up)
+            raise
+        logger.log(
+            logging.INFO if waited else logging.DEBUG,
+            "slot granted: provider=%s waited_s=%.1f",
+            provider,
+            time.monotonic() - started,
+        )
+
+        async def close(spent_input: int, spent_output: int) -> None:
+            async with database.job(case_id) as conn:
+                await lane_slots.close(conn, slot_id, spent_input, spent_output)
+
+        return _LaneHold(close, lane, estimate, request.max_tokens)
+
+    def _guarded(self, slots: _Wait | None, guard: Callable[[], Awaitable[None]]) -> _Wait:
+        """What every send waits on: its provider slot (when it takes one), then the cost guard again. The wait,
+        a busy resend, a second ask and the fallback all come after the first check, and the allowance may have
+        run out since. A call refused here gives its slot back and raises what the first check raises."""
+
+        async def wait(provider: str) -> _Release | None:
+            release = await slots(provider) if slots is not None else None
             try:
-                release = await wait_for_slot() if wait_for_slot is not None else None
-                try:
-                    answer = await self.bedrock.invoke(replace(request, model_id=model_id))
-                finally:
-                    await self._release(release)
-            except (ServiceBusy, ModelUnavailable) as exc:
-                logger.warning("overflow model %s skipped (%s)", model_id, type(exc).__name__)
-                continue
-            logger.warning("primary model busy; overflow model %s answered", model_id)
-            return replace(answer, model_id=model_id)
-        return None
+                await guard()
+            except BaseException:
+                if isinstance(release, _LaneHold):
+                    release.unsent()
+                await self._release(release)
+                raise
+            return release
+
+        return wait
+
+    async def _send(self, client: BedrockClient, request: ModelRequest, release: _Release | None) -> ModelResponse:
+        """One request to a model. A failure frees its slot at once; an answer keeps it (`_recording`)."""
+        try:
+            response = await client.invoke(request)
+        except BaseException as exc:
+            if isinstance(release, _LaneHold):
+                release.failed(exc)
+            await self._release(release)
+            raise
+        if isinstance(release, _LaneHold):
+            release.answered(response)
+        answered = _ANSWERED.get()
+        if answered is None or release is None:
+            await self._release(release)
+        else:
+            answered.append(release)
+        return response
+
+    @contextlib.asynccontextmanager
+    async def _recording(self) -> AsyncIterator[None]:
+        """Around one ask and the writing of its `ai_calls` row: the answered call's slot is freed only after the
+        row, so no waiting call takes its place and passes the guard before the tokens count."""
+        answered: list[_Release] = []
+        token = _ANSWERED.set(answered)
+        try:
+            yield
+        finally:
+            _ANSWERED.reset(token)
+            for release in answered:
+                await self._release(release)
 
     async def _ask(
         self,
@@ -488,6 +680,7 @@ class AiKit:
         masked: MaskedImage | None,
         job_id: uuid.UUID | None = None,
         provider: str | None = None,
+        person_token_limit: int | None = None,
     ) -> dict[str, Any]:
         request = ModelRequest(
             model_id=model_id,
@@ -501,30 +694,38 @@ class AiKit:
             image_sha256=masked.sha256 if masked else None,
             image=masked,
         )
-        wait: _Wait | None = None
+        slots: _Wait | None = None
         if job_id is not None:
 
             async def wait_for_slot(slot_provider: str) -> _Release:
                 slot_id = await self._wait_for_slot(conn, job_id, slot_provider)
                 return lambda: self._release_slot(conn, slot_id)
 
-            wait = wait_for_slot
+            slots = wait_for_slot
 
-        validator = jsonschema_rs.validator_for(dict(task.schema))
+        async def guard() -> None:
+            if case_id is not None:
+                await self._cost_guard(conn, case_id)
+            elif person_token_limit is not None:
+                await self._person_guard(conn, person_token_limit)
+
+        wait = self._guarded(slots, guard)
+        validator = jsonschema_rs.validator_for(dict(task.accepts or task.schema))
         for attempt in range(2):
-            response = await self._answer(request, task, provider, wait)
-            provider = self._same_provider(provider, response)
-            response, valid = self._checked(task, response, validator)
-            self._log_validation(task, model_id, response, valid, attempt, validator, request.max_tokens)
-            await self._log(
-                conn,
-                task,
-                response.model_id or model_id,
-                case_id,
-                response,
-                "ok" if valid else "invalid_output",
-                job_id,
-            )
+            async with self._recording():
+                response = await self._answer(request, task, provider, wait)
+                provider = self._same_provider(provider, response)
+                response, valid = self._checked(task, response, validator)
+                self._log_validation(task, model_id, response, valid, attempt, validator, request.max_tokens)
+                await self._log(
+                    conn,
+                    task,
+                    response.model_id or model_id,
+                    case_id,
+                    response,
+                    "ok" if valid else "invalid_output",
+                    job_id,
+                )
             if valid:
                 return response.output
             if looks_cut_off(response.output_tokens, request.max_tokens, response.output, validator):
@@ -572,7 +773,7 @@ class AiKit:
         """A wrong answer is asked again of the provider that gave it, never of the other: after one from
         Bedrock the next ask is Bedrock's alone. (After a direct one it stays open, so a failed re-ask can
         still fall back: that is a failure, not a wrong answer.)"""
-        direct = response.model_id is not None and response.model_id in self.settings.direct_models.values()
+        direct = response.model_id is not None and response.model_id in self.settings.direct_ids
         return provider if provider is not None or direct or self.direct is None else "bedrock"
 
     def _log_validation(
@@ -590,7 +791,7 @@ class AiKit:
         plus the answer's size against the limit, so a cut-off answer can be told from a wrong shape."""
         if valid:
             return
-        direct = response.model_id is not None and response.model_id in self.settings.direct_models.values()
+        direct = response.model_id is not None and response.model_id in self.settings.direct_ids
         errors = []
         for error in validator.iter_errors(response.output):
             path = ".".join("*" if isinstance(part, int) else str(part) for part in error.schema_path)
@@ -636,7 +837,8 @@ class AiKit:
         self, request: ModelRequest, task: AiTask, provider: str | None, wait: _Wait | None
     ) -> ModelResponse:
         """One model answer: the direct API first when it is set and has a model for the role, then Bedrock."""
-        direct_id = self.settings.direct_models.get(task.model) if provider is None and self.direct else None
+        direct_models = {**self.settings.direct_models, **self.settings.direct_lane_models}
+        direct_id = direct_models.get(task.model) if provider is None and self.direct else None
         if direct_id is None:
             return await self._invoke_bedrock(request, wait)
         try:
@@ -668,7 +870,7 @@ class AiKit:
     async def _invoke(
         self, request: ModelRequest, conn: AsyncConnection | None = None, job_id: uuid.UUID | None = None
     ) -> ModelResponse:
-        """The Bedrock leg alone, with overflow models and, given a job, its own request slots."""
+        """The Bedrock leg alone, given a job its own request slots."""
         wait: _Wait | None = None
         if conn is not None and job_id is not None:
 
@@ -690,10 +892,9 @@ class AiKit:
                 # The client's one log line per attempt says which attempt this is.
                 token = CALL_ATTEMPT.set(f"{attempt + 1}/{self.direct_retries + 1}")
                 try:
-                    return await self.direct.invoke(request)
+                    return await self._send(self.direct, request, release)
                 finally:
                     CALL_ATTEMPT.reset(token)
-                    await self._release(release)
             except ServiceBusy as busy:
                 if attempt == self.direct_retries:
                     raise
@@ -724,22 +925,11 @@ class AiKit:
             logger.error("no in-region model client; processing paused")
             raise ProcessingPaused("model_unavailable")
         delays = backoff_delays(self.retries, self.base_delay)
-        overflow_tried = False  # overflow models are tried once per call, after the first busy answer
         for attempt in range(len(delays) + 1):
             try:
                 release = await wait("bedrock") if wait is not None else None
-                try:
-                    return replace(await self.bedrock.invoke(request), model_id=request.model_id)
-                finally:
-                    await self._release(release)
+                return replace(await self._send(self.bedrock, request, release), model_id=request.model_id)
             except ServiceBusy as busy:
-                if not overflow_tried:
-                    overflow_tried = True
-                    overflow = await self._try_overflow(
-                        request, (lambda: wait("bedrock")) if wait is not None else None
-                    )
-                    if overflow is not None:
-                        return overflow
                 if attempt == len(delays):
                     logger.error("model service still busy after %d attempts; processing paused", attempt + 1)
                     raise ProcessingPaused("service_busy") from None
@@ -934,7 +1124,7 @@ class AiKit:
         job_id: uuid.UUID | None = None,
     ) -> None:
         """One metadata row per call. `job_id` (a worker call) makes the job's `code_version` recoverable (PV-18)."""
-        answered_directly = response.model_id is not None and response.model_id in self.settings.direct_models.values()
+        answered_directly = response.model_id is not None and response.model_id in self.settings.direct_ids
         model_id = response.model_id or model_id
         # A direct-API answer is told apart by its region (temporary, ADR 0036).
         region = "anthropic-direct" if answered_directly else self.settings.bedrock_region

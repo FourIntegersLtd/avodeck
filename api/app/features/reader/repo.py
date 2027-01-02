@@ -6,17 +6,20 @@ Every function runs on the request's or job's connection, so row-level security 
 from __future__ import annotations
 
 import json
+import os
 import re
 import uuid
 from array import array
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
+from itertools import groupby
 from typing import Any, NamedTuple
 
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from app.core.ai import provenance
+from app.core.config import env_bool, pipeline_progressive_ready
 from app.core.contracts.document_words import (
     Correction,
     apply_corrections,
@@ -30,6 +33,7 @@ from app.core.contracts.document_words import (
 from app.core.contracts.fact_flags import POINTS, RECHECK
 from app.core.contracts.fact_values import open_rows, open_value, seal_value, sealing_ready, value_columns
 from app.core.contracts.pipeline import transcription_purpose
+from app.core.contracts.review_obligations import open_obligations
 from app.core.contracts.set_aside import not_set_aside_sql
 from app.core.crypto import CaseCrypto
 from app.features.reader.search_cache import CaseWords, PageWords
@@ -43,11 +47,14 @@ async def record_read(
     person_id: uuid.UUID,
     dwell_seconds: int,
     via: str = "page",
+    version: uuid.UUID | None = None,
 ) -> None:
-    """Append one read to the case's read log (the database numbers, times and hashes it)."""
+    """Append one read to the case's read log (the database numbers, times and hashes it). `version` is the page
+    picture the person was sent."""
     await conn.execute(
-        "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds, via) values (%s, %s, %s, %s, %s)",
-        (case_id, page_id, person_id, dwell_seconds, via),
+        "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds, via, source_version_id)"
+        " values (%s, %s, %s, %s, %s, %s)",
+        (case_id, page_id, person_id, dwell_seconds, via, version),
     )
 
 
@@ -61,36 +68,97 @@ async def record_read_once(
     person_id: uuid.UUID,
     dwell_seconds: int,
     via: str = "page",
+    version: uuid.UUID | None = None,
 ) -> bool:
-    """Append a read only when this person has none for the page in this case (cases can share a bundle, ADR 0034),
-    also when two requests race: the second waits for the first to commit, then finds its row. True when a row was
-    added."""
+    """Append a read only when this person has none for this version of the page in this case (cases can share a bundle,
+    ADR 0034), also when two requests race: the second waits for the first to commit, then finds its row. The named
+    expert's read from before they were that does not count, so it is made again. True when a row was added."""
     await conn.execute("select pg_advisory_xact_lock(%s, hashtext(%s))", (_READ_ONCE_LOCK, f"{page_id}:{person_id}"))
     cur = await conn.execute(
-        "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds, via)"
-        " select %s, %s, %s, %s, %s"
-        " where not exists (select 1 from app.page_reads where case_id = %s and page_id = %s and person_id = %s)"
+        "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds, via, source_version_id)"
+        " select %s, %s, %s, %s, %s, %s"
+        " where not exists (select 1 from app.page_reads where case_id = %s and page_id = %s and person_id = %s"
+        " and source_version_id is not distinct from %s and (counts_for_citing or not exists"
+        " (select 1 from app.cases where id = %s and named_expert_id = %s)))"
         " returning 1",
-        (case_id, page_id, person_id, dwell_seconds, via, case_id, page_id, person_id),
+        (case_id, page_id, person_id, dwell_seconds, via, version)
+        + (case_id, page_id, person_id, version, case_id, person_id),
     )
     return await cur.fetchone() is not None
 
 
-async def record_served(conn: AsyncConnection, page_id: uuid.UUID, person_id: uuid.UUID) -> None:
-    """Note that this person was sent the page's picture at full size (the first time only)."""
+class PictureVersion(NamedTuple):
+    """A source version of a page (0250). `case_id` is the case that holds it, which may share the bundle."""
+
+    id: uuid.UUID
+    case_id: uuid.UUID
+    current: bool
+    legacy: bool
+
+
+async def picture_version(
+    conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID, version_id: uuid.UUID | None = None
+) -> PictureVersion | None:
+    """That version of the page, or its current one; None when the page has no such version."""
+    cur = await conn.execute(
+        "select id, case_id, is_current, legacy from app.page_source_version_for(%s, %s, %s)",
+        (case_id, page_id, version_id),
+    )
+    row = await cur.fetchone()
+    return None if row is None else PictureVersion(*row)
+
+
+async def record_served(
+    conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID, person_id: uuid.UUID, version: uuid.UUID
+) -> None:
+    """The receipt: this person is sent this version of the page's picture at full size (the first time only).
+    `case_id` is the case that holds the version."""
     await conn.execute(
-        "insert into app.page_pictures_served (page_id, person_id) values (%s, %s) on conflict do nothing",
-        (page_id, person_id),
+        "insert into app.page_pictures_served (page_id, case_id, person_id, source_version_id)"
+        " values (%s, %s, %s, %s) on conflict (page_id, person_id, source_version_id) do nothing",
+        (page_id, case_id, person_id, version),
     )
 
 
-async def was_served(conn: AsyncConnection, page_id: uuid.UUID, person_id: uuid.UUID) -> bool:
+async def was_served(conn: AsyncConnection, page_id: uuid.UUID, person_id: uuid.UUID, version: uuid.UUID) -> bool:
     cur = await conn.execute(
-        "select exists (select 1 from app.page_pictures_served where page_id = %s and person_id = %s)",
-        (page_id, person_id),
+        "select exists (select 1 from app.page_pictures_served"
+        " where page_id = %s and person_id = %s and source_version_id = %s)",
+        (page_id, person_id, version),
     )
     row = await cur.fetchone()
     return bool(row and row[0])
+
+
+async def version_shown(
+    conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID, person_id: uuid.UUID
+) -> uuid.UUID | None:
+    """The page's current version when this person has been sent it, for a read made without the picture's button."""
+    now = await picture_version(conn, case_id, page_id)
+    return now.id if now and await was_served(conn, page_id, person_id, now.id) else None
+
+
+async def has_read_before(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    page_id: uuid.UUID,
+    person_id: uuid.UUID,
+    version: PictureVersion | None,
+) -> bool:
+    """Whether an earlier read stands for a page whose present picture (`version`) this person has not been sent: one
+    that names no picture, while the page still has the picture it had when versions began, or has no version. Never
+    while the named expert owes that picture a read."""
+    if version is not None and not version.legacy:
+        return False
+    cur = await conn.execute(
+        "select exists (select 1 from app.page_reads where case_id = %s and page_id = %s and person_id = %s"
+        " and source_version_id is null)",
+        (case_id, page_id, person_id),
+    )
+    row = await cur.fetchone()
+    if not (row and row[0]):
+        return False
+    return version is None or not await owed(conn, case_id, person_id, version.id)
 
 
 async def unsorted_entries(conn: AsyncConnection, case_id: uuid.UUID, focus_version_id: uuid.UUID) -> list[uuid.UUID]:
@@ -107,6 +175,8 @@ async def unsorted_entries(conn: AsyncConnection, case_id: uuid.UUID, focus_vers
 
 
 async def has_read(conn: AsyncConnection, case_id: uuid.UUID, page_no: int, person_id: uuid.UUID) -> bool:
+    """Any read of the page at all, to decide whether to record one. Never to show facts: that is rule 3's
+    `core.contracts.reading.PageReads.has_read`."""
     cur = await conn.execute(
         "select exists (select 1 from app.page_reads r join app.pages p on p.id = r.page_id"
         " where r.case_id = %s and p.bundle_page_no = %s and r.person_id = %s)",
@@ -183,7 +253,8 @@ async def list_pages(
 
 
 async def page(conn: AsyncConnection, case_id: uuid.UUID, page_no: int, person_id: uuid.UUID) -> dict[str, Any] | None:
-    """One page the person may see (not set aside), with its details; None when there is none."""
+    """One page the person may see (not set aside), with its details; None when there is none. `read` is of the picture
+    the page has now: after a new one the page is to be read again, or its suggestions would stay shut (rule 3)."""
     cur = await conn.execute(
         f"""select {_PAGE_COLUMNS} {_DETAIL_COLUMNS}, p.image_path, p.duplicate_of_page_id,
                    {CONFIRMED_COPY} as is_confirmed_copy
@@ -192,7 +263,50 @@ async def page(conn: AsyncConnection, case_id: uuid.UUID, page_no: int, person_i
         {"case": case_id, "page_no": page_no, "person": person_id},
     )
     row = await cur.fetchone()
-    return _row(cur, row) if row else None
+    if row is None:
+        return None
+    found = _row(cur, row)
+    if found["read"]:
+        found["read"] = await _read_now(conn, case_id, found["id"], person_id)
+    return found
+
+
+async def _read_now(conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID, person_id: uuid.UUID) -> bool:
+    """Whether a read of this page (there is one) is of its present picture. One that names no picture is, while the
+    picture is the one the page had when versions began; any read is, of a page with no version. Neither is while the
+    named expert still owes that picture a read (`owed`)."""
+    version = await picture_version(conn, case_id, page_id)
+    if version is None:
+        return True
+    cur = await conn.execute(
+        "select coalesce(bool_or(source_version_id = %(version)s and counts_for_citing), false),"
+        " coalesce(bool_or(source_version_id = %(version)s), false),"
+        " coalesce(bool_or(source_version_id is null), false)"
+        " from app.page_reads where case_id = %(case)s and page_id = %(page)s and person_id = %(person)s",
+        {"version": version.id, "case": case_id, "page": page_id, "person": person_id},
+    )
+    row = await cur.fetchone()
+    counts, of_this_picture, names_no_picture = row if row else (False, False, False)
+    if counts:
+        return True
+    if not (of_this_picture or names_no_picture and version.legacy):
+        return False
+    return not await owed(conn, case_id, person_id, version.id)
+
+
+async def is_named_expert(conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID) -> bool:
+    """Only their read ends an obligation."""
+    cur = await conn.execute("select 1 from app.cases where id = %s and named_expert_id = %s", (case_id, person_id))
+    return await cur.fetchone() is not None
+
+
+async def owed(conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID, version_id: uuid.UUID) -> bool:
+    """Whether this person is the named expert and that picture has an open obligation.
+    A read that names no picture, or was made before they became the named expert, never ends one, so the page must be
+    read again."""
+    if not await is_named_expert(conn, case_id, person_id):
+        return False
+    return any(o.source_version_id == version_id for o in await open_obligations(conn, case_id))
 
 
 async def page_facts(
@@ -502,6 +616,28 @@ async def save_correction(
     return correction_id
 
 
+def shows_unchanged(value: str, word_ids: Sequence[str], words: Mapping[str, str]) -> bool:
+    """Rule 2 for a value nobody is changing: one unbroken run of the cited words shows it, or, with v4 on
+    (`PIPELINE_LANES` or `PIPELINE_PROGRESSIVE_READY`), it is all the cited words in page order with nothing left
+    over (the reading job keeps a fact whose words are apart on the page, `pipeline/point.py`). Each run is read on
+    its own, so a sign never joins a number elsewhere. `words` is the page's, in page order. A value the expert
+    types needs the run."""
+    if provenance.supported(value, word_ids, words):
+        return True
+    if not (env_bool(os.environ, "PIPELINE_LANES") or pipeline_progressive_ready()):
+        return False
+    if provenance.has_hidden_characters(value) or any(w not in words for w in word_ids):
+        return False
+    cited, shown = set(word_ids), list[str]()
+    for is_cited, run in groupby(words, key=cited.__contains__):
+        if is_cited:
+            read = provenance.atoms(" ".join(words[w] for w in run))
+            if not read:
+                return False
+            shown += read
+    return bool(shown) and provenance.atoms(value) == shown
+
+
 async def flag_unsupported(
     conn: AsyncConnection,
     crypto: CaseCrypto,
@@ -526,9 +662,7 @@ async def flag_unsupported(
     words, corrections = await page_reading(conn, crypto, case_id, page_id)
     for fact_id, cited, plain, sealed in rows:
         value = await open_value(conn, crypto, case_id, fact_id, plain, sealed)
-        if value is not None and not provenance.supported(
-            value, cited, apply_corrections(words, corrections, cited=cited)
-        ):
+        if value is not None and not shows_unchanged(value, cited, apply_corrections(words, corrections, cited=cited)):
             await set_flag(conn, case_id, fact_id, RECHECK, person_id, on=True)
 
 

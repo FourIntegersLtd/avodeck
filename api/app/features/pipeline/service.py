@@ -36,10 +36,11 @@ import tempfile
 import time
 import uuid
 import weakref
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
+from itertools import takewhile
 from pathlib import Path
 from typing import Any
 
@@ -53,11 +54,15 @@ from app.core.ai.bedrock import ServiceBusy
 from app.core.ai.cell import model_for
 from app.core.ai.kit import InvalidOutput, OutputTruncated, TooLargeForFallback
 from app.core.ai.ocr import OcrFailed, OcrPage, OcrResult, record_call
-from app.core.config import ConfigError, document_limits, sandbox_settings
+from app.core.config import ConfigError, document_limits, pipeline_progressive_ready, sandbox_settings
+from app.core.contracts import page_states
 from app.core.contracts.fact_dates import latest_printed_date
 from app.core.contracts.fact_flags import flag_for_recheck
 from app.core.contracts.fact_verifications import log_remaps
-from app.core.contracts.pipeline import PROCESS_BUNDLE, PROCESS_PAGES, transcription_purpose
+from app.core.contracts.page_states import FailureReason
+from app.core.contracts.pipeline import PROCESS_BUNDLE as PROCESS_BUNDLE
+from app.core.contracts.pipeline import PROCESS_PAGES as PROCESS_PAGES
+from app.core.contracts.pipeline import transcription_purpose
 from app.core.contracts.record_entries import RETRY_UNREAD
 from app.core.crypto import CaseCrypto
 from app.core.db import job_checkouts
@@ -65,6 +70,7 @@ from app.core.errors import ProcessingPaused
 from app.core.jobs import RESUMABLE_PAUSES, JobContext, JobParked, checkout_cap
 from app.core.scan import ScanUnavailable
 from app.core.storage import StorageError
+from app.core.words_fingerprint import WordForFingerprint
 from app.features.pipeline import batches as page_batches
 from app.features.pipeline import (
     convert,
@@ -76,20 +82,41 @@ from app.features.pipeline import (
     fact_seal,  # noqa: F401  (registers seal_fact_values)
     focus_job,
     gaps,
+    ingest,
     language,
     masked,
     missing,
+    page_versions,
     parser_calls,
     parsing,
     paths,
     quarantine,
     repo,
     result_rows,
+    review_reconcile,
     steplog,
 )
 from app.features.pipeline.asking import answer_group
 from app.features.pipeline.batches import BatchRunClosed, BatchScope
 from app.features.pipeline.render import Pictures
+from app.features.pipeline.shared import (
+    CONCURRENCY as CONCURRENCY,  # re-exported: other modules read it here
+)
+from app.features.pipeline.shared import (
+    MAX_TIMED_OUT_CUTS,
+    PART_OBJECT,
+    Altered,
+    Stop,
+    cut_window,
+    first_version,
+    recut,
+    seal_all,
+    within_upload_budget,
+)
+from app.features.pipeline.shared import (
+    bounded as bounded,
+)
+from app.features.pipeline.shared import stored_chunks as _chunks_free
 from app.features.pipeline.straighten import quarter_turn
 from app.features.pipeline.wiring import PipelineServices, current
 from app.features.pipeline.wiring import registry as job_registry
@@ -100,23 +127,22 @@ REPROCESS_CASE = "reprocess_case"  # the expert's opt-in to extract every page a
 RETRY_UNREAD_PAGES = RETRY_UNREAD  # extract again only the pages the model could not read
 EXTRACT_ENTRIES = "extract_entries"  # read entries only, for a case extracted before entries existed (ADR 0028)
 COMPARE_COPIES = "compare_copies"  # compare the pages a lost picture hash left out
+RECONCILE_REVIEW = "reconcile_review"  # only reconciles, so it may run on a case on hold (migration 0186)
 REPAIR_FACT_DATES = "repair_fact_dates"  # fill event_date from printed words when extraction left it null
 READ_PAGE_BATCH = "read_page_batch"  # a page-batch child of a bundle job (ADR 0038); no case lock
 PURGE_QUARANTINED = "purge_quarantined_pages"  # the daily deletion of quarantined pages' images and text
 # How many pages run at once, by what the work waits on. No setting: a limit is a fact about the vendor
 # or the machine, not a choice for whoever runs the cell.
-CONCURRENCY = 3  # model calls (extraction, references, entries); the AI kit's own limits replace it
 OCR_CONCURRENCY = 30  # Azure S0 allows 15 submits/s; 30 pages in flight at ~5 s each is ~6 submits/s
 STORAGE_CONCURRENCY = 20  # S3-only work (reading pictures back, writing page files): latency, not bandwidth
 DB_CONCURRENCY = 6  # database-only work: each task holds a pooled connection, and the pool has to keep spare ones
-POOL_RESERVE = 2  # worker connections left free (heartbeat, progress, the job's own); model calls stay under the rest
 CPU_CONCURRENCY = min(  # the cores this process may use (not the host's), at most 8
     8, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 2)
 )
 _CPU = ThreadPoolExecutor(max_workers=CPU_CONCURRENCY, thread_name_prefix="pipeline-cpu")  # JPEG and hash work
-_SPLITS = asyncio.Semaphore(1)  # one split at a time in this process
+# One split at a time in this process (in each event loop: a semaphore belongs to the loop that first waits on it).
+_SPLITS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = weakref.WeakKeyDictionary()
 LIMITS = convert.limits_from(document_limits())  # page caps, image caps and the convert cap come from settings
-PART_OBJECT = "file"  # the one sealed object under a part's prefix
 log = logging.getLogger(__name__)
 
 STEPS = ("split", "ocr", "sort", "duplicates", "missing")  # the steps the Preparing screen shows
@@ -137,6 +163,8 @@ async def scan_document(ctx: JobContext) -> None:
     services = current()
     async with ctx.transaction() as conn:
         waiting = await repo.unscanned_documents(conn, ctx.case_id)
+    # records files the one pass takes are scanned in the same pass that cuts them
+    waiting = await ingest.leave_records(ctx, services, waiting, pipeline_progressive_ready())
     for doc in waiting:
         try:
             # One chunk at a time, each read from S3 with no connection and opened in its own short transaction;
@@ -178,11 +206,6 @@ async def _scratch(data: bytes | None = None) -> AsyncIterator[Path]:
         yield path
     finally:  # synchronous on purpose: it must run even while the task is being cancelled
         scratch.__exit__(None, None, None)
-
-
-class Altered(Exception):
-    """The stored bytes are not the bytes that were uploaded (PV-07): the whole-file SHA-256 or the part count
-    differs from what the upload recorded. Carries no content."""
 
 
 @contextlib.asynccontextmanager
@@ -231,17 +254,6 @@ def _checked_pages(source: Path | bytes) -> int:
     """The in-process form of `parsing.count_pages` with the cell's per-document cap (the split itself runs the
     count in a sandbox child, `_unpack`)."""
     return parsing.checked_pages(source, LIMITS.max_document_pages)
-
-
-async def _within_upload_budget(
-    conn: AsyncConnection, document_id: uuid.UUID, members: list[parsing.FileMember]
-) -> bool:
-    """Whether opening this file keeps everything unpacked from its ORIGINAL upload (zips in zips, emails with
-    attachments, at any depth) inside the one set of limits. The original is locked first, so sibling splits
-    cannot each spend the same budget."""
-    root = await repo.lock_upload_root(conn, document_id)
-    files, size = await repo.unpacked_so_far(conn, root, document_id)
-    return files + len(members) <= LIMITS.max_members and size + sum(m.size for m in members) <= LIMITS.max_bytes
 
 
 @contextlib.asynccontextmanager
@@ -293,7 +305,9 @@ async def _record_unpacked(
 ) -> int:
     if found.members and await repo.part_depth(conn, doc.id) >= LIMITS.max_depth:
         found = parsing.UnpackedFiles(found.media_type, exhibit=True)
-    if found.members and not await _within_upload_budget(conn, doc.id, found.members):
+    if found.members and not await within_upload_budget(
+        conn, LIMITS, doc.id, len(found.members), sum(m.size for m in found.members)
+    ):
         found = parsing.UnpackedFiles(found.media_type, exhibit=True)  # kept whole, like a file over the limits
     for n, member in enumerate(found.members, start=1):
         child = uuid.uuid4()
@@ -335,7 +349,6 @@ async def _record_unpacked(
     )
 
 
-MAX_TIMED_OUT_CUTS = 3  # cuts of one document that may time out before it is marked damaged and left alone
 WINDOW = 16  # pages cut in one sandbox call: one child opens the document once for all of them
 
 
@@ -390,28 +403,9 @@ class _Source:
             for i in self.wanted
             if i >= index and i not in self.lost and i not in self.failed and i not in self.cut_pages
         ][:WINDOW] or [index]
-        if self.abandoned:
-            self.failed.update(dict.fromkeys(window, "timed_out"))
-            return
-        try:
-            blobs = await sandbox.run(parsing.cut_pages, str(path), window)
-            self.cut_pages.update(zip(window, blobs, strict=True))
-            return
-        except sandbox.SandboxError as error:
-            if not parser_calls.is_input_fault(error):
-                raise  # no child could run it: the job is retried, no page is lost
-            await self._spent(error)
-        for i in window:  # one of them is the trouble: cut each alone (this is the second try for a page)
-            if self.abandoned:
-                self.failed[i] = "timed_out"
-                continue
-            try:
-                self.cut_pages[i] = (await sandbox.run(parsing.cut_pages, str(path), [i]))[0]
-            except sandbox.SandboxError as error:
-                if not parser_calls.is_input_fault(error):
-                    raise
-                self.failed[i] = error.code
-                await self._spent(error)
+        found, failed = await cut_window(str(path), window, gave_up=lambda: self.abandoned, spent=self._spent)
+        self.cut_pages.update(found)
+        self.failed.update(failed)
 
     async def _spent(self, error: sandbox.SandboxError) -> None:
         """DP-09 review P5: a cut that timed out is counted against the document. A few of them and the document
@@ -448,8 +442,15 @@ class _Source:
                 await files.aclose()
 
 
+def _splits() -> asyncio.Semaphore:
+    return _shared(_SPLITS, asyncio.get_running_loop(), 1)
+
+
 async def _split(ctx: JobContext, services: PipelineServices) -> None:
-    async with _SPLITS:  # one split at a time in this process: its memory is the worker's biggest spike
+    if pipeline_progressive_ready() or ingest.ONE_PASS.get():  # it takes the split's turn itself, after the scan
+        await ingest.split(ctx, services, LIMITS, _stop(ctx), _splits())
+        return
+    async with _splits():  # one split at a time in this process: its memory is the worker's biggest spike
         await _split_documents(ctx, services)
 
 
@@ -524,18 +525,21 @@ async def _split_documents(ctx: JobContext, services: PipelineServices) -> None:
         image_path = paths.page_image_path(ctx.case_id, page.id)
         thumbnail_path = paths.thumbnail_path(ctx.case_id, page.id)
         page_path = paths.page_pdf_path(ctx.case_id, page.id)
-        sealed = await _seal_all(
+        sealed = await seal_all(
             ctx,
             services,
             [(page_path, page_pdf), (thumbnail_path, pictures.thumbnail), (image_path, pictures.image)],
         )
         page_hash = hashlib.sha256(page_pdf).hexdigest()  # kept with the page, checked when it is read again
+        picture_hash = hashlib.sha256(pictures.image).digest()
         del page_pdf, pictures
         for path, blob in sealed:  # S3 with no connection held
             await services.storage.put(path, blob)
         del sealed
         async with ctx.transaction() as conn:
+            await recut(conn, page.id)
             await repo.set_image(conn, page.id, image_path, page_hash)
+            await first_version(conn, ctx, page, picture_hash)
         await source.finished_one(index)
         finished += 1
         if finished % 25 == 0:
@@ -554,28 +558,6 @@ async def _pictures(page_pdf: bytes, rotation: int) -> Pictures:
     return await parser_calls.run(parsing.pictures, page_pdf, rotation)
 
 
-async def _seal_all(
-    ctx: JobContext, services: PipelineServices, files: Sequence[tuple[str, bytes]]
-) -> list[tuple[str, bytes]]:
-    """Encrypts each file in one short transaction (the key is cached; no storage call is made inside)."""
-    async with ctx.transaction() as conn:
-        return [(path, await services.crypto.encrypt(conn, ctx.case_id, data, purpose=path)) for path, data in files]
-
-
-async def _chunks_free(ctx: JobContext, services: PipelineServices, prefix: str) -> AsyncIterator[bytes]:
-    """A stored document's chunks, one at a time: read from S3 with no connection held, then opened in a
-    short transaction of its own. At most one sealed and one opened chunk are in memory at once."""
-    for path in sorted(await services.storage.list(prefix)):
-        blob = await services.storage.get(path)
-        async with ctx.transaction() as conn:
-            opened = await services.crypto.decrypt(conn, ctx.case_id, blob, purpose=path)
-        del blob
-        yield opened
-
-
-Stop = Callable[[], Awaitable[bool]]
-
-
 _batch_cap: contextvars.ContextVar[int | None] = contextvars.ContextVar("pipeline_batch_cap", default=None)
 
 
@@ -590,61 +572,42 @@ def cap_checkouts(ctx: JobContext, services: PipelineServices) -> None:
 
 def _width(wanted: int) -> int:
     """`wanted` in an ordinary job; at most the checkout cap while the job is capped (the worker clears its limit when
-    the handler ends, so a stale cap on a reused context is ignored)."""
+    the handler ends, so a stale cap on a reused context is ignored). The sort step's gate (`_database_gate`) sets
+    `job_checkouts` too, so inside it a cap left on a reused context would apply."""
     cap = _batch_cap.get()
     return wanted if cap is None or job_checkouts.get() is None else min(wanted, cap)
 
 
-async def bounded[T](
-    items: Sequence[T],
-    work: Callable[[T], Awaitable[None]],
-    limit: int = CONCURRENCY,
-    stop: Stop | None = None,
-    *,
-    label: Callable[[T], int | None] | None = None,
-) -> None:
-    """Run `work` on every item, at most `limit` at once; the first error stops the rest.
+# Shared by every job sorting in this process: the connections their database work holds (by pool), and the model
+# calls they have in flight or waiting for a request slot (by kit).
+_sort_checkouts: weakref.WeakKeyDictionary[Any, asyncio.Semaphore] = weakref.WeakKeyDictionary()
+_sort_calls: weakref.WeakKeyDictionary[Any, asyncio.Semaphore] = weakref.WeakKeyDictionary()
 
-    With `stop`, it is asked before each item starts: once it says yes, no new item starts, items
-    already running finish, and the job pauses with reason `cancelled`.
 
-    With `label` (the item's page number), the step being logged (`steplog`) is told how long each page
-    took and which page failed with what; the error itself still stops the rest.
-    """
-    gate = asyncio.Semaphore(limit)
-    stopped = False
-    run = steplog.current() if label is not None else None
+def _shared(gates: weakref.WeakKeyDictionary[Any, asyncio.Semaphore], owner: Any, size: int) -> asyncio.Semaphore:
+    """The one gate for `owner`, made with `size` permits the first time it is asked for."""
+    gate = gates.get(owner)
+    if gate is None:
+        gate = gates[owner] = asyncio.Semaphore(size)
+    return gate
 
-    async def one(item: T) -> None:
-        nonlocal stopped
-        async with gate:
-            if stopped or (stop is not None and await stop()):
-                stopped = True
-                return
-            if run is None or label is None:
-                await work(item)
-                return
-            started = time.perf_counter()
-            try:
-                await work(item)
-            except Exception as exc:
-                page = label(item)
-                if not run.has_failed(page):
-                    outcome = "paused" if isinstance(exc, ProcessingPaused) else "failed"
-                    run.page_failed(page, exc, outcome, (time.perf_counter() - started) * 1000)
-                raise
-            run.page_ok(label(item), (time.perf_counter() - started) * 1000)
 
-    tasks = [asyncio.create_task(one(item)) for item in items]
+@contextlib.contextmanager
+def _database_gate(ctx: JobContext) -> Iterator[None]:
+    """Model calls run far more at once than the pool has connections (a call holds none while the model answers),
+    so for this block tasks hold at most the pool less its reserve and wait their turn for a permit
+    (`Database.job()` takes one). Every job sorting on the same pool shares the permits, so several cases at once
+    cannot crowd the pool. A page-batch job keeps its own, smaller limit. No task may take a second connection
+    while it holds one."""
+    if job_checkouts.get() is not None:
+        yield
+        return
+    cap = checkout_cap(pool_max=ctx.database.max_size, concurrency=1)
+    token = job_checkouts.set(_shared(_sort_checkouts, ctx.database, cap))
     try:
-        await asyncio.gather(*tasks)
-    except BaseException:
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        raise
-    if stopped:
-        raise ProcessingPaused("cancelled")
+        yield
+    finally:
+        job_checkouts.reset(token)
 
 
 class _SortReport:
@@ -755,24 +718,131 @@ async def _opened_words(
     ]
 
 
-def _same_words(wanted: Sequence[str], value: str | None, words: Sequence[tuple[str, str]]) -> list[str] | None:
-    """The ids of the first unbroken run of `words` that reads exactly as `wanted` once both are cut
-    into rule 2's atoms (`provenance.atoms`: "1.5" is not "15", "<60" is not "60"), and in which the
-    fact's value still passes the provenance check."""
+def _places(wanted: Sequence[str], words: Sequence[tuple[str, str]]) -> Iterator[tuple[int, int]]:
+    """Each unbroken run of `words`, as (first, last) place, that reads exactly as `wanted` once both are cut
+    into rule 2's atoms (`provenance.atoms`: "1.5" is not "15", "<60" is not "60")."""
     target = provenance.atoms(" ".join(wanted))
     if not target:
-        return None
-    texts = dict(words)
+        return
+    marks = list(takewhile(lambda text: not provenance.atoms(text), reversed(wanted)))[::-1]
     for start in range(len(words)):
         for end in range(start, len(words)):
             found = provenance.atoms(" ".join(text for _, text in words[start : end + 1]))
-            if len(found) >= len(target):
+            if found == target:  # the words with no atoms at the end of `wanted` ("-") go with it, in their order
+                for text in marks:
+                    if end + 1 >= len(words) or words[end + 1][1] != text:
+                        break
+                    end += 1
+                yield start, end
                 break
-        if found == target:
-            ids = [word_id for word_id, _ in words[start : end + 1]]
-            if value is None or provenance.supported(value, ids, texts):
-                return ids
+            if len(found) > len(target):  # not `>=`: a "%" in a word of its own changes an atom, not their number
+                break
+
+
+def _same_words(wanted: Sequence[str], value: str | None, words: Sequence[tuple[str, str]]) -> list[str] | None:
+    """The ids of the first such run in which the fact's value still passes the provenance check."""
+    texts = dict(words)
+    for start, end in _places(wanted, words):
+        ids = [word_id for word_id, _ in words[start : end + 1]]
+        if value is None or provenance.supported(value, ids, texts):
+            return ids
     return None
+
+
+def _moved_words(
+    word_ids: Sequence[str], value: str | None, old: Sequence[tuple[str, str]], new: Sequence[tuple[str, str]]
+) -> list[str] | None:
+    """Where the words `word_ids` of the old reading stand in the new one, or None when that cannot be told. A fact
+    whose words stand apart moves run by run, in the same order on the page; every run must have one possible place.
+    Its value must then be shown by one run, or be all the runs read one after another (as the expert checked it)."""
+    order = {word_id: n for n, (word_id, _) in enumerate(old)}
+    if any(w not in order for w in word_ids):
+        return None
+    runs: list[list[int]] = []
+    for n in sorted(order[w] for w in word_ids):
+        if runs and n == runs[-1][-1] + 1:
+            runs[-1].append(n)
+        else:
+            runs.append([n])
+    unchanged = [t for _, t in old] == [t for _, t in new]  # the same text: every word is where it was
+    if len(runs) < 2:
+        if unchanged:
+            same = [new[n][0] for n in runs[0]] if runs else []
+            if same and (value is None or provenance.supported(value, same, dict(new))):
+                return same
+        return _same_words([old[order[w]][1] for w in word_ids], value, new)
+    if unchanged:
+        placed = [(run[0], run[-1]) for run in runs]
+    else:
+        choices: list[list[tuple[int, int]]] = []
+        for run in runs:
+            by_end: dict[int, tuple[int, int]] = {}
+            for start, end in _places([old[n][1] for n in run], new):
+                best = by_end.get(end)
+                if best is None or abs(end - start + 1 - len(run)) < abs(end - best[0] + 1 - len(run)):
+                    by_end[end] = (start, end)
+            choices.append(list(by_end.values()))
+        # The earliest and the latest places that keep the order: they agree only when there is just one way.
+        earliest: list[tuple[int, int]] = []
+        for options in choices:
+            after = earliest[-1][1] if earliest else -1
+            nearest = min((o for o in options if o[0] > after), key=lambda o: o[1], default=None)
+            if nearest is None:
+                return None
+            earliest.append(nearest)
+        latest: list[tuple[int, int]] = []
+        for options in reversed(choices):
+            before = latest[-1][0] if latest else len(new)
+            latest.append(max((o for o in options if o[1] < before), key=lambda o: o[0]))
+        if latest[::-1] != earliest:
+            return None
+        placed = earliest
+    groups = [[new[n][0] for n in range(start, end + 1)] for start, end in placed]
+    ids = [word_id for group in groups for word_id in group]
+    if value is None:
+        return ids
+    texts = dict(new)
+    shown = [a for group in groups for a in provenance.atoms(" ".join(texts[w] for w in group))]
+    if provenance.supported(value, ids, texts):
+        return ids
+    return ids if not provenance.has_hidden_characters(value) and provenance.atoms(value) == shown else None
+
+
+def _moved_fields(
+    fields: Mapping[str, Sequence[str]],
+    word_ids: Sequence[str],
+    old: Mapping[str, str],
+    found: Sequence[str],
+    new: Mapping[str, str],
+) -> dict[str, list[str]]:
+    """Each field's words in the new reading, for a fact whose words `word_ids` now read as `found`: the new words
+    holding the same atoms as the field's old ones did. A word with no atoms of its own ("<", "%") is placed by what
+    it says and the atoms before it, and also goes with a neighbour whose atom it changes."""
+
+    def places(ids: Sequence[str], texts: Mapping[str, str]) -> dict[str, set[object]]:
+        out: dict[str, set[object]] = {}
+        start = 0
+        for word_id in ids:
+            end = start + len(provenance.atoms(texts[word_id]))
+            out[word_id] = set(range(start, end)) or {(start, texts[word_id].strip())}
+            start = end
+        return out
+
+    def joins(first: str, second: str) -> bool:
+        a, b = provenance.atoms(new[first]), provenance.atoms(new[second])
+        return (not a or not b) and provenance.atoms(f"{new[first]} {new[second]}") != a + b
+
+    before, after = places(word_ids, old), places(found, new)
+    moved = {}
+    for name, ids in fields.items():
+        cited = set().union(*(before.get(i, set()) for i in ids))
+        here = {i for i in found if after[i] & cited}
+        for first, second in zip(found, found[1:], strict=False):
+            if (first in here or second in here) and joins(first, second):
+                here |= {first, second}
+        if here:
+            moved[name] = [i for i in found if i in here]
+    return moved
 
 
 async def _settle(
@@ -789,16 +859,17 @@ async def _settle(
     old = dict(before)
     new = [(w.id, w.text) for w in page.words]
     polygons = {w.id: list(w.polygon) for w in page.words}
-    moved: dict[uuid.UUID, tuple[list[str], dict[str, float] | None]] = {}
+    moved: dict[uuid.UUID, tuple[list[str], dict[str, float] | None, dict[str, list[str]]]] = {}
     logged: list[tuple[uuid.UUID, list[str], list[str]]] = []
     lost: list[uuid.UUID] = []
-    for fact_id, word_ids, value in await repo.checked_facts(conn, case_id, page_id, crypto):
-        wanted = [old[w] for w in word_ids if w in old]
-        found = _same_words(wanted, value, new) if len(wanted) == len(word_ids) else None
+    for fact_id, word_ids, value, fields in await repo.checked_facts(conn, case_id, page_id, crypto):
+        found = _moved_words(word_ids, value, before, new)
         if found is None:
             lost.append(fact_id)
         else:
-            moved[fact_id] = (found, extract.box(found, polygons, page.width, page.height) if placed else None)
+            box = extract.box(found, polygons, page.width, page.height) if placed else None
+            in_order = [w for w, _ in before if w in word_ids]
+            moved[fact_id] = (found, box, _moved_fields(fields, in_order, old, found, dict(new)))
             logged.append((fact_id, word_ids, found))
     await repo.settle_facts(conn, page_id, moved)
     if logged:
@@ -824,9 +895,12 @@ def _region(services: PipelineServices) -> str:
     return region
 
 
-async def _read_words(ctx: JobContext, services: PipelineServices, scope: BatchScope | None = None) -> None:
+async def _read_words(
+    ctx: JobContext, services: PipelineServices, scope: BatchScope | None = None, halted: asyncio.Event | None = None
+) -> None:
     """Reads the words of every page without them. A page-batch child passes its `scope`: only its page range is
-    read, every page write goes through the write guard, and the case-wide language pass is left to the parent."""
+    read, every page write goes through the write guard, and the case-wide language pass is left to the parent.
+    Once `halted` is set (page events: extraction stopped), no further page is read."""
     first, last = (None, None) if scope is None else (scope.first_page_no, scope.last_page_no)
     async with ctx.transaction() as conn:
         waiting = await repo.pages_without_words(conn, ctx.case_id, first=first, last=last)
@@ -910,15 +984,21 @@ async def _read_words(ctx: JobContext, services: PipelineServices, scope: BatchS
                 straightened = turn != 0
             page = sanitised(turned(found, turn))
         reading = assess(page, source)
+        straightened_hash = None
         if straightened and page_pdf is not None:
             pictures = await _pictures(page_pdf, turn)
+            straightened_hash = hashlib.sha256(pictures.image).digest()
             thumbnail_path = paths.thumbnail_path(ctx.case_id, page_id)
             image_path = paths.page_image_path(ctx.case_id, page_id)
-            for path, blob in await _seal_all(
+            for path, blob in await seal_all(
                 ctx, services, [(thumbnail_path, pictures.thumbnail), (image_path, pictures.image)]
             ):
                 await services.storage.put(path, blob)  # S3 with no connection held
         async with ctx.transaction() as conn:
+            lanes_on = services.kit is not None and services.kit.settings.lanes.enabled
+            if before or lanes_on or pipeline_progressive_ready():
+                # Lock order: before `store_words` or the settling of facts touches a row.
+                await page_states.lock_bundle_revisions(conn)
             if scope is not None and not await _may_write(conn, scope, page_id):
                 return  # the page was set aside meanwhile: write nothing (F64)
             rows: list[repo.WordRow] = []
@@ -956,14 +1036,45 @@ async def _read_words(ctx: JobContext, services: PipelineServices, scope: BatchS
                 size=None if source == "expert" else (page.width, page.height),
                 read_failure=failure,
             )
+            if straightened_hash is not None:
+                await page_versions.new_source_version(
+                    conn,
+                    ctx.case_id,
+                    page_id,
+                    f"straighten:{ctx.job_id}",
+                    straightened_hash,
+                    rotation=turn,
+                    straightened=True,
+                )
+            elif failure == "altered":
+                await _altered_version(conn, ctx, page_id)
+            await page_versions.new_text_version(
+                conn,
+                ctx.case_id,
+                page_id,
+                f"ocr:{ctx.job_id}",
+                [
+                    WordForFingerprint(w.id, n, list(w.polygon), w.text.encode(), w.handwritten, w.struck)
+                    for n, w in enumerate(page.words, start=1)
+                ],
+                services.crypto,
+            )
             await repo.set_language(conn, page_id, language.detect(" ".join(w.text for w in page.words), spoken))
             if before:
                 await _settle(conn, ctx.case_id, page_id, before, page, services.crypto, placed=source != "expert")
+            elif page.words and (lanes_on or pipeline_progressive_ready()):
+                await repo.forget_extraction(conn, [page_id])  # its first words: it has not been extracted yet
+            if pipeline_progressive_ready():
+                await repo.walk(conn, {page_id: ("failed", "ocr_failed") if failure else ("words_available", None)})
+
+    async def read_unless_halted(page_id: uuid.UUID) -> None:
+        if halted is None or not halted.is_set():
+            await read(page_id)
 
     try:
         await bounded(
             waiting,
-            read,
+            read_unless_halted,
             _width(ocr_concurrency(services)),
             _stop(ctx, scope),
             label=lambda page_id: numbers.get(page_id),
@@ -973,6 +1084,21 @@ async def _read_words(ctx: JobContext, services: PipelineServices, scope: BatchS
     if scope is not None:
         return
     await _name_language(ctx, services, spoken)
+
+
+async def _altered_version(conn: AsyncConnection, ctx: JobContext, page_id: uuid.UUID) -> None:
+    """PV-07: the page file is not the one that was cut, so what the expert read of it no longer counts."""
+    current = await page_versions.current_source(conn, ctx.case_id, page_id)
+    await page_versions.new_source_version(
+        conn,
+        ctx.case_id,
+        page_id,
+        f"altered:{ctx.job_id}",
+        None if current is None else current.picture_sha256,
+        rotation=0 if current is None else current.rotation,
+        straightened=False if current is None else current.straightened,
+        force=True,
+    )
 
 
 async def _name_language(ctx: JobContext, services: PipelineServices, spoken: str | None = None) -> None:
@@ -1050,6 +1176,9 @@ class _LoadedPage:
     subject: str
     masked: masked.Masked  # what was hidden from the model, to read its answer back
     read_failure: str | None = None  # why the page has no words: `ocr_failed`, or `altered` (PV-07, PV-10)
+    stripped: str = ""  # `plain_text` with identifiers stripped
+    header: str = ""  # what `text` puts before the page's own words: the page before's, stripped
+    spans: list[pii.Span] = field(default_factory=list)  # the identifiers in `plain_text`
 
 
 async def _load_page(
@@ -1093,10 +1222,14 @@ async def _load_page(
     text = extract.page_text(ordered, stripped.text) if ordered else ""
     found = pii.spans(plain, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
     hidden = masked.Masked(ordered, text, found)
+    own = len(text)
     if header:
         cap = pii.strip(header, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
         text = extract.with_header(text, cap.text)
-    return _LoadedPage(stored, size, texts, ordered, struck, text, page_subject(ordered), hidden, failure)
+    return _LoadedPage(
+        stored, size, texts, ordered, struck, text, page_subject(ordered), hidden, failure,
+        stripped.text, text[: len(text) - own], list(found),
+    )  # fmt: skip
 
 
 def _different_facts(kept: Sequence[Mapping[str, Any]]) -> int:
@@ -1140,7 +1273,80 @@ def _entries_of(
     return entries, sorted_entries.rejected
 
 
-async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScope | None = None) -> int:
+def _new_facts(
+    kept: Sequence[Mapping[str, Any]],
+    ordered: list[tuple[str, str]],
+    struck: set[str],
+    lines: Mapping[str, int],
+    polygons: Mapping[str, list[float]],
+    size: tuple[float, float],
+    pack: Any,
+    who: Any,
+    received: date,
+    *,
+    from_lanes: bool = False,
+) -> list[repo.NewFact]:
+    """The page's facts to store, one for each of `kept` (already checked against their words): result rows checked,
+    dates repaired and judged, fields kept only where the page supports them. A fact `from_lanes` may cite words that
+    stand apart: when its own words do, its date adds no words to those it cites."""
+    width, height = size
+    facts: list[repo.NewFact] = []
+    results = pack.focus_rule_facts().results
+    live = {w: t for w, t in ordered if w not in struck}
+    printed = date_repair.printed_on([(w, t) for w, t in ordered if w not in struck], lines, pack)
+    date_words = {w for d in printed for w in d.word_ids}  # a date split over words is no figure either
+    layout = result_rows.Layout([(w, polygons[w]) for w, _ in ordered])
+    read = [f.get("fields") or {} for f in kept if results is not None and f["kind"] == results.fact_kind]
+    units, flags = (
+        {str(fields[key]) for fields in read if key and fields.get(key)}
+        for key in ((results.unit, results.flag) if results is not None else (None, None))
+    )
+    for f in kept:
+        fields = dict(f.get("fields") or {})
+        doubt = None
+        if results is not None and f["kind"] == results.fact_kind:
+            checked = result_rows.check_or_mark(
+                results, fields, str(f["value"]), f["word_ids"], live, layout, date_words, units, flags
+            )
+            doubt = checked.doubt
+            fields = {k: v for k, v in fields.items() if k not in checked.leave_out}
+        dated = date_repair.date_a_fact(
+            str(f["kind"]),
+            fields,
+            f["word_ids"],
+            ordered,
+            struck,
+            lines,
+            pack,
+            anchor=received,
+            dates_of_birth=who.dates_of_birth,
+        )
+        when, basis = dates.checked(dated.when, dated.basis, who.dates_of_birth, received)
+        extra = dated.cite
+        facts.append(
+            repo.NewFact(
+                kind=str(f["kind"]),
+                fields=extract.checked_fields(str(f["kind"]), fields, f["word_ids"], ordered, struck, when, pack),
+                value=str(f["value"]),
+                word_ids=date_repair.cited_with(f["word_ids"], extra, ordered, apart=from_lanes)
+                if extra
+                else list(f["word_ids"]),
+                bbox=extract.box(f["word_ids"], polygons, width, height),
+                event_date=when,
+                date_basis=basis,
+                date_word_ids=dated.date_word_ids,
+                doubtful=doubt is not None,
+            )
+        )
+    return facts
+
+
+async def _extract(
+    ctx: JobContext,
+    services: PipelineServices,
+    scope: BatchScope | None = None,
+    only: Collection[uuid.UUID] | None = None,
+) -> int:
     """Extracts every page waiting for it, in batches of up to `extract.pages_per_call` pages sent to
     the model in one call (one call per batch, not per page, to stay inside the account-wide Bedrock
     on-demand throughput ceiling). Returns how many pages were extracted.
@@ -1156,20 +1362,30 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
     A page-batch child passes its `scope`: only its page range is extracted, pages brought back from quarantine
     were reset by the parent, every page write goes through the write guard, and no progress is reported on the
     child's own row.
+
+    `only` narrows it to pages the caller has claimed (progressive.py), which reports progress itself.
     """
     first, last = (None, None) if scope is None else (scope.first_page_no, scope.last_page_no)
     async with ctx.transaction() as conn:
         if scope is None:
             await repo.reset_undone(conn, ctx.case_id)
         waiting = await repo.pages_to_extract(conn, ctx.case_id, first=first, last=last)
-        if not waiting:
-            return 0
-        pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
-        who = await services.identity(conn, ctx.case_id)
-        received = await repo.received_day(conn, ctx.case_id)  # a two-digit year is read back from it
+        if only is not None:
+            waiting = [page for page in waiting if page[0] in only]
+        if waiting:
+            pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
+            who = await services.identity(conn, ctx.case_id)
+            received = await repo.received_day(conn, ctx.case_id)  # a two-digit year is read back from it
+    if not waiting:
+        await _link_pages(ctx, services, scope)
+        return 0
     if services.kit is None:
         raise ProcessingPaused("model_unavailable")
     steplog.tap_usage(services.kit)
+    if services.kit.settings.lanes.enabled:
+        from app.features.pipeline import lane_extract  # it builds on this module
+
+        return await lane_extract.extract_by_lanes(ctx, services, scope, waiting, pack, who, received, only is not None)
     limits = services.kit.primary_limits  # the first-choice provider's own ceilings
     task = extract.task_for(pack, limits.max_output_tokens)
     bedrock_task = extract.task_for(pack)  # a re-split call goes to Bedrock, whose answer limit is the default
@@ -1178,6 +1394,40 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
     entry_floor = services.kit.settings.entry_coverage_floor
     batches = [waiting[i : i + size] for i in range(0, len(waiting), size)]
     done = 0
+    # The first pause or error any batch met. No new call is asked for after it; calls already waiting for a slot
+    # or in back-off are still sent (after `cost_guard` the kit's re-check refuses them; after `service_busy` or
+    # `model_unavailable` they run their own retry schedule).
+    halted: Exception | None = None
+
+    def halt(error: Exception) -> None:
+        nonlocal halted
+        halted = halted or error
+
+    def heard[T](work: Callable[[T], Awaitable[None]]) -> Callable[[T], Awaitable[None]]:
+        """`work`, with any error it raises noted at once, before the items still running go on."""
+
+        async def run(item: T) -> None:
+            try:
+                await work(item)
+            except BatchRunClosed:
+                raise
+            except Exception as exc:
+                halt(exc)
+                raise
+
+        return run
+
+    calls = _shared(_sort_calls, services.kit, limits.concurrency)
+
+    async def ask(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
+        async with calls:
+            if halted is not None:  # asked once the call's turn has come: the wait can be long
+                raise halted
+            try:
+                return await _ask(*args, **kwargs)
+            except ProcessingPaused as exc:
+                halt(exc)
+                raise
 
     async def one_batch(batch: Sequence[tuple[uuid.UUID, int]]) -> None:
         with steplog.batch_usage([page_no for _, page_no in batch]) as usage:
@@ -1190,12 +1440,18 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         async def load(item: tuple[uuid.UUID, int]) -> None:
             loaded[item[0]] = await _load_page(ctx, services, pack, who, item[0])
 
-        await bounded(list(batch), load, _width(CONCURRENCY), _stop(ctx, scope))
+        await bounded(list(batch), heard(load), _width(CONCURRENCY), _stop(ctx, scope))
         askable = [(page_id, page_no) for page_id, page_no in batch if loaded[page_id].stored]
         answers: dict[int, Mapping[str, Any]] = {}
         asked = False
 
-        async def ask_pages(group: Sequence[tuple[uuid.UUID, int]]) -> dict[int, Mapping[str, Any]]:
+        def refused(page: tuple[uuid.UUID, int], answer: Mapping[str, Any]) -> bool:
+            here = loaded[page[0]]
+            return bool(extract.sort_facts(here.masked.restore(answer), here.texts, here.struck).refused)
+
+        async def ask_pages(
+            group: Sequence[tuple[uuid.UUID, int]], answered: dict[int, Mapping[str, Any]]
+        ) -> dict[int, Mapping[str, Any]]:
             """One call for the group, asked twice if a page failed provenance. A group with no usable answer
             at all (cut off at the output limit) is split in half and each half asked again, down to single
             pages, so one oversized answer never costs the pages their extraction."""
@@ -1225,7 +1481,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
 
                 async def on_bedrock(sub: Sequence[tuple[uuid.UUID, int]]) -> Mapping[str, Any] | None:
                     usage.asked(len(sub))
-                    return await _ask(
+                    return await ask(
                         ctx, services, bedrock_task, pack, who, text_of(sub), subject_of(sub), "bedrock",
                         cut_off_raises=True,
                     )  # fmt: skip
@@ -1233,7 +1489,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                 found: dict[int, Mapping[str, Any]] = {}
                 size_ = max(1, fits)
                 for i in range(0, len(part), size_):
-                    found.update(await answer_group(part[i : i + size_], on_bedrock, refused))
+                    found.update(await answer_group(part[i : i + size_], on_bedrock, refused, answered))
                 return {"pages": list(found.values())} if found else None
 
             async def ask_group(part: Sequence[tuple[uuid.UUID, int]]) -> Mapping[str, Any] | None:
@@ -1241,29 +1497,36 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                 text, part_subject = text_of(part), subject_of(part)
                 try:
                     try:
-                        return await _ask(ctx, services, task, pack, who, text, part_subject, None, cut_off_raises=True)
+                        return await ask(ctx, services, task, pack, who, text, part_subject, None, cut_off_raises=True)
                     except OutputTruncated:
                         # A page cut off on its own is asked once with the provider's wider cap (and, if it is
                         # still cut off, given up by `answer_group`); a group is split by `answer_group`.
                         wider = limits.widest_output_tokens
                         if len(part) > 1 or wider <= task.max_tokens:
                             raise
-                        return await _ask(
+                        return await ask(
                             ctx, services, replace(task, max_tokens=wider), pack, who, text, part_subject, None,
                             cut_off_raises=True,
                         )  # fmt: skip
                 except TooLargeForFallback as too_large:
                     return await ask_bedrock(part, too_large.pages_per_call)
 
-            def refused(page: tuple[uuid.UUID, int], answer: Mapping[str, Any]) -> bool:
-                here = loaded[page[0]]
-                return bool(extract.sort_facts(here.masked.restore(answer), here.texts, here.struck).refused)
+            return await answer_group(group, ask_group, refused, answered)
 
-            return await answer_group(group, ask_group, refused)
-
+        unanswered: set[uuid.UUID] = set()  # pages a pause or an error left without a complete answer: read again later
         if askable:
             asked = True
-            answers = await ask_pages(askable)
+            answered: dict[int, Mapping[str, Any]] = {}
+            try:
+                answers = await ask_pages(askable, answered)
+            except Exception as exc:  # noqa: BLE001 - kept in `halted` and raised once the paid answers are stored
+                halt(exc)
+                answers = {
+                    no: answered[no]
+                    for page_id, no in askable
+                    if no in answered and not refused((page_id, no), answered[no])
+                }
+                unanswered = {page_id for page_id, no in askable if no not in answers}
 
         async def finish_page(item: tuple[uuid.UUID, int]) -> None:
             nonlocal done
@@ -1315,8 +1578,12 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             )
             if reason in ("no_facts", "low_coverage") or thin_entries:  # little to show: ask once more, on its own
                 again_text = extract.batch_text([(page_no, loaded_page.text)])
-                async with second_asks:
-                    again_raw = await _ask(ctx, services, task, pack, who, again_text, loaded_page.subject)
+                try:
+                    async with second_asks:
+                        again_raw = await ask(ctx, services, task, pack, who, again_text, loaded_page.subject)
+                except Exception as exc:  # noqa: BLE001 - kept in `halted`, raised when the batch is done
+                    halt(exc)
+                    return  # the second ask is still owed: the page is left to be read again
                 again = extract.pages_of(again_raw).get(page_no) if again_raw is not None else None
                 if again is not None:
                     again = loaded_page.masked.restore(again)
@@ -1334,57 +1601,10 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                         evidence = extract.sort_evidence(output, ordered, struck, pack)
                         entries, entries_rejected = again_entries, again_rejected
                         reason = coverage.reason_for(ordered=ordered, struck=struck, kept=kept, entries=entries)
-            facts = []
-            results = pack.focus_rule_facts().results
-            live = {w: t for w, t in ordered if w not in struck}
-            printed = date_repair.printed_on([(w, t) for w, t in ordered if w not in struck], lines, pack)
-            date_words = {w for d in printed for w in d.word_ids}  # a date split over words is no figure either
-            layout = result_rows.Layout([(w.word_id, w.polygon) for w in stored])
-            read = [f.get("fields") or {} for f in kept if results is not None and f["kind"] == results.fact_kind]
-            units, flags = (
-                {str(fields[key]) for fields in read if key and fields.get(key)}
-                for key in ((results.unit, results.flag) if results is not None else (None, None))
-            )
-            for f in kept:
-                fields = dict(f.get("fields") or {})
-                doubt = None
-                if results is not None and f["kind"] == results.fact_kind:
-                    checked = result_rows.check_or_mark(
-                        results, fields, str(f["value"]), f["word_ids"], live, layout, date_words, units, flags
-                    )
-                    doubt = checked.doubt
-                    fields = {k: v for k, v in fields.items() if k not in checked.leave_out}
-                dated = date_repair.date_a_fact(
-                    str(f["kind"]),
-                    fields,
-                    f["word_ids"],
-                    ordered,
-                    struck,
-                    lines,
-                    pack,
-                    anchor=received,
-                    dates_of_birth=who.dates_of_birth,
-                )
-                when, basis = dates.checked(dated.when, dated.basis, who.dates_of_birth, received)
-                extra = dated.cite
-                facts.append(
-                    repo.NewFact(
-                        kind=str(f["kind"]),
-                        fields=extract.checked_fields(
-                            str(f["kind"]), fields, f["word_ids"], ordered, struck, when, pack
-                        ),
-                        value=str(f["value"]),
-                        word_ids=(
-                            date_repair.cited_with(f["word_ids"], extra, ordered) if extra else list(f["word_ids"])
-                        ),
-                        bbox=extract.box(f["word_ids"], polygons, width, height),
-                        event_date=when,
-                        date_basis=basis,
-                        date_word_ids=dated.date_word_ids,
-                        doubtful=doubt is not None,
-                    )
-                )
+            facts = _new_facts(kept, ordered, struck, lines, polygons, (width, height), pack, who, received)
             async with writes, ctx.transaction() as conn:
+                if pipeline_progressive_ready():
+                    await page_states.lock_bundle_revisions(conn)  # before any row lock
                 if scope is not None and not await _may_write(conn, scope, page_id):
                     return  # the page was set aside meanwhile: write nothing (F64)
                 sealed = None
@@ -1413,22 +1633,48 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                     refusal_codes=refusal_codes,
                     crypto=services.crypto,
                 )
+                if pipeline_progressive_ready():  # checked in the transaction that stores its rows
+                    failure: FailureReason | None = None
+                    if loaded_page.read_failure:
+                        failure = "ocr_failed"
+                    elif stored and output is None:
+                        failure = "extraction_failed"
+                    await repo.walk(conn, {page_id: ("failed" if failure else "checked", failure)})
             done += 1
 
+        async def finish_alone(item: tuple[uuid.UUID, int]) -> None:
+            """One page that cannot be stored costs only itself: the answer's other pages are paid for."""
+            try:
+                await finish_page(item)
+            except BatchRunClosed:
+                raise
+            except Exception as exc:  # noqa: BLE001 - kept in `halted`, raised when the batch is done
+                halt(exc)
+
         # Pages with little to show are asked again alongside each other; their writes still go one at a time.
-        await bounded(list(batch), finish_page, _width(CONCURRENCY))
+        still = [item for item in batch if item[0] not in unanswered]
+        await bounded(still, finish_alone, _width(CONCURRENCY))
         usage.log(ctx.job_id, ctx.case_id)
-        await _report_batch(ctx, scope, done, len(waiting))
+        if only is None:
+            await _report_batch(ctx, scope, done, len(waiting))
+        if halted is not None:
+            raise halted
 
     second_asks = asyncio.Semaphore(_width(_extract_concurrency(ctx, services)))  # shared by every batch
     writes = asyncio.Lock()
-    if scope is None:
+    if scope is None and only is None:
         _start_sort_clock(ctx)
     try:
-        await bounded(batches, one_batch, _width(_extract_concurrency(ctx, services)), _stop(ctx, scope))
+        with _database_gate(ctx):
+            await bounded(batches, heard(one_batch), _width(_extract_concurrency(ctx, services)), _stop(ctx, scope))
     except BatchRunClosed:
         return 0
-    if scope is None:
+    finally:
+        if done and pipeline_progressive_ready():  # one full revision a round; each page's move chains its own
+            async with ctx.transaction() as conn:
+                await page_states.lock_bundle_revisions(conn)
+                await page_states.record_revision(conn, ctx.case_id)
+    if scope is None and only is None:
         await ctx.progress(55, step="sort", step_done=len(waiting), step_total=len(waiting))
     return len(waiting)
 
@@ -1466,6 +1712,14 @@ async def _suggest_quarantine(ctx: JobContext, services: PipelineServices) -> No
             await repo.add_suggestions(conn, ctx.case_id, flagged, quarantine.REASON)
 
 
+async def _link_pages(ctx: JobContext, services: PipelineServices, scope: BatchScope | None = None) -> None:
+    """With the lanes on, the links over page breaks still to be made from what is stored; otherwise nothing."""
+    if services.kit is not None and services.kit.settings.lanes.enabled:
+        from app.features.pipeline import lane_extract  # it builds on this module
+
+        await lane_extract.link_stored(ctx, services, scope)
+
+
 async def _sort(ctx: JobContext, services: PipelineServices) -> None:
     """Extraction, then (when any page was extracted) the wrong-person check across the bundle."""
     if await _extract(ctx, services):
@@ -1490,6 +1744,13 @@ async def _duplicates(ctx: JobContext, services: PipelineServices) -> None:
         failed = await repo.unhashable_pages(conn, ctx.job_id)  # a resume or retry does not ask again
         unhashed = [p for p in await repo.pages_to_hash(conn, ctx.case_id) if p not in failed]
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
+    await _hash_pages(ctx, services, unhashed)
+    await _compare_copies(ctx, services, pack)
+
+
+async def _hash_pages(ctx: JobContext, services: PipelineServices, unhashed: Sequence[uuid.UUID]) -> None:
+    """The picture and word hashes of each page, from which likely copies are found."""
+    async with ctx.transaction() as conn:
         numbers = await repo.page_numbers_by_id(conn, ctx.case_id)
 
     async def hash_one(page_id: uuid.UUID) -> None:
@@ -1513,6 +1774,13 @@ async def _duplicates(ctx: JobContext, services: PipelineServices) -> None:
     await bounded(
         unhashed, hash_one, _width(STORAGE_CONCURRENCY), _stop(ctx), label=lambda page_id: numbers.get(page_id)
     )
+
+
+async def _compare_copies(
+    ctx: JobContext, services: PipelineServices, pack: Any, these: set[uuid.UUID] | None = None
+) -> None:
+    """Sets aside the pages that copy an earlier one. With `these` (page events), only those pages are decided, each
+    against the pages before it and nothing after, so the decision is the same whatever order pages arrived in."""
     async with ctx.transaction() as conn:
         states = await repo.copy_states(conn, ctx.case_id)
         own = await repo.pages_stored_by(conn, ctx.case_id)  # the only ones whose words this case can open
@@ -1521,9 +1789,14 @@ async def _duplicates(ctx: JobContext, services: PipelineServices) -> None:
         for s in states
         if s.picture is not None and s.words is not None and s.page_id in own
     ]
+    if these is not None:
+        upto = max((s.page_no for s in states if s.page_id in these), default=0)
+        signatures = [s for s in signatures if s.page_no <= upto]
     # Only a page with its hashes can be compared, so only it is marked compared: the rest wait for a later job.
     hashed = {s.page_id for s in signatures}
-    new: set[object] = {s.page_id for s in states if not s.checked and s.page_id in hashed}
+    new: set[object] = {
+        s.page_id for s in states if not s.checked and s.page_id in hashed and (these is None or s.page_id in these)
+    }
     if not new:
         return
     pairs = duplicates.likely_pairs(signatures, new=new)
@@ -1538,12 +1811,20 @@ async def _duplicates(ctx: JobContext, services: PipelineServices) -> None:
         load,  # type: ignore[arg-type]
         _width(DB_CONCURRENCY),
     )
-    common = duplicates.edge_runs(words.values())  # a header or footer is a run that starts or ends several pages
-    same = [
-        (a.page_id, b.page_id)
-        for a, b in pairs
-        if duplicates.same_content(words[a.page_id], words[b.page_id], pack, common)
-    ]
+    # a header or footer is a run that starts or ends several pages; with `these`, of the pages the later one is
+    # like, so that it does not depend on which other pages are decided with it
+    everywhere = duplicates.edge_runs(words.values()) if these is None else None
+    local: dict[object, Any] = {}
+    same = []
+    for a, b in pairs:
+        common = everywhere
+        if common is None:
+            if b.page_id not in local:
+                like = {p.page_id for x, y in pairs if y.page_id == b.page_id for p in (x, y)}
+                local[b.page_id] = duplicates.edge_runs([words[i] for i in like])
+            common = local[b.page_id]
+        if duplicates.same_content(words[a.page_id], words[b.page_id], pack, common):
+            same.append((a.page_id, b.page_id))
     found = duplicates.originals(
         same,
         {s.page_id: s.page_no for s in states},
@@ -1591,6 +1872,7 @@ async def _missing(ctx: JobContext, services: PipelineServices) -> None:
         pages = await repo.gap_pages(conn, ctx.case_id)
     if services.kit is None:
         raise ProcessingPaused("model_unavailable")
+    steplog.tap_usage(services.kit)
     task = missing.task_for(pack)
 
     async def one(page: tuple[uuid.UUID, int]) -> None:
@@ -1704,11 +1986,15 @@ async def _embed(ctx: JobContext, services: PipelineServices, scope: BatchScope 
             await bounded(chunk, read, _width(DB_CONCURRENCY), _stop(ctx, scope))
             ready = [page_id for page_id in chunk if page_id in texts]
             vectors = await embed.embed_batches(embedder, [texts[page_id] for page_id in ready])
+            stored_pages = 0
             async with ctx.transaction() as conn:
                 for page_id, vector in zip(ready, vectors, strict=True):
                     if scope is not None and not await _may_write(conn, scope, page_id):
                         continue  # the page was set aside meanwhile: write nothing (F64)
                     await repo.store_embedding(conn, ctx.case_id, page_id, embedder.model, vector)
+                    stored_pages += 1
+            if (run := steplog.current()) is not None:
+                run.batch_pages += stored_pages
     except BatchRunClosed:
         return
 
@@ -1755,10 +2041,9 @@ def _ocr_slot(ctx: JobContext, services: PipelineServices) -> contextlib.Abstrac
 
 
 def _extract_concurrency(ctx: JobContext, services: PipelineServices) -> int:
-    """Calls to the model in flight at once: the provider's own limit, never more than the worker's pool
-    less a small reserve (and always at least one)."""
-    room = max(1, ctx.database.max_size - POOL_RESERVE)
-    return min(services.kit.primary_limits.concurrency, room) if services.kit is not None else min(CONCURRENCY, room)
+    """Batches of pages worked on at once: the provider's own limit on calls. Jobs sorting together share that many
+    calls (`_sort_calls`). The pool does not bound it (`_database_gate` holds the database work around the calls)."""
+    return services.kit.primary_limits.concurrency if services.kit is not None else CONCURRENCY
 
 
 def _pending(services: PipelineServices, step: str) -> steplog.Pending:
@@ -1812,7 +2097,33 @@ async def _finish(ctx: JobContext, services: PipelineServices) -> None:
     await run_step(ctx, services, "embed")
     await _ready(ctx, services)
     await focus_job.queue_scoring(ctx)
+    await _reconcile(ctx)
     await ctx.progress(100, step=STEPS[-1])
+
+
+async def _reconcile(ctx: JobContext) -> None:
+    """Brings the case's page versions and obligations up to what its pages hold now (`review_reconcile`), as the last
+    thing a pipeline run does. A failure here never fails the run: the ledger then says "not reconciled", and
+    housekeeping queues the reconciliation again."""
+    try:
+        services = current()
+        async with ctx.transaction() as conn:
+            pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
+            await review_reconcile.reconcile(
+                conn,
+                ctx.case_id,
+                crypto=services.crypto,
+                pack=pack,
+                event=f"reconcile:{ctx.job_id}",
+                job_id=ctx.job_id,
+            )
+    except Exception as exc:
+        log.warning("could not reconcile the review obligations for case %s: %s", ctx.case_id, type(exc).__name__)
+        try:
+            async with ctx.transaction() as conn:
+                await review_reconcile.failed(conn, ctx.case_id)
+        except Exception as again:  # the ledger is not trusted all the same (`review_reconcile.started`)
+            log.warning("could not mark case %s as not reconciled: %s", ctx.case_id, type(again).__name__)
 
 
 async def process_bundle(ctx: JobContext) -> None:
@@ -1821,11 +2132,19 @@ async def process_bundle(ctx: JobContext) -> None:
     `read_page_batch` children read the pages without the case lock; the parent is woken twice more, to plan the
     sort and to run the tail (ADR 0038)."""
     services = current()
+    # with the flag off, work the one pass began or was left is still finished by it
+    ingest.ONE_PASS.set(not pipeline_progressive_ready() and await ingest.pending(ctx))
     async with ctx.transaction() as conn:
+        await review_reconcile.started(conn, ctx.case_id)
         state = await repo.run_state(conn, ctx.job_id)
     if state is not None:
         cap_checkouts(ctx, services)  # a run exists: this job is a batch-mode parent
         await _batch_mode(ctx, services)
+        return
+    if pipeline_progressive_ready():
+        from app.features.pipeline import progressive  # it builds on this module
+
+        await progressive.process(ctx, services)
         return
     if not services.batches.enabled:
         await _run_steps(ctx, services, STEPS)
@@ -1902,7 +2221,8 @@ async def _batch_mode(ctx: JobContext, services: PipelineServices) -> None:
     while True:
         async with ctx.transaction() as conn:
             verdict = await repo.enter_run(conn, ctx.job_id)
-        if verdict == "end":
+        if verdict == "end":  # the run is over: this job died before its last step, or another run took its place
+            await _reconcile(ctx)
             return
         if verdict == "park":
             raise JobParked
@@ -1921,6 +2241,7 @@ async def _tail(ctx: JobContext, services: PipelineServices) -> None:
         extracted = await repo.sort_batch_count(conn, ctx.job_id)
     if extracted:
         await ctx.progress(STEP_STARTS["sort"], step="sort", monotone=True)
+        await _link_pages(ctx, services)  # between two batches, which neither child may write
         await _suggest_quarantine(ctx, services)
     await _run_steps(ctx, services, STEPS[3:])
     await run_step(ctx, services, "embed")  # the children embedded their pages; this catches any left
@@ -1928,6 +2249,7 @@ async def _tail(ctx: JobContext, services: PipelineServices) -> None:
     await focus_job.queue_scoring(ctx)
     async with ctx.transaction() as conn:
         await repo.finish_run(conn, ctx.job_id)
+    await _reconcile(ctx)
     await ctx.progress(100, step=STEPS[-1])
 
 
@@ -1942,13 +2264,30 @@ async def read_page_batch(ctx: JobContext) -> None:
         return  # done on an earlier attempt, or its run was closed or purged
     phase, scope = found
     if phase == "ocr":
-        await _read_words(ctx, services, scope)
+        async with steplog.timed_step(ctx, "ocr"):
+            await _read_words(ctx, services, scope)
     else:
-        await _extract(ctx, services, scope)
-        await _embed(ctx, services, scope)
+        async with steplog.timed_step(ctx, "sort"):
+            await _extract(ctx, services, scope)
+        async with steplog.timed_step(ctx, "embed"):
+            await _embed(ctx, services, scope)
     async with ctx.transaction() as conn:
         await repo.complete_batch(conn, scope.batch_id)
     await _tick(ctx, scope)
+
+
+async def _sort_again(ctx: JobContext, services: PipelineServices) -> None:
+    """Extraction of pages put back in the queue. With progressive readiness the case leaves `ready` first and comes
+    back only once the gaps and missing documents are worked out again."""
+    if not pipeline_progressive_ready():
+        await _sort(ctx, services)
+        return
+    from app.features.pipeline import progressive  # it builds on this module
+
+    await progressive.reopen(ctx)
+    await progressive.sort(ctx, services)
+    await _missing_step(ctx, services)
+    await progressive.close(ctx)
 
 
 async def reprocess_case(ctx: JobContext) -> None:
@@ -1957,9 +2296,11 @@ async def reprocess_case(ctx: JobContext) -> None:
     await _hold_for_run(ctx)
     services = current()
     async with ctx.transaction() as conn:
+        await review_reconcile.started(conn, ctx.case_id)
         await repo.reset_for_reprocess(conn, ctx.case_id)
     await ctx.progress(40, step="sort")
-    await _sort(ctx, services)
+    await _sort_again(ctx, services)
+    await _reconcile(ctx)
     await ctx.progress(100, step="sort")
 
 
@@ -1971,11 +2312,13 @@ async def retry_unread_pages(ctx: JobContext) -> None:
     await _hold_for_run(ctx)
     services = current()
     async with ctx.transaction() as conn:
+        await review_reconcile.started(conn, ctx.case_id)
         await repo.reset_unread(conn, ctx.case_id, ctx.job_id)
     await ctx.progress(40, step="sort")
-    await _sort(ctx, services)
+    await _sort_again(ctx, services)
     await ctx.progress(100, step="sort")
     await focus_job.queue_scoring(ctx)  # the entries it added have no pile yet
+    await _reconcile(ctx)
 
 
 async def extract_entries(ctx: JobContext) -> None:
@@ -1985,13 +2328,15 @@ async def extract_entries(ctx: JobContext) -> None:
     await _hold_for_run(ctx)
     services = current()
     async with ctx.transaction() as conn:
+        await review_reconcile.started(conn, ctx.case_id)
         waiting = await repo.pages_to_read_entries(conn, ctx.case_id)
-        if not waiting:
-            await ctx.progress(100, step="entries")
-            return
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
         who = await services.identity(conn, ctx.case_id)
         received = await repo.received_day(conn, ctx.case_id)
+    if not waiting:
+        await _reconcile(ctx)
+        await ctx.progress(100, step="entries")
+        return
     if services.kit is None:
         raise ProcessingPaused("model_unavailable")
     task = extract.task_for(pack)
@@ -2028,15 +2373,44 @@ async def extract_entries(ctx: JobContext) -> None:
     await bounded(waiting, one, stop=_stop(ctx))
     await ctx.progress(100, step="entries", step_done=len(waiting), step_total=len(waiting))
     await focus_job.queue_scoring(ctx)
+    await _reconcile(ctx)
 
 
 async def compare_copies(ctx: JobContext) -> None:
     """Compares the pages that were marked compared though they had no picture hash (PR 395; queued by
-    `app.pipeline_queue_copy_compare`, migration 0167). Code only: stored pictures and words, no model or reading
-    service."""
+    `app.pipeline_queue_copy_compare`, migration 0167), then reconciles the case's page versions and obligations
+    (migration 0182: also queued once for each case that existed then, and after a focus sort). Code only: stored
+    pictures and words, no model or reading service."""
     await _hold_for_run(ctx)
-    await _duplicates(ctx, current())
+    services = current()
+    await _duplicates(ctx, services)
+    await _reconcile_now(ctx, services)
     await ctx.progress(100, step="duplicates")
+
+
+async def _reconcile_now(ctx: JobContext, services: PipelineServices) -> None:
+    async with ctx.transaction() as conn:
+        pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
+        await review_reconcile.reconcile(
+            conn,
+            ctx.case_id,
+            crypto=services.crypto,
+            pack=pack,
+            event=f"reconcile:{ctx.job_id}",
+            job_id=ctx.job_id,
+        )
+
+
+async def reconcile_review(ctx: JobContext) -> None:
+    """Reconciles the case's page versions and obligations and does nothing else (migration 0186), so it runs on a case
+    on hold: it writes this case's review rows only, asks no model or reading service, starts no job and deletes
+    nothing. On a held case no run is reading, so it does not wait for one: a page-batch run the hold stopped would keep
+    it, and the pages, waiting until the hold ends."""
+    async with ctx.transaction() as conn:
+        held = await repo.case_on_hold(conn, ctx.case_id)
+    if not held:  # taken off hold since it was queued: runs may be reading again
+        await _hold_for_run(ctx)
+    await _reconcile_now(ctx, current())
 
 
 async def repair_fact_dates(ctx: JobContext) -> None:
@@ -2118,7 +2492,11 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                 )
                 if got is None:
                     continue
-                cited = date_repair.cited_with(fact.word_ids, got.cite, ordered) if got.cite else None
+                cited = (
+                    date_repair.cited_with(fact.word_ids, got.cite, ordered, apart=fact.from_lanes)
+                    if got.cite
+                    else None
+                )
                 if await repo.set_fact_event_date(
                     conn,
                     ctx.case_id,

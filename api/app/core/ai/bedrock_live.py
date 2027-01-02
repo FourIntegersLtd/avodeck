@@ -8,7 +8,8 @@ prompt context goes in as reference data next to the already-stripped text (`pii
 
 Throttling and outages raise `ServiceBusy` (the kit backs off; the SDK's own retries are off so the
 two never stack). A missing or withdrawn model raises `ModelUnavailable` (no fallback). Any other
-refusal raises `ModelRequestRefused` naming only its error code. Logs carry token counts, durations
+refusal raises `ModelRequestRefused` naming only its error code. Each model gets the shape its family
+accepts (`request_shape`); a model of no known family is refused before it is sent. Logs carry token counts, durations
 and request IDs; the SDK's debug logging, which prints request bodies, is held at WARNING (rule 6).
 """
 
@@ -22,7 +23,14 @@ from typing import Any
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import (
+    BotoCoreError,
+    ClientError,
+    ConnectTimeoutError,
+    EndpointConnectionError,
+    NoCredentialsError,
+    ProxyConnectionError,
+)
 
 from app.core import metrics
 from app.core.ai.bedrock import (
@@ -35,6 +43,14 @@ from app.core.ai.bedrock import (
 )
 from app.core.ai.cell import check_endpoint, check_model
 from app.core.ai.prompt import context_block, document_block, system_text
+from app.core.ai.request_shape import (
+    ANSWER_RULE,
+    RequestShape,
+    ShapeNotSupported,
+    UnknownModel,
+    plain_shape,
+    request_shape,
+)
 from app.core.config import AiSettings
 from app.core.http_retry import parse_retry_after
 
@@ -58,6 +74,8 @@ _BUSY = frozenset(
         "TooManyRequestsException",
     }
 )
+# The call never reached the service, so it cost nothing.
+_NEVER_SENT = (ConnectTimeoutError, EndpointConnectionError, ProxyConnectionError, NoCredentialsError)
 _GONE = frozenset({"ResourceNotFoundException", "AccessDeniedException"})
 # The only codes ever logged or raised: the service's own fixed names. Anything else (a body that echoes the
 # input put in the code field) becomes "unknown" (AUDIT-14 M12).
@@ -110,10 +128,15 @@ class LiveBedrock:
 
     async def invoke(self, request: ModelRequest) -> ModelResponse:
         check_model(self.settings, request.model_id)
+        try:
+            shape = request_shape(request.model_id, request, tool=TOOL_NAME, families=self.settings.model_families)
+        except (UnknownModel, ShapeNotSupported) as refused:  # its text is a fixed code
+            logger.warning("model call not sent: %s (task %s)", refused, request.task_id)
+            raise
         started = time.monotonic()
         failure: ModelCallFailure | None = None
         try:
-            reply = await asyncio.to_thread(self.client.converse, **_params(request))
+            reply = await asyncio.to_thread(self.client.converse, **_params(request, shape))
         except ClientError as exc:
             code = str(exc.response.get("Error", {}).get("Code", "unknown"))
             code = code if code in _KNOWN_CODES else "unknown"
@@ -131,6 +154,7 @@ class LiveBedrock:
                 metrics.count_429("bedrock")
             if code in _BUSY:
                 failure = ServiceBusy(_retry_after(exc.response))
+                failure.timed_out = code == "ModelTimeoutException"
             elif code in _GONE:
                 failure = ModelUnavailable(code)
             else:
@@ -138,6 +162,7 @@ class LiveBedrock:
         except BotoCoreError as exc:  # timeouts, dropped connections
             logger.warning("model service unreachable: %s (task %s)", type(exc).__name__, request.task_id)
             failure = ServiceBusy()
+            failure.timed_out = not isinstance(exc, _NEVER_SENT)  # else it may have run
         if failure is not None:
             # Raised here, outside the handler, so the provider's exception (and the body it echoes) is not kept
             # on `__context__` (AUDIT-14 M13).
@@ -179,16 +204,25 @@ def _limit_kind(message: object) -> str:
     return "other"
 
 
-def _params(request: ModelRequest) -> dict[str, Any]:
+def _params(request: ModelRequest, shape: RequestShape | None = None) -> dict[str, Any]:
+    """The Converse call. Without a shape: as `plain_shape` says."""
     content: list[dict[str, Any]] = [
         {"text": context_block(request.context)},
         {"text": document_block(request.text)},
     ]
     if request.image is not None:
         content.append({"image": {"format": request.image.format, "source": {"bytes": request.image.data}}})
+    if shape is None:
+        shape = plain_shape(request, tool=TOOL_NAME)
+    system = system_text(request.system)
+    if shape.answer_rule:
+        system = f"{system}\n\n{ANSWER_RULE.format(tool=TOOL_NAME)}"
+    inference: dict[str, Any] = {"maxTokens": request.max_tokens}
+    if shape.temperature is not None:
+        inference["temperature"] = shape.temperature
     return {
         "modelId": request.model_id,
-        "system": [{"text": system_text(request.system)}],
+        "system": [{"text": system}],
         "messages": [
             {
                 "role": "user",
@@ -205,11 +239,11 @@ def _params(request: ModelRequest) -> dict[str, Any]:
                     }
                 }
             ],
-            "toolChoice": {"tool": {"name": TOOL_NAME}},
+            "toolChoice": shape.tool_choice,
         },
-        "inferenceConfig": {"maxTokens": request.max_tokens, "temperature": request.temperature},
-        # Sonnet 5 thinks unless told not to, and thinking is billed as output (10x against the token quota).
-        "additionalModelRequestFields": {"thinking": {"type": "disabled"}},
+        "inferenceConfig": inference,
+        # Models think unless told not to, and thinking is billed as output (10x against the token quota).
+        "additionalModelRequestFields": shape.fields,
     }
 
 

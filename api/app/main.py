@@ -55,7 +55,7 @@ from app.core.routes.packs import case_pack_router, packs_router
 from app.core.routes.support import support_router
 from app.core.routes.today import today_router
 from app.core.routes.uploads import uploads_router
-from app.core.scan import scanner_from_env
+from app.core.scan import ScannerWake, scanner_from_env
 from app.core.speech import SpeechClient
 from app.core.storage import CaseFileStorage, storage_settings
 from app.core.wake import WakeWorkersMiddleware, WorkerWaker
@@ -129,7 +129,10 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         owned: Database | None = None
-        scanner_from_env()  # no scanner configured ends start-up now, not at the first upload
+        scanner = scanner_from_env()  # no scanner configured ends start-up now, not at the first upload
+        owned_waker: ScannerWake | None = None
+        if getattr(app.state, "scan_waker", None) is None:
+            owned_waker = app.state.scan_waker = ScannerWake(scanner)
         if app.state.region is None:
             app.state.region = cell_settings().region
         dsn = os.environ.get("SENTRY_DSN", "").strip()
@@ -173,6 +176,9 @@ def create_app(
         finally:
             lag.cancel()
             await waker.aclose()
+            if owned_waker is not None:
+                app.state.scan_waker = None
+                await owned_waker.aclose()
             await sandbox.stop()  # no parser child outlives the API (F-h); a no-op when none was started
             if owned_notifier is not None:
                 app.state.case_notifier = None

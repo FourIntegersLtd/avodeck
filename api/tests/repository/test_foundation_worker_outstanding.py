@@ -1,4 +1,4 @@
-"""`app.worker_has_outstanding_work(queues)` (migration 0094): a worker goes quiet only when this is false, so it
+"""`app.worker_has_outstanding_work(queues)` (migration 0095): a worker goes quiet only when this is false, so it
 counts everything that only a running worker would ever finish. Each test clears the queue inside a transaction
 that is rolled back."""
 

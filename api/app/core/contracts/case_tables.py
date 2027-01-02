@@ -63,6 +63,7 @@ CASE_TABLES: frozenset[str] = frozenset(
         "focus_issues",
         "focus_terms",
         "focus_versions",
+        "stage_timings",
         "focus_ai_reads",
         "entry_focus_raises",
         "focus_route_runs",
@@ -123,6 +124,25 @@ CASE_TABLES: frozenset[str] = frozenset(
         "ai_request_slots",
         "focus_settings",
         "focus_case_choices",
+        "page_review_obligation_transfers",
+        "page_review_dispositions",
+        "page_review_obligations",
+        "focus_run_results",
+        "focus_run_events",
+        "focus_runs",
+        "page_text_versions",
+        "page_source_versions",
+        "page_pictures_served",
+        "case_review_ledgers",
+        "processing_revisions",
+        "page_stage_results",
+        "page_regions",
+        "fact_possible_duplicates",
+        "late_fact_acknowledgements",
+        "fact_resolutions",
+        "region_dispositions",
+        "own_eyes_checks",
+        "report_page_manifests",
     }
 )
 
@@ -141,6 +161,8 @@ BUNDLE_SCOPED_TABLES: frozenset[str] = frozenset(
         "document_parts",
         "document_scans",
         "exhibits",
+        "page_stage_results",
+        "page_regions",
     }
 )
 
@@ -210,6 +232,7 @@ PURGE_ORDER: tuple[str, ...] = (
     "report_builds",
     "report_section_texts",
     "final_check_runs",
+    "report_page_manifests",  # the manifest a version was signed with: 0623, ordered by 9027
     "report_snapshots",
     "report_servings",
     "spot_checks",
@@ -237,7 +260,14 @@ PURGE_ORDER: tuple[str, ...] = (
     "page_reads",
     "transcript_views",
     "second_readings",
+    "late_fact_acknowledgements",  # the reader's events, before the facts, regions and pages they name; 0244, 9026
+    "fact_resolutions",
+    "region_dispositions",
+    "own_eyes_checks",
+    "fact_possible_duplicates",
     "facts",
+    "page_stage_results",  # P2s: page children, before their page; 0170, ordered by 9025
+    "page_regions",
     "ocr_words",
     "page_analysis",
     "page_embeddings",
@@ -246,6 +276,7 @@ PURGE_ORDER: tuple[str, ...] = (
     "page_replacements",
     "missing_items",
     "record_gaps",
+    "stage_timings",  # P0b: a timing references its case only; ordered by 9024
     "focus_ai_reads",  # decision 0048: the AI read of an entry references it and its focus version; ordered by 9022
     "entry_focus_raises",  # decision 0048: a raise references its entry and focus version; ordered by 9020
     "focus_route_runs",  # decision 0048: a search's run references its focus version
@@ -256,6 +287,18 @@ PURGE_ORDER: tuple[str, ...] = (
     "document_parts",
     "document_scans",
     "exhibits",
+    # Focused review's page versions, obligations and AI runs (9030): foreign keys are restrict, so each row goes
+    # before the one it points at (an obligation names its run and its versions).
+    "page_review_obligation_transfers",
+    "page_review_dispositions",
+    "page_review_obligations",
+    "focus_run_results",
+    "focus_run_events",
+    "focus_runs",
+    "page_text_versions",
+    "page_pictures_served",  # 0250: a receipt names the picture version it was for; ordered by 9032
+    "page_source_versions",
+    "case_review_ledgers",
     "pages",
     "focus_versions",  # decision 0039: a term references its issue, so terms go before issues
     "focus_terms",
@@ -264,6 +307,7 @@ PURGE_ORDER: tuple[str, ...] = (
     "instruction_versions",
     "documents",
     "instructing_party_requests",
+    "processing_revisions",
     "case_processing",
     "report_versions",
     "transcripts",

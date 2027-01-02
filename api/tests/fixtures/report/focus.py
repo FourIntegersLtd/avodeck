@@ -15,6 +15,8 @@ import psycopg
 
 from tests.repository.test_pipeline_record_entries import add_entry
 from tests.support.focus import add_focus_issue, add_focus_term, add_focus_version
+from tests.support.page_versions import served
+from tests.support.review_rows import stamp_basis
 
 RAN = {"words": "ran", "meaning": "ran"}
 # The must-read period an expert sets before confirming (decision 0048), as a version freezes it.
@@ -29,12 +31,14 @@ def confirm_focus(
     words: Sequence[str] = ("ferritin", "Hb"),
     runs: Mapping[str, str] = RAN,
     settings: Mapping[str, object] = PERIOD,
+    reconciled: bool = True,
 ) -> uuid.UUID:
     """One confirmed issue with its words, as version 1; returns the version's id. The expert's choice for the case is
     on, as it is for an expert who switched focused review on and confirmed their issues: the tests of the choice
     itself set it by hand after this. Its sort left a run record for each search in `runs` (decision 0048), with no
     must-read entry; `runs={}` is a version sorted before those records existed. `settings`: what the version froze,
-    by default the expert's must-read period and nothing else; `{}` is a version confirmed before there was one."""
+    by default the expert's must-read period and nothing else; `{}` is a version confirmed before there was one.
+    `reconciled`: a case already reconciled has been again since, under these; False leaves its ledger as it was."""
     set_choice(admin, case, expert, True)
     issue = add_focus_issue(admin, case, number=1, text="Whether the result was acted on", status="confirmed")
     terms = [(add_focus_term(admin, case, issue, word, origin="expert", topic=None), word) for word in words]
@@ -44,6 +48,8 @@ def confirm_focus(
     }
     version = add_focus_version(admin, case, 1, expert, {**snapshot, **settings})
     record_runs(admin, case, version, runs)
+    if reconciled:
+        stamp_basis(admin, case)
     return version
 
 
@@ -167,10 +173,7 @@ def read_via_entry(admin: psycopg.Connection, case: uuid.UUID, page: uuid.UUID, 
 
 def serve_page(admin: psycopg.Connection, page: uuid.UUID, person: uuid.UUID) -> None:
     """The person was sent the page's picture at full size (`page_pictures_served`, 0233): opened, not read."""
-    admin.execute(
-        "insert into app.page_pictures_served (page_id, person_id) values (%s, %s) on conflict do nothing",
-        (page, person),
-    )
+    served(admin, [page], person)
 
 
 def person_flag(admin: psycopg.Connection, key: str, person: uuid.UUID, *, enabled: bool = True) -> None:

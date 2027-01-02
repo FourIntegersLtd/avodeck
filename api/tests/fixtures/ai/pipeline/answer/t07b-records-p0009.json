@@ -11,15 +11,36 @@
         "output": {
           "actions_requested_of_clinician": [],
           "availability_evidence": [],
-          "entries": [],
-          "facts": [],
+          "entries": [
+            {
+              "author_role": null,
+              "first_word_id": "p1w59",
+              "kind": "letter",
+              "last_word_id": "p1w60",
+              "specialty": null
+            }
+          ],
+          "facts": [
+            {
+              "clinician_role": null,
+              "fields": {
+                "date": "2012-07-02"
+              },
+              "kind": "letter",
+              "value": "Hypertension clinic",
+              "word_ids": [
+                "p1w59",
+                "p1w60"
+              ]
+            }
+          ],
           "printed_dates": [
             "2012-07-02"
           ],
           "references_out": [],
           "source_type": "hospital"
         },
-        "output_tokens": 45
+        "output_tokens": 107
       }
     ]
   }

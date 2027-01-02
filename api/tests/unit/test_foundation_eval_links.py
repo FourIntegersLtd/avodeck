@@ -93,21 +93,9 @@ def test_missing_model_files_stop_the_command_with_a_message_not_a_traceback(
     monkeypatch.setenv("MODELS_DIR", str(tmp_path))
     assert eval_run.main(["--task", "links"]) == eval_run.NEEDS_CLOUD
     assert "model files" in capsys.readouterr().err
-    monkeypatch.setenv("EMBEDDER", "recorded")
-    monkeypatch.setenv("RERANKER", "onnx")
-    assert eval_run.main(["--task", "links"]) == eval_run.NEEDS_CLOUD
 
 
-def test_make_eval_and_the_nightly_run_the_links_task_with_and_without_the_reranker() -> None:
+def test_make_eval_and_the_nightly_run_the_links_task() -> None:
     makefile = (REPO / "api" / "Makefile").read_text()
-    assert makefile.count("--task links") >= 2
-    assert "RERANKER=onnx" in makefile
+    assert "EMBEDDER=onnx poetry run python -m app.evals.run --task links" in makefile
     assert "eval-links" in (REPO / ".github" / "workflows" / "eval-nightly.yml").read_text()
-
-
-@needs_models
-def test_the_in_process_model_with_the_reranker_meets_the_floor() -> None:
-    from app.core.ai.rerank import OnnxReranker
-
-    score = links.evaluate(OnnxEmbedder(MODELS), EXPECTED, reranker=OnnxReranker(MODELS)).recall
-    assert score >= links.FLOOR

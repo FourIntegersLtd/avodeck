@@ -31,6 +31,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, NoReturn
 from urllib.parse import urlsplit
@@ -49,10 +50,11 @@ from app.features.pipeline import extract
 TASK = "T-07b"
 NEEDS_CLOUD = 2
 SCRATCH_PORT = 57322
+SPARE_SCRATCH_PORT = 57422  # a second scratch project, for when the first port is taken
 CODES = ("gb-eaw", "clin-neg-breach", "general-practice")
 EVAL = REPO / "evals" / CODES[0] / CODES[1] / CODES[2]
 BUNDLE = EVAL / "bundles" / "synthetic-mrs-a"
-_PAGE = re.compile(r"^=== PAGE (\d+) ===$", re.MULTILINE)
+PAGE_LINE = re.compile(r"^=== PAGE (\d+) ===$", re.MULTILINE)
 _FALLBACK = re.compile(r"strict schema fallback: task=T-07b reason=(\w+)")
 _MENDED = re.compile(r"task T-07b answer had off-list labels count=(\d+)")
 
@@ -75,8 +77,10 @@ class Scratch:
 def check_scratch_dsn(dsn: str) -> None:
     """Only the scratch database: never the app's or the founder's."""
     parts = urlsplit(dsn)
-    if parts.hostname not in {"127.0.0.1", "localhost"} or parts.port != SCRATCH_PORT:
-        raise ValueError(f"the live check runs only on the scratch database, port {SCRATCH_PORT}")
+    if parts.hostname not in {"127.0.0.1", "localhost"} or parts.port not in {SCRATCH_PORT, SPARE_SCRATCH_PORT}:
+        raise ValueError(
+            f"the live check runs only on the scratch database, port {SCRATCH_PORT} or {SPARE_SCRATCH_PORT}"
+        )
 
 
 @dataclass
@@ -139,7 +143,7 @@ class CappedClient:
                 raise ProcessingPaused("model_unavailable")
             self.sent += 1
 
-        call = Call(pages=tuple(int(n) for n in _PAGE.findall(request.text)))
+        call = Call(pages=tuple(int(n) for n in PAGE_LINE.findall(request.text)))
         self.calls.append(call)
         self.over_limits |= not strict_limits(strict_schema(request.schema)).within_limits
         self._running += 1
@@ -401,6 +405,12 @@ def likeness(
     return sum((whole & stored).values()), sum((kinds & stored_kinds).values()), -sorted_.refused
 
 
+def most_like(answers: Sequence[Mapping[str, Any]], like: Callable[[Mapping[str, Any]], Any]) -> int:
+    """The index of the answer most like what was stored (`like`), the earlier one of two as like; 0 for none."""
+    scores = [like(answer) for answer in answers]
+    return max(range(len(scores)), key=lambda i: (scores[i], -i)) if scores else 0
+
+
 def standing(
     calls: Sequence[Call], run_pages: Sequence[int], like: Callable[[int, Mapping[str, Any]], Any]
 ) -> dict[int, Mapping[str, Any]]:
@@ -408,17 +418,13 @@ def standing(
     better, so the one that stands is the one most like what was stored for the page (`like`), and the earlier
     one when they are as like as each other. An answer for a page its call did not ask about is never looked up
     by the job, so it is not scored."""
-    found: dict[int, Mapping[str, Any]] = {}
-    best: dict[int, Any] = {}
+    asked: dict[int, list[Mapping[str, Any]]] = collections.defaultdict(list)
     for call in calls:
         for number, answer in extract.pages_of(call.answer).items():
             if number not in call.pages or not 1 <= number <= len(run_pages):
                 continue
-            page = run_pages[number - 1]
-            score = like(page, answer)
-            if page not in found or score > best[page]:
-                found[page], best[page] = answer, score
-    return found
+            asked[run_pages[number - 1]].append(answer)
+    return {page: given[most_like(given, partial(like, page))] for page, given in asked.items()}
 
 
 def _report(client: CappedClient, lines: _Lines, read: _Read, run_pages: Sequence[int]) -> dict[str, Any]:
@@ -552,8 +558,8 @@ def _scratch_from(folder: Path) -> Scratch:
         raise ConfigError("`supabase status` failed in --scratch-dir; is the scratch project running?")
     admin = values["DB_URL"]
     check_scratch_dsn(admin)
-    database = urlsplit(admin).path
-    at = f"127.0.0.1:{SCRATCH_PORT}{database}?sslmode=disable"
+    parts = urlsplit(admin)
+    at = f"127.0.0.1:{parts.port}{parts.path}?sslmode=disable"
     return Scratch(
         admin_dsn=admin,
         api_dsn=f"postgresql://app_api:app_api_local@{at}",

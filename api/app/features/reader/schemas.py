@@ -45,12 +45,14 @@ class PageDetail(PageSummary):
 
 class ReadIn(BaseModel):
     dwell_seconds: int = Field(ge=0, le=86_400)
+    source_version_id: uuid.UUID = Field(description="The version of the page picture that was shown (its ETag).")
 
 
 class ReadOut(BaseModel):
     page_no: int
     read: bool
     first_read_at: datetime
+    page_changed: bool = Field(description="The page's picture has changed since the one that was read.")
 
 
 class RelatedFact(BaseModel):

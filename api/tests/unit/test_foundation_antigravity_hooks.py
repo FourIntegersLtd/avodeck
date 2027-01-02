@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -17,7 +18,7 @@ ADAPTER = ".agents/hooks/antigravity.py"
 
 
 @pytest.fixture
-def checkout(tmp_path) -> Checkout:
+def checkout(tmp_path: Path) -> Checkout:
     root = tmp_path / "repo"
     root.mkdir()
     repo = Checkout(root)
@@ -27,7 +28,7 @@ def checkout(tmp_path) -> Checkout:
     return repo
 
 
-def hook(repo: Checkout, event: str, payload: Any = None, **data: Any) -> dict:
+def hook(repo: Checkout, event: str, payload: Any = None, **data: Any) -> dict[str, Any]:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("TEST_DATABASE", "GIT_", "MAKE", "CLAUDE_"))}
     env |= {"PATH": f"{repo.bin}:{os.environ['PATH']}", "PYTHONDONTWRITEBYTECODE": "1"}
     proc = subprocess.run(
@@ -40,18 +41,19 @@ def hook(repo: Checkout, event: str, payload: Any = None, **data: Any) -> dict:
         check=False,
     )
     assert proc.returncode == 0, proc.stderr  # Antigravity ignores a hook that fails, so it must always answer
-    return json.loads(proc.stdout)
+    answer: dict[str, Any] = json.loads(proc.stdout)
+    return answer
 
 
-def edit(repo: Checkout, event: str, rel: str, tool: str = "edit_file") -> dict:
+def edit(repo: Checkout, event: str, rel: str, tool: str = "edit_file") -> dict[str, Any]:
     return hook(repo, event, toolCall={"name": tool, "args": {"Path": str(repo.root / rel)}})
 
 
-def shell(repo: Checkout) -> dict:
+def shell(repo: Checkout) -> dict[str, Any]:
     return hook(repo, "post", toolCall={"name": "run_command", "args": {"CommandLine": "anything"}})
 
 
-def stop(repo: Checkout, again: bool = False) -> dict:
+def stop(repo: Checkout, again: bool = False) -> dict[str, Any]:
     return hook(repo, "stop", continuationActive=again)
 
 
@@ -201,7 +203,7 @@ def test_the_configured_commands_answer_from_the_agents_folder(checkout: Checkou
 @pytest.mark.parametrize(
     "ending", [{"terminationReason": "USER_CANCELED"}, {"terminationReason": "ERROR"}, {"fullyIdle": False}]
 )
-def test_an_agent_that_was_stopped_or_is_still_busy_is_left_alone(checkout: Checkout, ending: dict) -> None:
+def test_an_agent_that_was_stopped_or_is_still_busy_is_left_alone(checkout: Checkout, ending: dict[str, Any]) -> None:
     phase(checkout, "implement")
     checkout.write(WEB_FILE, "two\n")
     checkout.fail.touch()

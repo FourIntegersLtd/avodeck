@@ -59,6 +59,8 @@ const WORDS = {
   "preparing.err.retry_limit": "We have tried this several times and it has not worked. Your files and work are safe. Please contact support and we will look into it.",
   "preparing.err.conflict": "Your bundle can't be prepared in its current state. Reload this page to see where it stands.",
   "preparing.paused": "Avodeck is looking into this. You don't need to do anything.",
+  "preparing.limit": "Preparing has stopped because this case has reached its processing limit. Your files are kept.",
+  "preparing.limit_support": "Please contact support. They need to start it again.",
   "preparing.paused_ref": "If you phone us, please read out this reference:",
   "preparing.paused_case": "Case {{ref}}",
   "preparing.paused_job": "Job {{ref}}",

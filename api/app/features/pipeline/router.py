@@ -59,16 +59,18 @@ from psycopg.errors import InsufficientPrivilege
 from app.core import audit, sandbox
 from app.core.ai import pii
 from app.core.auth.access import CaseAccess, require_case_access
-from app.core.config import cost_guard
+from app.core.config import cost_guard, pipeline_progressive_ready
 from app.core.contracts import record_entries
 from app.core.contracts.instructing_parties import instructing_party_contacts
 from app.core.contracts.pipeline import PROCESS_BUNDLE, PROCESS_PAGES
+from app.core.contracts.review_obligations import ledger_state
 from app.core.crypto import CaseCrypto
 from app.core.errors import ApiError
 from app.core.http import CurrentScope, DbConn, IfMatch, etag, router, stale
 from app.core.jobs import BATCH_PRIORITY, INTERACTIVE_PRIORITY, RESUMABLE_PAUSES
 from app.core.storage import CaseFileStorage
 from app.features.pipeline import focus_job, missing, parser_calls, parsing, paths, received_date, repo, wiring
+from app.features.pipeline.page_states_routes import page_states_router
 from app.features.pipeline.schemas import (
     Appended,
     AppendRecords,
@@ -112,12 +114,19 @@ from app.features.pipeline.schemas import (
     Split,
     SplitAsk,
 )
-from app.features.pipeline.service import REPAIR_FACT_DATES, REPROCESS_CASE, SCAN_DOCUMENT
+from app.features.pipeline.service import (
+    COMPARE_COPIES,
+    RECONCILE_REVIEW,
+    REPAIR_FACT_DATES,
+    REPROCESS_CASE,
+    SCAN_DOCUMENT,
+)
 from app.features.pipeline.together import together
 
 log = logging.getLogger(__name__)
 
 pipeline_router = router(prefix="/v1/cases", tags=["pipeline"])
+pipeline_router.include_router(page_states_router)
 
 _REVIEW = {"confirm": ("confirmed", "page.duplicate_confirmed"), "undo": ("kept", "page.duplicate_undone")}
 
@@ -198,6 +207,8 @@ async def review_duplicate(
     await audit.record(conn, action=action, target=f"page:{page_id}", case_id=case_id)
     if (status == "confirmed") != (current.status == "confirmed"):  # a suggested copy is counted like any other page
         await focus_job.queue_scoring_with(conn, case_id)
+    if status == "kept" and pipeline_progressive_ready():  # a copy was never sent to a model: extract it now
+        await wiring.registry().enqueue(conn, case_id, PROCESS_PAGES)
     after = await repo.copy_review(conn, case_id, page_id)
     assert after is not None
     response.headers["etag"] = etag(moved)
@@ -778,6 +789,17 @@ async def log_request(
     return RequestLogged(id=request_id, mailto=_mailto(body.to, body.subject, body.body))
 
 
+async def _followed_job(conn: DbConn, case_id: uuid.UUID) -> dict[str, object] | None:
+    """The job screen 07 shows, and so the one its buttons speak of: the latest bundle job, or, once that is done,
+    a compare or reconcile that stopped and left the case unreconciled (the sweep does not queue it twice)."""
+    row = await repo.latest_processing(conn, case_id, (SCAN_DOCUMENT, PROCESS_BUNDLE, PROCESS_PAGES, REPROCESS_CASE))
+    if row is None or row["status"] == "done":
+        stopped = await repo.stopped_reconcile(conn, case_id, (COMPARE_COPIES, RECONCILE_REVIEW))
+        if stopped is not None and not await ledger_state(conn, case_id):
+            return stopped
+    return row
+
+
 @pipeline_router.get("/{case_id}/process", response_model=Processing)
 async def processing(
     case_id: uuid.UUID,
@@ -787,7 +809,7 @@ async def processing(
     """The latest processing job, so screen 07 can follow it after an upload (architecture 5.3). An upload
     is scanned first and the scan queues the bundle job, so the screen follows the newest until it ends. `sort` says
     since when the records are being sorted for the focused review, for the screens that wait for it."""
-    row = await repo.latest_processing(conn, case_id, (SCAN_DOCUMENT, PROCESS_BUNDLE, PROCESS_PAGES, REPROCESS_CASE))
+    row = await _followed_job(conn, case_id)
     sort = await repo.sort_under_way(conn, case_id)
     return Processing(
         job=None if row is None else ProcessingJob(**row),  # type: ignore[arg-type]
@@ -834,14 +856,22 @@ async def retry_processing(
     conn: DbConn,
 ) -> ProcessingRetried:
     """Try again: puts the case's failed processing jobs back on the queue (failed to queued). Finished
-    pages are never read again. Nothing failed is not an error: the answer is a count of 0."""
+    pages are never read again. Nothing failed is not an error: the answer is a count of 0. When the job screen 07
+    shows is a stopped compare or reconcile, only that job goes back, and when that job is done, none does: an older
+    failed one the screen never showed may read pages again and cost money."""
     registry = wiring.registry()
-    kinds = (SCAN_DOCUMENT, PROCESS_BUNDLE, PROCESS_PAGES, REPROCESS_CASE)
+    kinds = (SCAN_DOCUMENT, PROCESS_BUNDLE, PROCESS_PAGES, REPROCESS_CASE, COMPARE_COPIES, RECONCILE_REVIEW)
     requeued = 0
     live = await repo.has_live_bundle_job(conn, case_id)
     blocked = False
     limited = False
-    for job_id, name in await repo.failed_job_ids(conn, case_id, kinds):
+    failed = await repo.failed_job_ids(conn, case_id, kinds)
+    shown = await _followed_job(conn, case_id)
+    if shown is not None and shown["status"] == "done":
+        failed = []  # a second press, or a screen left open: the one job it was about is back on the queue, or done
+    elif shown is not None and shown["kind"] in (COMPARE_COPIES, RECONCILE_REVIEW):
+        failed = [(job_id, name) for job_id, name in failed if job_id == shown["id"]]
+    for job_id, name in failed:
         kind = registry.kinds[name]
         if live and kind.changes_case:
             blocked = True  # the running job holds the case's lock: a job queued now could only wait
@@ -961,8 +991,12 @@ async def replace_page(
         raise _not_found()
     if not await repo.document_in_case(conn, case_id, body.document_id):
         raise _not_found()
+    await repo.lock_replacements(conn, case_id)
     if await repo.replacement_taken(conn, page_id, body.document_id):
         raise ApiError("conflict", "That page or copy has already been used for a clearer copy.", 409)
+    if await repo.replacement_loops(conn, case_id, page_id, body.document_id):
+        message = "A page cannot be replaced by itself, by a page it has replaced, or by the scan it was cut from."
+        raise ApiError("conflict", message, 409)
     await repo.ask_replacement(conn, case_id, page_id, body.document_id, scope.person_id)
     new_page_id, new_page_no = (await repo.link_replacements(conn, case_id)).get(page_id, (None, None))
     await audit.record(conn, action="page.replaced", target=f"page:{page_id}", case_id=case_id)

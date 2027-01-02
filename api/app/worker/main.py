@@ -37,6 +37,7 @@ from app.core.config import (
     queue_retention_days,
     worker_idle_seconds,
     worker_port,
+    worker_sandbox_settings,
 )
 from app.core.crypto import key_provider_from_env
 from app.core.db import Database
@@ -175,7 +176,7 @@ async def opened(env: Mapping[str, str] | None, features: str) -> AsyncIterator[
     key_listener: CaseNotifier | None = None
     try:  # from here a stop (cancellation) closes whatever has been opened, also while the database is awaited
         # Parser children start now with the parsing modules imported (DP-09).
-        await sandbox.start(prewarm=SANDBOX_PREWARM)
+        await sandbox.start(worker_sandbox_settings(source), prewarm=SANDBOX_PREWARM)
         concurrency = env_int(source, "WORKER_CONCURRENCY", 4, minimum=1)
         check_pipeline_window(source, concurrency=concurrency)
         await open_database_with_retry(worker.database)

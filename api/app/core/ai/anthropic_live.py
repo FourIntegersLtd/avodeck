@@ -41,8 +41,8 @@ from app.core.ai.bedrock import (
 )
 from app.core.ai.bedrock_live import TOOL_NAME
 from app.core.ai.cell import check_endpoint, check_model
-from app.core.ai.prompt import context_block, document_block, system_text
-from app.core.ai.strict import from_flat, strict_limits, strict_schema
+from app.core.ai.prompt import answer_rule, context_block, document_block, system_text
+from app.core.ai.strict import from_flat, from_strict, strict_limits, strict_schema
 from app.core.config import AiSettings
 from app.core.http_retry import parse_retry_after
 
@@ -161,6 +161,8 @@ class LiveAnthropic:
             httpx2.HTTPError,
         ) as exc:  # timeouts, dropped connections, even mid-stream
             failure = ServiceBusy().annotated(cause=type(exc).__name__)
+            sent = not isinstance(exc.__cause__, httpx2.ConnectError | httpx2.ConnectTimeout)
+            failure.timed_out = sent and not isinstance(exc, httpx2.ConnectError | httpx2.ConnectTimeout)
         except anthropic.APIError as exc:  # anything else the SDK raises: by class only, so the fallback takes it
             if isinstance(exc, anthropic.APIResponseValidationError):
                 failure = ModelRequestRefused(type(exc).__name__).annotated(cause=type(exc).__name__)
@@ -198,8 +200,8 @@ class LiveAnthropic:
             None,
         )
         self._log_call(request, started, "ok" if output is not None else "no_output", request_id=request_id, **counts)
-        if output is not None and strict and flat:  # before the kit's check against the task's own schema
-            output = from_flat(output, request.schema)
+        if output is not None and strict:  # before the kit's check against the task's own schema
+            output = (from_flat if flat else from_strict)(output, request.schema)
         return ModelResponse(
             output=dict(output) if output is not None else {},
             input_tokens=input_tokens,
@@ -323,13 +325,17 @@ def _params(request: ModelRequest, *, strict: bool = True, flat_nulls: bool = Fa
                 },
             }
         )
+    thinks = request.thinking != "off"
+    system = system_text(request.system)
+    if thinks:  # a thinking model may not be forced to call a tool, so it is told to
+        system = f"{system}\n\n{answer_rule(TOOL_NAME)}"
     # No temperature, top_p or top_k: this API version rejects sampling parameters.
-    return {
+    params: dict[str, Any] = {
         "model": request.model_id,
         "max_tokens": request.max_tokens,
         # The repeated system prompt and the schema are cache breakpoints (ephemeral: 5 minutes). A model
         # caches a prefix only from its minimum length; a shorter one is simply sent whole, with no error.
-        "system": [{"type": "text", "text": system_text(request.system), "cache_control": {"type": "ephemeral"}}],
+        "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
         "messages": [{"role": "user", "content": content}],
         "tools": [
             {
@@ -344,7 +350,10 @@ def _params(request: ModelRequest, *, strict: bool = True, flat_nulls: bool = Fa
                 "cache_control": {"type": "ephemeral"},
             }
         ],
-        "tool_choice": {"type": "tool", "name": TOOL_NAME},
+        "tool_choice": {"type": "auto"} if thinks else {"type": "tool", "name": TOOL_NAME},
         # Thinking may be on by default unless told not to, and thinking is billed as output.
-        "thinking": {"type": "disabled"},
+        "thinking": {"type": "adaptive"} if thinks else {"type": "disabled"},
     }
+    if thinks:
+        params["output_config"] = {"effort": request.thinking}
+    return params

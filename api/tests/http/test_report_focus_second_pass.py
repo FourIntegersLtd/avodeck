@@ -39,6 +39,7 @@ from tests.support.db import ClientFor
 from tests.support.files import local_storage
 from tests.support.focus import add_focus_version
 from tests.support.packs import BOTH, Combo
+from tests.support.review_rows import stamp_basis
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -512,12 +513,14 @@ async def test_a_report_built_before_an_ai_word_was_accepted_is_sent_back_to_the
     await store_signature(storage, admin, world)
     first = focus_with_origins(admin, world, 1, {"ferritin": "expert", "Hb": "expert"})
     record_runs(admin, world.case, first)
+    stamp_basis(admin, world.case)  # the pipeline reconciles after the sort
     draw_sample(admin, world.case, first, world.expert, [])
     await steps["build"]()
     assert (await steps["check"]())["passed"] is True
     # the same words, but one of them is now the AI's suggestion the expert accepted
     second = focus_with_origins(admin, world, 2, {"ferritin": "expert", "Hb": "ai"})
     record_runs(admin, world.case, second)
+    stamp_basis(admin, world.case)  # the pipeline reconciles after the sort
     draw_sample(admin, world.case, second, world.expert, [])
 
     resp = await (await client_for(world.expert)).post(world.url("report/sign"), json=SIGN)
@@ -566,7 +569,7 @@ async def test_a_check_from_before_the_issues_were_confirmed_is_out_of_date_and_
     now = await steps["check"]()
     by_key = {r["key"]: r for r in now["results"]}
     assert "all_pages_read" not in by_key  # an unread page that is not must-read does not stop signing (0048)
-    assert by_key["core_read_in_full"]["outcome"] == "passed"
+    assert by_key["obligations_read"]["outcome"] == "passed"
     assert now["current"] is True
 
 
@@ -632,7 +635,7 @@ async def test_a_check_that_found_the_appendix_behind_stays_current_until_someth
     assert run["current"] is True
 
 
-async def test_a_new_order_that_swaps_the_unread_must_read_pages_makes_the_check_out_of_date(
+async def test_another_page_owed_in_place_of_the_one_read_makes_the_check_out_of_date(
     client_for: ClientFor,
     seed: Seed,
     admin: psycopg.Connection,
@@ -643,17 +646,17 @@ async def test_a_new_order_that_swaps_the_unread_must_read_pages_makes_the_check
     flag: uuid.UUID,
 ) -> None:
     """The counts stay the same, so only the page "Fix it" opens tells the two answers apart."""
-    await make_ready(seed, admin, aconn, world, reads, read_all=False, body=CLEAN)  # page 3 is unread
+    from tests.http.test_report_obligations import owe, read_version  # it imports this module
+    await make_ready(seed, admin, aconn, world, reads, read_all=False, body=CLEAN)
     page_4 = seed.page(world.case, world.document, 4)
     version = confirm_focus(admin, world.case, world.expert, settings=PERIOD)
-    was, now = (add_core(admin, world.case, version, page) for page in (world.pages[2], page_4))
-    swap = "update app.entry_focus_scores set core = %s, core_reason = %s where entry_id = %s"
-    admin.execute(swap, (False, None, now))
+    draw_sample(admin, world.case, version, world.expert, [])
+    owe(admin, world, world.pages[2])
     await steps["build"]()
     run = await steps["check"]()
-    core = {r["key"]: r for r in run["results"]}["core_read_in_full"]
-    assert core["fix"] == {"screen": "S09", "item": "3"} and run["current"] is True
+    owed = {r["key"]: r for r in run["results"]}["obligations_read"]
+    assert owed["fix"] == {"screen": "S09", "item": "3"} and run["current"] is True
 
-    admin.execute(swap, (False, None, was))
-    admin.execute(swap, (True, "period", now))
+    read_version(admin, world, world.pages[2], world.expert)
+    owe(admin, world, page_4)
     assert (await latest(client_for, world))["current"] is False

@@ -45,9 +45,11 @@ function useResultName() {
 /** What the link to put a check right says: the issues screen by its own name, since that is where to go. */
 const fixLabel = (fix: FixAt | null | undefined) => (fix?.screen === "issues" ? w("check.fix_issues") : w("check.fix"));
 const UNITS = ["fact", "quote", "page", "question", "guideline", "figure", "entry"] as const;
+/** The code's words, which differ when the same code sends the expert to the issues. */
+const said = (r: Result) => (r.code === "checking_stopped" && (r.fixes[0] ?? r.fix)?.screen === "issues" ? `${r.code}_issues` : r.code);
 /** The pack's own line for a check, else the screen's line for a core check (none for a check it does not know).
  * `size`: how many entries the check of the entries with no link found asks for, as the server says. */
-const explanation = (r: Result, size: number) => r.explain ?? ((r.code && t(`report.check.explain.${r.key}.${r.code}`, { size }, "")) || t(`report.check.explain.${r.key}`, { size }, ""));
+const explanation = (r: Result, size: number) => r.explain ?? ((r.code && t(`report.check.explain.${r.key}.${said(r)}`, { size }, "")) || t(`report.check.explain.${r.key}`, { size }, ""));
 
 /** "214 facts" or "1,231 of 1,231 pages"; just the number for a unit this screen has no word for. */
 function counted(r: Result, locale: string): string | null {
@@ -76,6 +78,30 @@ function AlertIcon() {
   );
 }
 
+/** What the AI screening left: the pages it marked as possibly linked to an issue that are not opened, by number
+ * only, and the warning when the share it marked clearly linked is over the pack's limit. Neither stops signing. */
+function Screening({ caseId, facts }: { caseId: string; facts: Schemas["ScreeningFacts"] }) {
+  const pages = facts.may_pages;
+  return (
+    <>
+      {facts.share_clear != null && facts.share_screened != null && (
+        <Notice tone="amber"><p>{w("check.share", { clear: facts.share_clear, screened: facts.share_screened })}</p></Notice>
+      )}
+      {pages.length > 0 && (
+        <section className="rp-warned" aria-labelledby="may-title">
+          <h3 id="may-title">{w("check.may.title")}</h3>
+          <p className="av-muted">{w("check.may.body", { count: pages.length, total: pages.length })}</p>
+          <ul className="rp-passed" aria-label={w("check.may.pages_label")}>
+            {pages.map((n) => (
+              <li key={n}><Link className="av-text-link" to={fixPath({ screen: "S09", item: String(n) }, caseId) ?? ""}>{w("check.page", { page: n })}</Link></li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+}
+
 /** `signing` is the sign address: the same screen, saying what still stops the report being signed. */
 export function FinalCheck({ signing = false }: { signing?: boolean }) {
   const { caseId = "" } = useParams();
@@ -88,6 +114,7 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
   const [action, setAction] = useState<ErrorAction | null>(null);
   const [showPassed, setShowPassed] = useState(false);
   const [spotOpen, setSpotOpen] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null); // why the last signature was refused
   const locale = useLocale();
 
   const run = async () => {
@@ -100,6 +127,12 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
       setError(errorMessage(err, ERRORS));
       setAction(errorAction(err, caseId));
     }
+  };
+
+  // Only a check the person starts clears why a signature was refused: the one run for them must not.
+  const checkAgain = () => {
+    setRefused(null);
+    return run(); // the button is busy until this settles
   };
 
   // "Check my report" on Your report arrives asking for a run, and a result older than the report is run again (N-024).
@@ -132,6 +165,7 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
   const passed = check?.passed_checks ?? [];
   const warned = check?.warned ?? [];
   const ready = !!check?.ready && !!version;
+  const open = check?.processing?.open ?? [];
   // The title and the lists below all count this one run's results.
   const parts = [
     failed.length > 0 ? w("check.sum.fix", { count: failed.length }) : null,
@@ -148,7 +182,7 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
   else if (!check || !check.current) unmet.push({ key: "check", text: w("sign.missing.check"), ...reportLink });
   for (const r of failed.filter((f) => f.key !== "expert_details_complete" && f.key !== "signature_ready")) {
     const fix = r.fixes[0] ?? r.fix;
-    unmet.push({ key: r.key, text: nameOf(r), to: fix ? fixPath(fix, caseId) : null, link: fixLabel(fix) });
+    unmet.push({ key: r.key, text: r.code === "still_checking" ? w("check.still.title") : nameOf(r), to: fix ? fixPath(fix, caseId) : null, link: fixLabel(fix) });
   }
 
   return (
@@ -165,12 +199,20 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
       {check && !check.current && <Notice tone="amber"><p>{w("check.out_of_date")}</p></Notice>}
       {check?.declaration_changed && <Notice tone="amber"><p>{w("check.declaration_changed")}</p></Notice>}
 
-      {signing && !ready && <SignBlocked caseId={caseId} unmet={unmet} />}
+      {refused && <Notice tone="error"><p>{refused}</p></Notice>}
+      {open.length > 0 && <StillOpen caseId={caseId} items={open} />}
+      {signing && !ready && <SignBlocked caseId={caseId} unmet={unmet} stillOpen={open.length > 0} />}
 
       {(failed.length > 0 || notRun.length > 0) && (
         <ul className="rp-fixes">
           {failed.map((r) =>
-            r.key === "required_contents_present" && report.data ? (
+            r.code === "still_checking" ? (
+              <li key={r.key} aria-label={w("check.still.title")}>
+                <Callout title={w("check.still.title")} icon={<AlertIcon />}>
+                  <p>{w("check.still.body")}</p>
+                </Callout>
+              </li>
+            ) : r.key === "required_contents_present" && report.data ? (
               <Contents key={r.key} caseId={caseId} result={r} items={report.data.checklist.items} />
             ) : (
               <Failed key={r.key} caseId={caseId} result={r} size={size} declarations={declarations} />
@@ -219,7 +261,9 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
       {check?.warnings_status === "pending" && <p className="av-muted">{w("check.warnings_pending")}</p>}
       {check?.warnings_status === "not_run" && <p className="av-muted">{w("check.warnings_not_run")}</p>}
 
-      {ready && version && <SignPanel signing={signing} caseId={caseId} version={version} declarations={declarations} onDone={report.reload} onCheckAgain={() => void run()} />}
+      {check?.screening && <Screening caseId={caseId} facts={check.screening} />}
+
+      {ready && version && <SignPanel signing={signing} caseId={caseId} version={version} declarations={declarations} onDone={() => { setRefused(null); report.reload(); }} onCheckAgain={() => void checkAgain()} onRefused={(message) => { setRefused(message); found.reload(); }} />}
 
       {spotOpen && <SpotCheck caseId={caseId} />}
 
@@ -229,16 +273,54 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
         </div>
         <div className="rp-bar__actions">
           {ready ? (
-            <Button variant="link" className="av-text-link rp-linkbtn" onClick={() => run()} disabled={wait.waiting}>{w("check.run")}</Button>
+            <Button variant="link" className="av-text-link rp-linkbtn" onClick={checkAgain} disabled={wait.waiting}>{w("check.run")}</Button>
           ) : (
             <>
               {failed.length > 0 && <span className="av-muted">{w("check.fix_first", { count: failed.length })}</span>}
-              <Button onClick={() => run()} disabled={wait.waiting}>{w("check.run")}</Button>
+              <Button onClick={checkAgain} disabled={wait.waiting}>{w("check.run")}</Button>
             </>
           )}
         </div>
       </div>
     </div>
+  );
+}
+
+/** The server's codes for what is open (`report/manifest.py`), each with its line. */
+const OPEN_WORDS: Record<NonNullable<Check["processing"]>["open"][number]["code"], Parameters<typeof w>[0]> = {
+  processing_incomplete: "check.open.processing_incomplete",
+  failed_page_unchecked: "check.open.failed_page_unchecked",
+  failed_page_cited: "check.open.failed_page_cited",
+  open_conflict: "check.open.open_conflict",
+  open_duplicate: "check.open.open_duplicate",
+  open_incomplete: "check.open.open_incomplete",
+  late_facts_unacknowledged: "check.open.late_facts_unacknowledged",
+  region_undecided: "check.open.region_undecided",
+};
+
+const PAGES_SHOWN = 50;
+
+/** What the page manifest says still stops a signature (ADR 0050), each page a way to it. */
+function StillOpen({ caseId, items }: { caseId: string; items: NonNullable<Check["processing"]>["open"] }) {
+  const locale = useLocale();
+  return (
+    <section aria-labelledby="open-title">
+      <h2 id="open-title" className="rp-card__title">{w("check.open_title")}</h2>
+      <ul className="rp-fixes" aria-labelledby="open-title">
+        {items.map((item) => (
+          <li key={item.code}>
+            <Callout title={<span>{w(OPEN_WORDS[item.code])}</span>} icon={<AlertIcon />}>
+              {item.pages.length > PAGES_SHOWN && <p>{w("check.open.first", { shown: PAGES_SHOWN, total: item.pages.length.toLocaleString(locale) })}</p>}
+              <div className="rp-pages">
+                {item.pages.slice(0, PAGES_SHOWN).map((page) => (
+                  <Link key={page} className="av-text-link rp-pages__link" to={fixPath({ screen: "S09", item: String(page) }, caseId)!}>{w("check.page", { page })}</Link>
+                ))}
+              </div>
+            </Callout>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -309,13 +391,13 @@ function Titled({ lead, name }: { lead: string; name: string }) {
   );
 }
 
-/** The pages of the entries to read in full that are still to read, folded: the server links to at most the first fifty. */
+/** The pages the named expert still has to read, folded: the server links to at most the first fifty. */
 function PagesToRead({ caseId, result }: { caseId: string; result: Result }) {
   const locale = useLocale();
   const total = result.count.toLocaleString(locale);
   return (
     <details className="rp-fold">
-      <summary>{w("check.pages_see", { total })}</summary>
+      <summary>{w("check.obligation_pages", { total, count: result.count })}</summary>
       <div className="av-stack">
         {result.count > result.fixes.length && <p>{w("check.pages_first", { shown: result.fixes.length, total })}</p>}
         <ul className="rp-pages" aria-label={w("check.pages_label")}>
@@ -332,7 +414,8 @@ function Failed({ caseId, result, size, declarations, lead = w("check.failed_tit
   const nameOf = useResultName();
   const locale = useLocale();
   const fix = result.fixes[0] ?? result.fix;
-  const pages = result.key === "core_read_in_full" && result.count > 1;
+  // with a code, its one place is not a page: the sort to wait for, or the issues to confirm again
+  const pages = result.key === "obligations_read" && !result.code;
   // The server counts the places to go, and one page can be two of them (read it, type it in). The reading screen
   // counts pages, so this card does too (FR-05).
   const left = result.unit === "page" && result.total != null && result.checked != null ? Math.max(0, result.total - result.checked) : 0;

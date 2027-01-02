@@ -59,8 +59,11 @@ def obs_chart(day: date, seed: int):
             hand_text(img, (x0 + 160 + j * cw + 30, y0 + i * rh + 34), val, rng, size=28, messy=0.45, hand=hand, ink=ink)
     pi = PageInfo(f"wv-obs-{day.isoformat()}", 1, "hospital_notes")
     pi.printed_dates.append(day.isoformat())
-    pi.facts.append(Fact("examination", f"NEWS2 {vals_by_time[3][8]}", f"NEWS2 {vals_by_time[3][8]}", day.isoformat(),
-                         {"chart": "observations", "handwritten": True}))
+    for i, name in enumerate(rows[:-1]):                    # every reading; the last row is initials
+        line = [v[i] for v in vals_by_time]
+        for j, value in enumerate(line):                    # quoted along its row, as far as the reading itself
+            pi.facts.append(Fact("examination", value, " ".join([name, *line[:j + 1]]), day.isoformat(),
+                                 {"finding": name, "time": times[j], "chart": "observations", "handwritten": True}))
     return img, pi
 
 
@@ -418,6 +421,10 @@ def antenatal_card(year_birth: date, seed: int):
             x += cw
         pi.printed_dates.append(when.isoformat())
         pi.facts.append(Fact("examination", f"BP {bp}", bp, when.isoformat(), {"gestation_weeks": wk, "handwritten": True}))
+        for i in range(3, 7):                               # urine, fundus, presentation, fetal heart
+            if row[i] != "-":
+                pi.facts.append(Fact("examination", row[i], " ".join(row[:i + 1]), when.isoformat(),
+                                     {"finding": cols[i][0], "gestation_weeks": wk, "handwritten": True}))
     return img, pi
 
 

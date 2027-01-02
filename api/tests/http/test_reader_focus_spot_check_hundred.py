@@ -25,7 +25,7 @@ from app.core.contracts import focus
 from app.core.db import Database
 from app.features.reader import focus_spot_check, focus_words
 from app.features.setup import focus as setup_focus
-from tests.http.test_reader_focus_spot_check_routes import app  # noqa: F401
+from tests.http.test_reader_focus_spot_check_routes import app, read_page  # noqa: F401
 from tests.repository.test_pipeline_record_entries import add_entry
 from tests.support.db import scope_for
 from tests.support.focus import add_focus_version
@@ -132,10 +132,7 @@ def shrink_to(admin: psycopg.Connection, w: dict[str, Any], left: int) -> None:
 
 async def answer_all(client: Any, admin: psycopg.Connection, w: dict[str, Any], ids: list[str]) -> dict[str, Any]:
     for page in w["pages"]:
-        admin.execute(
-            "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds) values (%s, %s, %s, 20)",
-            (w["case"], page, w["expert"]),
-        )
+        read_page(admin, w["case"], page, w["expert"])
     last: dict[str, Any] = {}
     for n, entry in enumerate(ids):
         given = "relevant" if n == 0 else "not_relevant"
@@ -249,11 +246,9 @@ async def test_the_sample_comes_in_pages_and_the_counts_are_for_all_of_it(
         seen += [e["id"] for e in part["entries"]]
         cursor = part["next_cursor"]
     assert seen == [e["id"] for e in whole["entries"]]  # nothing twice, nothing left out
-    admin.execute(
-        "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds)"
-        " select %s, page_id, %s, 20 from app.record_entries where id = %s",
-        (big["case"], big["expert"], seen[0]),
-    )
+    first = admin.execute("select page_id from app.record_entries where id = %s", (seen[0],)).fetchone()
+    assert first is not None
+    read_page(admin, big["case"], first[0], big["expert"])
     one = await client.put(url(big, f"/answers/{seen[0]}"), params={"limit": 1}, json={"answer": "not_relevant"})
     assert [e["id"] for e in one.json()["entries"]] == [seen[0]]
     assert one.json()["answered"] is False and one.json()["answered_count"] == 1

@@ -13,6 +13,7 @@ Runs under the launch and the fixture packs.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -162,6 +163,79 @@ async def test_a_page_is_replaced_once_and_a_copy_replaces_one_page(
     assert (await (await client_for(viewer)).post(replace_path(h, page(h, 1)["id"]), json=body)).status_code == 403
     helped = await (await client_for(assistant)).post(replace_path(h, page(h, 1)["id"]), json=body)
     assert helped.status_code == 200, helped.status_code
+
+
+async def test_a_page_is_not_replaced_by_itself_or_in_a_loop(h: Harness) -> None:
+    first = page(h, 1)
+    own = {"document_id": str(first["document_id"])}
+    itself = await h.client.post(replace_path(h, first["id"]), json=own)
+    assert itself.status_code == 409, "a page replaced itself"
+
+    document_id = await h.upload(text_pdf(CLEARER), append=True)
+    await h.drain()
+    ok = await h.client.post(replace_path(h, first["id"]), json={"document_id": str(document_id)})
+    assert ok.status_code == 200, ok.status_code
+    newer = page(h, len(BUNDLE) + 1)
+    loop = await h.client.post(replace_path(h, newer["id"]), json=own)
+    assert loop.status_code == 409, "two pages replaced each other"
+    assert page(h, len(BUNDLE) + 1)["superseded_by_page_id"] is None
+    assert audited(h, "page.replaced") == 1
+
+
+async def ask(h: Harness, page_id: uuid.UUID, document_id: uuid.UUID) -> int:
+    return (await h.client.post(replace_path(h, page_id), json={"document_id": str(document_id)})).status_code
+
+
+def loops(h: Harness) -> bool:
+    pointers = {p["id"]: p["superseded_by_page_id"] for p in h.pages()}
+    for start in pointers:
+        seen, at = set(), start
+        while at is not None:
+            if at in seen:
+                return True
+            seen.add(at)
+            at = pointers[at]
+    return False
+
+
+async def test_a_replacement_still_waiting_to_be_linked_cannot_be_closed_into_a_loop(h: Harness) -> None:
+    first = page(h, 1)
+    document_id = await h.upload(text_pdf(CLEARER), append=True)
+    await h.drain()
+    h.admin.execute(  # asked while the copy was still being cut into pages, and not linked yet
+        "insert into app.page_replacements (case_id, bundle_id, page_id, document_id, requested_by)"
+        " select %s, bundle_id, %s, %s, %s from app.cases where id = %s",
+        (h.case_id, first["id"], document_id, h.expert, h.case_id),
+    )
+
+    assert await ask(h, page(h, len(BUNDLE) + 1)["id"], first["document_id"]) == 409
+    assert not loops(h)
+
+
+async def test_two_requests_at_once_cannot_make_a_loop(h: Harness) -> None:
+    first = page(h, 1)
+    document_id = await h.upload(text_pdf(CLEARER), append=True)
+    await h.drain()
+
+    found = await asyncio.gather(
+        ask(h, first["id"], document_id), ask(h, page(h, len(BUNDLE) + 1)["id"], first["document_id"])
+    )
+
+    assert sorted(found) == [200, 409]
+    assert not loops(h)
+
+
+async def test_a_half_is_not_replaced_by_the_scan_it_was_cut_from_or_by_the_other_half(h: Harness) -> None:
+    original = page(h, 1)
+    halves = await h.upload(text_pdf(BUNDLE), append=True)
+    await h.drain()
+    h.admin.execute("update app.documents set split_of_page_id = %s where id = %s", (original["id"], halves))
+    one, other = page(h, len(BUNDLE) + 1), page(h, len(BUNDLE) + 2)
+
+    assert await ask(h, one["id"], original["document_id"]) == 409, "a half was replaced by the scan it came from"
+    assert await ask(h, other["id"], original["document_id"]) == 409
+    assert await ask(h, other["id"], halves) == 409, "a half was replaced by the other half"
+    assert audited(h, "page.replaced") == 0
 
 
 async def test_replacements_are_kept_per_case_for_people_who_replace_pages(h: Harness, seed: Seed) -> None:

@@ -28,7 +28,7 @@ export function pageLink(
 export const orderLink = (caseId: string, group?: ListKey) => `/cases/${caseId}/read/reading-order${group ? `?group=${group}` : ""}`;
 
 /** The address of one part of the check. */
-export const checkLink = (caseId: string, from: number) => `${orderLink(caseId, "none")}${from > 0 ? `&from=${from}` : ""}`;
+export const checkLink = (caseId: string, from: number) => `${orderLink(caseId, "check")}${from > 0 ? `&from=${from}` : ""}`;
 
 /** Sent with a link from the check to an entry's page, so the page can lead back to that part of the check. */
 export const fromCheck = (from: number) => ({ check: from });

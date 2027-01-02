@@ -13,7 +13,7 @@ A person's rights on a case are the **union** of their case role and the adminis
 
 The launch pack (`clin-neg-breach`) gives both duties below to the named expert only, matching the matrix as written. A pack may add other case roles to either list; the named expert can never be removed from either (pack lint rejects a pack that tries).
 
-- **Blind read** (`blind_read_duties`, default `[named_expert]`): a case role in this list gets a 423 on a page's facts until they have read that page (`reading.py`'s `PageReadGate`); a role not in the list sees facts without reading first. Enforced by the server, never the frontend (rule 3).
+- **Blind read** (`blind_read_duties`, default `[named_expert]`): a case role in this list gets a 423 on a page's facts until they have read the picture its present words came from (`reading.py`'s `PageReadGate`, `app.current_read_page_ids`; a read from before versions counts while the page still has its backfilled picture); a role not in the list sees facts without reading first. Enforced by the server, never the frontend (rule 3).
 - **Verification duty** (`verification_duties`, default `[named_expert]`): a case role in this list may check a fact (`fact.verify`, row above). Stored per case as `cases.verification_duty_roles`, set from the pack at case creation; the `facts_guard` trigger enforces it dynamically, independently of the static `fact.verify` cell in the matrix above — a pack adding a role to `verification_duties` must also widen that cell.
 - `page_reads.counts_for_citing` is unaffected by either list: only the named expert's own reads make a fact citable, even when a co-expert also carries blind-read duty.
 
@@ -88,6 +88,10 @@ The expert's choice to use focused review (decision 0039, amended): the case's o
 | `focus.spot_check` (see the sample and mark an item relevant or not relevant) | Named expert only | A "relevant" mark that adds a word is also `question.confirm`, and makes a new focus version. |
 
 Reading an entry (`POST /cases/{case_id}/entries/{entry_id}/read`) is `page.read` and records each page of its span as read for the person, so a co-expert's or assistant's read counts for citing only where it does today (`counts_for_citing`, only the named expert's own reads).
+
+Page states (`GET /cases/{case_id}/page-states`) are `case.view_content`; the failure reason is not sent. A page's unresolved regions (`GET /cases/{case_id}/pages/{n}/regions`) use `page.read` behind the blind-read gate, exactly as its facts do. Only the worker moves a page's state and writes regions and stage results; the database refuses the API role.
+
+The reader's page reviews (ADR 0050, migration 0244; flag `PIPELINE_PROGRESSIVE_READY`, 404 while off). `GET /cases/{case_id}/reading-state` and `GET /cases/{case_id}/pages/{n}/review` are `case.view_content`; the review also needs your own read of the page (423). Acknowledging new facts (`POST .../pages/{n}/late-facts/acknowledge`), settling a fact (`POST .../facts/{fact_id}/resolve`) and settling a part of a page (`POST .../pages/{n}/regions/{region_id}/disposition`) are `fact.verify`, the same rule as checking a fact. Recording that you looked at the page picture yourself (`POST .../pages/{n}/own-eyes`) is `page.read`; the answer says whether it was the named expert's. Each answers 423 until the person has read the page, whatever their role.
 
 ## Checks the database repeats (rule 9, ADR 0013)
 

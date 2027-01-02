@@ -414,6 +414,11 @@ async def test_pv15_a_page_whose_reading_failed_and_has_no_typing_fails_all_page
     assert {"screen": "S10", "item": "3"} in problems["all_pages_read"]["fixes"]
 
 
+def reconciled_again(admin: psycopg.Connection, w: World) -> None:
+    """The pipeline reconciles a case again after a run: until it has, the case is still being checked."""
+    admin.execute("update app.case_review_ledgers set reconciled_at = now() where case_id = %s", (w.case,))
+
+
 async def test_pv15_bundle_processing_that_is_not_finished_fails_all_pages_read(
     client_for: ClientFor,
     worker_db: Database,
@@ -431,6 +436,7 @@ async def test_pv15_bundle_processing_that_is_not_finished_fails_all_pages_read(
     assert {"screen": "S07", "item": "processing"} in problems["all_pages_read"]["fixes"]
 
     finished(admin, str(job))
+    reconciled_again(admin, world)
     assert failed(await check_now(client_for, worker_db, admin, world)) == {}
 
 
@@ -448,6 +454,7 @@ async def test_pv15_a_processing_job_that_failed_for_good_does_not_block_when_ev
     job = seed.job(world.case, kind="process_pages")
     admin.execute("update app.jobs set status = 'running' where id = %s", (job,))
     admin.execute("update app.jobs set status = 'failed', finished_at = now() where id = %s", (job,))
+    reconciled_again(admin, world)  # housekeeping reconciles after a failed run (0182)
     assert failed(await check_now(client_for, worker_db, admin, world)) == {}, "failed is final: no way forward"
 
 
@@ -470,6 +477,7 @@ async def test_pv15_a_processing_job_that_failed_still_blocks_through_a_page_who
     job = seed.job(world.case, kind="process_pages")
     admin.execute("update app.jobs set status = 'running' where id = %s", (job,))
     admin.execute("update app.jobs set status = 'failed', finished_at = now() where id = %s", (job,))
+    reconciled_again(admin, world)
     problems = failed(await check_now(client_for, worker_db, admin, world))
     assert set(problems) == {"all_pages_read"}
     fixes = problems["all_pages_read"]["fixes"]

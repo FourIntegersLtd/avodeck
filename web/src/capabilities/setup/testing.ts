@@ -127,6 +127,9 @@ export function focusTerm(over: Partial<Schemas["IssueTermOut"]> = {}): Schemas[
     status: "suggested",
     topic_key: "t1",
     ticked: true,
+    strength: "moderate",
+    auto: false,
+    enabled_by_expert: true,
     version: 1,
     ...over,
   };

@@ -9,8 +9,10 @@ Sentry are scrubbed the same way (tested with a capturing transport, no real DSN
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -126,3 +128,37 @@ async def test_error_reports_carry_neither_the_identifier_nor_the_name(
     assert b"RuntimeError" in sent, "the failure reached the error report"
     for secret in SECRETS:
         assert secret.encode() not in sent
+
+
+# Column names whose values are patient-class data (ninth review 1.5): no log call may name them.
+NEVER_LOGGED = ("words_fingerprint", "picture_sha256", "fingerprint")
+_LOG_CALL = re.compile(r"\b(?:log|logger|logging)\w*\.(?:debug|info|warning|error|exception|critical|log)\(")
+
+
+def _log_calls(source: str) -> Iterator[str]:
+    """The text of each logging call, up to its closing bracket."""
+    for found in _LOG_CALL.finditer(source):
+        depth, end = 1, found.end()
+        while depth and end < len(source):
+            depth += {"(": 1, ")": -1}.get(source[end], 0)
+            end += 1
+        yield source[found.end() : end]
+
+
+def test_no_log_call_names_a_fingerprint_or_picture_hash() -> None:
+    app_dir = Path(__file__).resolve().parents[2] / "app"
+    assert any(app_dir.rglob("words_fingerprint.py"))
+    wrong = [
+        str(path.relative_to(app_dir))
+        for path in app_dir.rglob("*.py")
+        for call in _log_calls(path.read_text())
+        if any(name in call for name in NEVER_LOGGED)
+    ]
+    assert wrong == []
+
+
+def test_the_review_contracts_are_among_the_modules_scanned_and_log_nothing_of_a_page() -> None:
+    """Ninth review 7.4 (w): the shared reading and obligation contracts hold ids and keys, and no log call."""
+    contracts = Path(__file__).resolve().parents[2] / "app/core/contracts"
+    for name in ("reading.py", "review_obligations.py"):
+        assert list(_log_calls((contracts / name).read_text())) == []

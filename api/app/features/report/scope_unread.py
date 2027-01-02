@@ -5,7 +5,7 @@ Two counts, each the one a screen shows, so the report never gives a smaller fig
 - pages with no facts listed, told apart as not read properly and nothing to list (the bundle screen, slice A's
   `no_fact_pages`). No shared contract gives them, so `pages_with_no_facts` asks the same question of the tables;
   `test_report_unreadable_counts.py` holds the two to the same answer, page by page.
-- entries in the group "Could not be read reliably" (the reading order), from the focus contract.
+- entries the sort could not read reliably, from the focus contract.
 
 Neither is about what the expert read: the pages the computer could not read, that nobody typed in and the expert has
 not read, are counted in `assemble.review_scope`.
