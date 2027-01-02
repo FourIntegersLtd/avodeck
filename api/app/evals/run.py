@@ -138,7 +138,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     parser.add_argument("--threshold", type=_threshold, default=0.95, help="lowest extraction precision allowed")
     parser.add_argument(
         "--task",
-        choices=["extraction", "links", "extraction-live", "extraction-recorded", "lanes-live"],
+        choices=["extraction", "links", "extraction-live", "extraction-recorded", "lanes-live", "focus-benchmark"],
         default="extraction",
     )
     live = parser.add_argument_group("extraction-live (paid)")
@@ -162,6 +162,9 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     rec.add_argument("--recall-threshold", type=_threshold, default=0.90, help="lowest fact recall allowed")
     rec.add_argument("--gate-kinds", default="", help="comma-separated kinds gated on recall (default: every kind)")
     rec.add_argument("--action-kinds", default="", help="comma-separated kinds that count as clinical actions (pack)")
+    from app.evals import focus_benchmark
+
+    focus_benchmark.add_arguments(parser.add_argument_group("focus-benchmark (paid)"))
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("FIRST", "SECOND"), help="compare two results")
     args = parser.parse_args(argv)
     if args.compare:
@@ -178,6 +181,8 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         from app.evals import lanes_live
 
         return lanes_live.command(args, env)
+    if args.task == "focus-benchmark":
+        return focus_benchmark.command(args, env)
     if args.task == "links":
         return _links(env)
     try:
