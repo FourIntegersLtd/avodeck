@@ -111,6 +111,8 @@ class DatabaseSettings:
     acquire_timeout_seconds: float = DEFAULT_API_ACQUIRE_TIMEOUT_SECONDS
     max_waiting: int = DEFAULT_API_MAX_WAITING
     statement_timeout_ms: int = DEFAULT_API_STATEMENT_TIMEOUT_MS
+    api_pool_min: int | None = None  # None: the pool keeps its own minimum
+    api_max_idle_seconds: float | None = None  # None: the pool's own idle time (10 minutes)
 
 
 TRANSACTION_MODE_PORT = "6543"  # Supabase's pooler in transaction mode: it cannot LISTEN
@@ -140,9 +142,16 @@ def database_settings(env: Mapping[str, str] | None = None) -> DatabaseSettings:
     if not url:
         raise ConfigError("DATABASE_URL is not set")
     direct = source.get("DATABASE_URL_DIRECT", "").strip() or None
+    pool_min = max_idle = None
+    if source.get("API_DB_POOL_MIN_SIZE", "").strip():
+        pool_min = env_int(source, "API_DB_POOL_MIN_SIZE", 0, minimum=0)
+    if source.get("API_DB_MAX_IDLE_SECONDS", "").strip():
+        max_idle = env_float(source, "API_DB_MAX_IDLE_SECONDS", 60, minimum=1)
     return DatabaseSettings(
         url=url,
         url_direct=direct,
+        api_pool_min=pool_min,
+        api_max_idle_seconds=max_idle,
         worker_pool_max=env_int(source, "WORKER_DB_POOL_MAX", DEFAULT_WORKER_POOL_MAX, minimum=1),
         queue_pool_max=env_int(source, "WORKER_QUEUE_POOL_MAX", DEFAULT_QUEUE_POOL_MAX, minimum=1),
         api_pool_max=env_int(source, "API_DB_POOL_MAX", DEFAULT_API_POOL_MAX, minimum=1),
@@ -1043,3 +1052,32 @@ def clamd_settings(env: Mapping[str, str] | None = None) -> ClamdSettings:
     if not 0 <= wake_s < float("inf"):
         raise ConfigError("CLAMD_WAKE_S must be zero or more seconds")
     return ClamdSettings(host=host, port=port, timeout_s=timeout_s, wake_s=wake_s)
+
+
+# --- sleeping when idle (Railway Serverless) -------------------------------------------------------------------------
+
+WORKER_WAKE_PORT = 8080
+MIN_WORKER_IDLE_S = 120  # well over the minute in which the API does not repeat a wake call (app/core/wake.py)
+
+
+def worker_idle_seconds(env: Mapping[str, str] | None = None) -> int | None:
+    """WORKER_IDLE_SECONDS: after this long with nothing to do a worker closes its database connections until a
+    request wakes it. Unset (None): the worker never goes quiet."""
+    source = os.environ if env is None else env
+    if not source.get("WORKER_IDLE_SECONDS", "").strip():
+        return None
+    return env_int(source, "WORKER_IDLE_SECONDS", MIN_WORKER_IDLE_S, minimum=MIN_WORKER_IDLE_S)
+
+
+def worker_port(env: Mapping[str, str] | None = None) -> int:
+    """PORT: where a sleeping worker listens for its wake call."""
+    return env_int(os.environ if env is None else env, "PORT", WORKER_WAKE_PORT, minimum=1)
+
+
+def worker_wake_urls(env: Mapping[str, str] | None = None) -> tuple[str, ...]:
+    """WORKER_WAKE_URLS: comma-separated private URLs of the workers to wake. Unset: nothing is called."""
+    source = os.environ if env is None else env
+    urls = tuple(u.strip() for u in source.get("WORKER_WAKE_URLS", "").split(",") if u.strip())
+    if not all(u.startswith(("http://", "https://")) for u in urls):
+        raise ConfigError("WORKER_WAKE_URLS must be http(s) URLs separated by commas")
+    return urls

@@ -20,9 +20,35 @@ The table above is the scale-up layout. The `railway/*.json` files hold it, but 
 
 - One worker for both queues: on `worker` set `WORKER_QUEUES=interactive,bulk` and `WORKER_CONCURRENCY=4`; `PIPELINE_BATCH_WINDOW`, if set, at most 3. Remove the `worker-interactive` service. Interactive jobs still go first (priority 10 against 0), but a rerun or export may wait for a free slot while a large bundle runs.
 - On `api` and `worker`: `SANDBOX_POOL_SIZE=1`, `SANDBOX_LAZY=1` (no parser child starts until a parse needs one) and `SANDBOX_IDLE_SECONDS=600` (every parser child ends after 10 minutes with no parse). The first parse after a quiet spell waits for a child to start and import the parsing modules (about 2 s, see `app/core/sandbox.py`). Check what an idle child holds with `railway ssh` and `ps -eo rss,args --sort=-rss` before and after.
-- Optionally turn on Serverless for `api`; its database listener may keep it awake, which costs nothing.
+- Sleep when idle (below): with no users, every service except `cron` can sleep.
 
 Back to the scale-up layout: unset the three `SANDBOX_*` variables and `WORKER_QUEUES` (or set them as in the table), and recreate `worker-interactive` as in the rollout below.
+
+## Sleep when idle (Railway Serverless)
+
+Railway puts a Serverless service to sleep after about 10 minutes with no **outbound** traffic, and wakes it on the next inbound request, public or private (`<service>.railway.internal:<port>`). A woken service starts afresh. So a visitor wakes the `api`, and the `api` wakes the workers.
+
+- **Workers** (`app/worker/idle.py`): with `WORKER_IDLE_SECONDS` set, a worker listens on `PORT` (default 8080, IPv4 and IPv6). After that long with nothing to do it closes its database pools and sends nothing, but keeps listening; any request wakes it. "Nothing to do" counts running jobs, queued jobs, retries scheduled for later, paused jobs that resume by themselves and deferred work not yet delivered (function `app.worker_has_outstanding_work`, migration 0095). If that check fails, the worker stays awake. Unset, a worker behaves as before and opens no port. At least 120.
+- **API and cron** (`app/core/wake.py`): with `WORKER_WAKE_URLS` set, the API wakes the workers when it starts and after any POST, PUT, PATCH or DELETE (at most once a minute, in the background, with retries); the daily `cron` run wakes them when it finishes. The request carries nothing.
+- **Open browser tabs**: a hidden tab, or one with no input for 5 minutes, sends no time heartbeat and closes its progress stream unless a job is still running.
+
+| Service | Serverless | Variables |
+|---|---|---|
+| `api` | on | `WORKER_WAKE_URLS=http://worker.railway.internal:8080,http://worker-interactive.railway.internal:8080`; `API_DB_POOL_MIN_SIZE=0`; `API_DB_MAX_IDLE_SECONDS=60`; `DATABASE_URL_LISTEN` **unset** |
+| `worker` | on | `WORKER_IDLE_SECONDS=300`, `PORT=8080` |
+| `worker-interactive` | on | `WORKER_IDLE_SECONDS=300`, `PORT=8080` |
+| `clamav` | on | none (a scan waits for it to wake) |
+| `cron` | off (runs, then exits) | the same `WORKER_WAKE_URLS` as `api` |
+
+In demo mode there is no `worker-interactive`: `WORKER_WAKE_URLS=http://worker.railway.internal:8080`. Use each service's own private domain (Settings > Networking) if it is named differently. The workers need no public domain and no health check path.
+
+Order: apply migration 0095 to the database, deploy the code, set the variables, then turn Serverless on.
+
+The `api` keeps 4 database connections open in each process by default, and the pooler pings each one every minute; answering counts as outbound traffic, so it never sleeps. With `API_DB_POOL_MIN_SIZE=0` and `API_DB_MAX_IDLE_SECONDS=60` an idle process closes one connection a minute until none are left (at most about 9 minutes with `API_DB_POOL_MAX=8`), then Railway's 10 quiet minutes start. With a minimum of 0 any request may have to open a connection, so every wait for one is at least 10 seconds, whatever `API_DB_ACQUIRE_TIMEOUT_SECONDS` says; a pool that keeps connections still fails fast. Unset, the pool is as before.
+
+`DATABASE_URL_LISTEN` stays unset because its connection is pinged and so keeps the `api` awake; screens fall back to looking on a timer. To turn it back on, copy `DATABASE_URL` (session pooler, port 5432) into it.
+
+Check: leave the site alone for 20 minutes; the worker logs `nothing to do: closing database connections until woken` and Railway shows the services asleep. Open the site: the first load waits a few seconds, and the worker logs `woken: resuming`.
 
 ## Job queues (scalability PR 7)
 
@@ -72,7 +98,7 @@ Copy every name from `api/.env.example` into both services (Railway "shared vari
 - `DATABASE_URL` and `DATABASE_URL_DIRECT`: the Supabase **session pooler**, not the direct host (IPv6 only):
   `postgresql://<role>.<project-ref>:<password>@aws-0-eu-west-2.pooler.supabase.com:5432/postgres?sslmode=require`
   with `app_api` for `DATABASE_URL` and `app_worker` for `DATABASE_URL_DIRECT`.
-- `DATABASE_URL_LISTEN` (API only, optional): `app_api` on the same Supabase **session pooler** URL as `DATABASE_URL` (port 5432) or a direct URL, **never transaction mode (port 6543)**, which cannot `LISTEN` (a 6543 URL stops the API at start-up with a clear error). With it set, each API process keeps one extra dedicated connection that Postgres notifies when a job on a case changes (migration 0062; the notification carries only the case id), so open screens update at once, a case key destroyed in another process is forgotten at once (migration 0066; without a listener a cached key is re-checked every 30 seconds) and the API stops looking at the database once a second per open screen. Count that one connection in the pool budget (API pool + 1 per API process) against the pooler's pool size. Unset, or if the connection drops, streams fall back to looking on a timer, so nothing breaks. `SSE_SAFETY_POLL_SECONDS` (default 30) is how often a pushed stream still looks on its own; every stream re-checks the person's access to the case at least every 60 seconds.
+- `DATABASE_URL_LISTEN` (API only, optional; leave unset where the `api` should sleep, see "Sleep when idle"): `app_api` on the same Supabase **session pooler** URL as `DATABASE_URL` (port 5432) or a direct URL, **never transaction mode (port 6543)**, which cannot `LISTEN` (a 6543 URL stops the API at start-up with a clear error). With it set, each API process keeps one extra dedicated connection that Postgres notifies when a job on a case changes (migration 0062; the notification carries only the case id), so open screens update at once, a case key destroyed in another process is forgotten at once (migration 0066; without a listener a cached key is re-checked every 30 seconds) and the API stops looking at the database once a second per open screen. Count that one connection in the pool budget (API pool + 1 per API process) against the pooler's pool size. Unset, or if the connection drops, streams fall back to looking on a timer, so nothing breaks. `SSE_SAFETY_POLL_SECONDS` (default 30) is how often a pushed stream still looks on its own; every stream re-checks the person's access to the case at least every 60 seconds.
 - `READER_SEARCH_CACHE_CASES` (default 8), `READER_SEARCH_CACHE_TTL_SECONDS` (default 600) and `READER_SEARCH_CACHE_MAX_WORDS` (default 3000000), API only: the bundle search keeps each case's opened words in API memory (about 100 MB per million words, so the default holds about 300 MB at most), per process. Lower the word cap if API memory gets tight; the words are patient text and never leave the process or reach a log.
 - `WORKER_DB_POOL_MAX` (default 10) and `WORKER_QUEUE_POOL_MAX` (default 4): the worker's two connection pools. The session
   pooler lets only its **pool size** of clients in at once per role (Supabase default 15, set under Database > Connection

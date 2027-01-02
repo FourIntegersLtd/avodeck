@@ -10,9 +10,11 @@ direct connection (`DATABASE_URL_DIRECT`), never through the pooler and never as
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
-from collections.abc import Awaitable, Callable, Mapping
+import signal
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from typing import Protocol
 
 from psycopg_pool import PoolTimeout
@@ -33,6 +35,8 @@ from app.core.config import (
     job_time_limits,
     pipeline_batch_settings,
     queue_retention_days,
+    worker_idle_seconds,
+    worker_port,
     worker_sandbox_settings,
 )
 from app.core.crypto import key_provider_from_env
@@ -44,6 +48,7 @@ from app.core.jobs import BULK_QUEUE, DEFAULT_SHUTDOWN_GRACE_SECONDS, INTERACTIV
 from app.core.notify import CaseNotifier
 from app.core.packs import default_library
 from app.core.scan import scanner_from_env
+from app.worker.idle import Awake, WakeListener, sleep_when_idle
 
 logger = logging.getLogger("app.worker")
 
@@ -160,26 +165,28 @@ async def open_database_with_retry(
 SANDBOX_PREWARM = ("app.features.pipeline.parsing",)
 
 
-async def run(env: Mapping[str, str] | None = None, *, features: str = DEFAULT_PACKAGE) -> None:
+@contextlib.asynccontextmanager
+async def opened(env: Mapping[str, str] | None, features: str) -> AsyncIterator[tuple[JobWorker, int]]:
+    """A worker with everything open, and its concurrency; leaving closes every connection and child process."""
     worker = build_worker(env, features=features)
     source = os.environ if env is None else env
     scanner_from_env(source)  # no scanner configured ends the process now, not at the first scan job
     check_cell_key(source)  # no cell key ends it now, not at the first deferred mail
     sweep_scratch()  # plaintext a crashed run left in the scratch directory (DP-06)
-    await sandbox.start(
-        worker_sandbox_settings(source), prewarm=SANDBOX_PREWARM
-    )  # parser children start now with the parsing modules imported (DP-09)
-    concurrency = env_int(source, "WORKER_CONCURRENCY", 4, minimum=1)
-    check_pipeline_window(source, concurrency=concurrency)
-    await open_database_with_retry(worker.database)
-    # One LISTEN connection (on the direct URL) so a case key destroyed in another process leaves this
-    # process's key cache at once, not after 5 minutes (PR 15); without it the cache is checked every 30 seconds.
-    # Without the URL no listener is started and the 30 second check bounds the cache, so the worker still runs.
-    listen_url = source.get("DATABASE_URL_DIRECT", "").strip()
-    key_listener = CaseNotifier(listen_url) if listen_url else None
-    if key_listener is not None:
-        await key_listener.start()
-    try:
+    key_listener: CaseNotifier | None = None
+    try:  # from here a stop (cancellation) closes whatever has been opened, also while the database is awaited
+        # Parser children start now with the parsing modules imported (DP-09).
+        await sandbox.start(worker_sandbox_settings(source), prewarm=SANDBOX_PREWARM)
+        concurrency = env_int(source, "WORKER_CONCURRENCY", 4, minimum=1)
+        check_pipeline_window(source, concurrency=concurrency)
+        await open_database_with_retry(worker.database)
+        # One LISTEN connection (on the direct URL) so a case key destroyed in another process leaves this
+        # process's key cache at once, not after 5 minutes (PR 15); without it the cache is checked every 30 seconds.
+        # Without the URL no listener is started and the 30 second check bounds the cache, so the worker still runs.
+        listen_url = source.get("DATABASE_URL_DIRECT", "").strip()
+        key_listener = CaseNotifier(listen_url) if listen_url else None
+        if key_listener is not None:
+            await key_listener.start()
         await start_features(features, worker, hook=WORKER_HOOK)  # each slice's `on_worker_start(worker)`
         async with worker:
             sampling = [
@@ -187,7 +194,7 @@ async def run(env: Mapping[str, str] | None = None, *, features: str = DEFAULT_P
                 asyncio.create_task(metrics.log_snapshots(worker.database)),
             ]
             try:
-                await worker.run(concurrency=concurrency, install_signal_handlers=True)
+                yield worker, concurrency
             finally:
                 for task in sampling:
                     task.cancel()
@@ -196,6 +203,46 @@ async def run(env: Mapping[str, str] | None = None, *, features: str = DEFAULT_P
         if key_listener is not None:
             await key_listener.stop()
         await worker.database.close()
+
+
+async def run_sleeping(env: Mapping[str, str] | None, features: str, *, idle_seconds: int, port: int) -> None:
+    """Work as `run` does, but close everything after `idle_seconds` with nothing to do and listen on `port` for
+    the call that starts it again (app/worker/idle.py)."""
+    wake, stop = asyncio.Event(), asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for number in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(number, stop.set)
+
+    @contextlib.asynccontextmanager
+    async def session() -> AsyncIterator[Awake]:
+        async with opened(env, features) as (worker, concurrency):
+            # The signals are ours (above): stopping cancels the run, which lets running jobs finish as before.
+            running = asyncio.ensure_future(worker.run(concurrency=concurrency))
+            try:
+                yield Awake(running=running, has_work=worker.has_outstanding_work)
+            finally:
+                running.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await running
+
+    listener = WakeListener(port, wake)
+    await listener.start()  # first: the call that woke a sleeping service is waiting for this port
+    try:
+        await sleep_when_idle(
+            session, wake=wake, stop=stop, idle_seconds=idle_seconds, check_seconds=min(15.0, idle_seconds / 4)
+        )
+    finally:
+        await listener.stop()
+
+
+async def run(env: Mapping[str, str] | None = None, *, features: str = DEFAULT_PACKAGE) -> None:
+    source = os.environ if env is None else env
+    idle_seconds = worker_idle_seconds(source)
+    if idle_seconds is not None:
+        await run_sleeping(env, features, idle_seconds=idle_seconds, port=worker_port(source))
+        return
+    async with opened(env, features) as (worker, concurrency):
+        await worker.run(concurrency=concurrency, install_signal_handlers=True)
 
 
 def main() -> None:

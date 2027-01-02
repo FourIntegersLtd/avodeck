@@ -22,6 +22,7 @@ from app.core.config import (
     local_mfa_skip,
     rate_settings,
     sse_settings,
+    worker_wake_urls,
 )
 from app.core.contracts.reading import PageReadLog
 from app.core.contracts.today import NeedsYouRegistry
@@ -57,6 +58,7 @@ from app.core.routes.uploads import uploads_router
 from app.core.scan import ScannerWake, scanner_from_env
 from app.core.speech import SpeechClient
 from app.core.storage import CaseFileStorage, storage_settings
+from app.core.wake import WakeWorkersMiddleware, WorkerWaker
 from app.features.pipeline import pipeline_router
 from app.features.reader.focus_words import register_add_focus_word
 from app.features.reader.log import ReaderPageReadLog
@@ -83,7 +85,9 @@ def api_database(settings: DatabaseSettings) -> Database:
     rather than queueing. The worker's has no such limits."""
     return Database(
         settings.url,
+        min_size=None if settings.api_pool_min is None else min(settings.api_pool_min, settings.api_pool_max),
         max_size=settings.api_pool_max,
+        max_idle=settings.api_max_idle_seconds,
         acquire_timeout=settings.acquire_timeout_seconds,
         max_waiting=settings.max_waiting,
         statement_timeout_ms=settings.statement_timeout_ms,
@@ -167,9 +171,11 @@ def create_app(
         lag = asyncio.create_task(metrics.sample_loop_lag())
         try:
             await start_features(features, app)  # each slice's `on_startup(app)`, database ready
+            waker.poke()  # a visitor woke the API: wake the workers too
             yield
         finally:
             lag.cancel()
+            await waker.aclose()
             if owned_waker is not None:
                 app.state.scan_waker = None
                 await owned_waker.aclose()
@@ -182,7 +188,9 @@ def create_app(
             if owned is not None:
                 await owned.close()
 
+    waker = WorkerWaker(worker_wake_urls())  # WORKER_WAKE_URLS unset: it does nothing
     app = FastAPI(title="Avodeck API", lifespan=lifespan)
+    app.state.worker_waker = waker
     app.state.database = database
     app.state.region = region
     app.state.auth = auth
@@ -209,6 +217,7 @@ def create_app(
     app.state.stream_cap = StreamCap(limits.streams_per_person)
     logs.configure(app.state.packs.identifier_finders())
     app.add_middleware(logs.RequestLog)
+    app.add_middleware(WakeWorkersMiddleware, waker=waker)
     # Added last, so it is outermost: a preflight is answered before the session, CSRF and transaction
     # machinery, and every response carries its CORS headers however it was produced.
     app.add_middleware(Cors)

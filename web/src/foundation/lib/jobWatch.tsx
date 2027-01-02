@@ -24,15 +24,26 @@ export function JobWatchProvider({ children }: { children: ReactNode }) {
     (caseId, jobId, words) => {
       if (open.current.has(jobId)) return;
       const action = words.open && words.to ? { label: words.open, to: words.to } : undefined;
+      let hold: (() => void) | undefined;
+      const release = () => {
+        hold?.();
+        hold = undefined;
+      };
       const look = () => {
         const status = caseJobsNow(caseId)?.find((j) => j.id === jobId)?.status;
+        if (status) release(); // listed now: an active job keeps the stream open by itself
         if (status === "done") toast({ text: words.done, action });
         else if (status === "failed") toast({ text: words.failed, tone: "error" });
         else if (status !== "cancelled") return;
         open.current.get(jobId)?.();
         open.current.delete(jobId);
       };
-      open.current.set(jobId, subscribeToCase(caseId, look));
+      const stop = subscribeToCase(caseId, look);
+      hold = subscribeToCase(caseId, () => undefined, true); // until the new job is listed, the stream must not rest
+      open.current.set(jobId, () => {
+        release();
+        stop();
+      });
     },
     [toast],
   );

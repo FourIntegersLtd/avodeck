@@ -486,6 +486,13 @@ class JobWorker:
             with contextlib.suppress(asyncio.CancelledError):
                 await housekeeping
 
+    async def has_outstanding_work(self) -> bool:
+        """Is anything left that only a running worker would finish, on any queue (`app/worker/idle.py`)?"""
+        async with self.database.anonymous() as conn:
+            cur = await conn.execute("select app.worker_has_outstanding_work(%s)", (self.registry.all_queues,))
+            row = await cur.fetchone()
+        return bool(row and row[0])
+
     async def _housekeeping(self) -> None:
         last_catch_up = float("-inf")
         last_prune = float("-inf")

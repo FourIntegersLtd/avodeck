@@ -40,6 +40,12 @@ DEFAULT_MIN_SIZE = 4
 
 DEFAULT_MAX_SIZE = 10  # the API's pool
 
+DEFAULT_MAX_IDLE = 600.0  # seconds: psycopg_pool's own default
+
+# How long to wait for a connection when the pool may hold none (a minimum of 0, after a quiet spell): opening
+# one takes a new TLS connection and sign-in at the pooler, and the database project may itself be waking.
+COLD_ACQUIRE_TIMEOUT = 10.0
+
 # Roles that must never run the app, even if a misconfigured URL points at them.
 _PRIVILEGED_ROLES = frozenset({"postgres", "service_role", "supabase_admin", "app_migrator"})
 
@@ -107,26 +113,33 @@ class Database:
         acquire_timeout: float = 30.0,
         max_waiting: int = 0,
         statement_timeout_ms: int = 0,
+        max_idle: float | None = None,
     ) -> None:
         """`acquire_timeout` is how long a caller waits for a free connection and `max_waiting` how many may
         wait at once (0 = any number); past either, the caller gets `PoolBusy` (503 `busy`). A positive
         `statement_timeout_ms` cancels any statement that runs longer, also as `PoolBusy`. The API sets all
-        three; the worker keeps the defaults because bundle steps are long."""
+        three; the worker keeps the defaults because bundle steps are long.
+
+        With `min_size=0` an idle pool closes its connections one per `max_idle` seconds until none are left (so
+        a sleeping host sees no traffic), and the first caller after that may wait `COLD_ACQUIRE_TIMEOUT`."""
         # prepare_threshold=None: the cell uses the session pooler (ADR 0021), but a transaction pooler cannot keep
         # prepared statements, so none are made.
         self.max_size = max_size
         self.statement_timeout_ms = statement_timeout_ms
         self._holds: dict[AsyncConnection, _Hold] = {}  # request connections that may still be given back early
+        keep = min(DEFAULT_MIN_SIZE, max_size) if min_size is None else min_size
         self._pool = AsyncConnectionPool(
             dsn,
-            min_size=min(DEFAULT_MIN_SIZE, max_size) if min_size is None else min_size,
+            min_size=keep,
             max_size=max_size,
             open=False,
-            timeout=acquire_timeout,
+            # A pool that keeps none may have to open one for any request, so every wait is the cold one.
+            timeout=max(acquire_timeout, COLD_ACQUIRE_TIMEOUT) if keep == 0 else acquire_timeout,
             max_waiting=max_waiting,
             # autocommit: db.py sends BEGIN and COMMIT itself, so BEGIN shares a round trip with the
             # settings (psycopg's own BEGIN waits for its answer). Callers still get one transaction.
             kwargs={"prepare_threshold": None, "autocommit": True, "cursor_factory": _CountingCursor},
+            max_idle=DEFAULT_MAX_IDLE if max_idle is None else max_idle,
         )
 
     def pool_stats(self) -> dict[str, int]:

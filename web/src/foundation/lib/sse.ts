@@ -1,9 +1,13 @@
 // The live hub: the only place in the app that opens an EventSource. One stream per open case
 // (GET /v1/cases/{id}/events) carries the progress of every background job on that case. Every screen
 // that waits listens to it through the hooks below, so the browser never uses more than one connection
-// per case and never polls. A stream is opened by the first listener and closed by the last.
+// per case and never polls. A stream is opened by the first listener and closed by the last. It also rests
+// (closed, reopened on return or on a new listener) while the tab is hidden or left alone for 5 minutes, no
+// job is queued, running or paused until a service is back, and no code is waiting for an answer, so that an
+// open tab does not keep a sleeping server awake.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api, apiOrigin, unwrap } from "../platform-client";
+import { isAway, onInput } from "./activity";
 
 /** What the server says about a job: its state and counts, never any patient text. */
 export interface LiveJob {
@@ -20,8 +24,10 @@ export interface LiveJob {
 
 interface Entry {
   source: EventSource;
+  resting: boolean;
   retry?: number;
   count: number;
+  waiters: number; // listeners that are waiting for something to end: the stream never rests under them
   jobs: LiveJob[] | null;
   listeners: Set<() => void>;
 }
@@ -30,6 +36,59 @@ const CLOSED = 2; // EventSource.readyState: the browser has given up on this st
 const RELOAD_MS = 2000;
 const RECONNECT_MS = [2000, 5000, 15000, 30000]; // the browser gives up on a refused stream for good, so we reopen it ourselves
 const entries = new Map<string, Entry>();
+
+const LOOK_MS = 30_000;
+// Pauses that end without anyone acting (app/core/jobs.py `QUEUE_ROW_MAY_RESUME`).
+const RESUMES_ITSELF = new Set(["service_busy", "model_unavailable", "key_service_unreachable", "resuming", "busy_processing"]);
+const active = (j: LiveJob) => j.status === "queued" || j.status === "running" || (j.status === "paused" && RESUMES_ITSELF.has(j.error_code ?? ""));
+let lastInput = Date.now();
+let lookTimer: number | undefined;
+let unheard: (() => void) | undefined;
+
+/** Close a stream nobody is watching; open a rested one when somebody is again. */
+function settle(caseId: string, entry: Entry): void {
+  const rest = isAway(lastInput) && entry.waiters === 0 && entry.jobs !== null && !entry.jobs.some(active);
+  if (rest && !entry.resting) {
+    entry.resting = true;
+    entry.source.close();
+    window.clearTimeout(entry.retry);
+  } else if (entry.resting && !isAway(lastInput)) {
+    reopen(caseId, entry);
+  }
+}
+
+function reopen(caseId: string, entry: Entry): void {
+  entry.resting = false;
+  connect(caseId, entry, 0);
+  // A job may have come and gone from the list while we rested, so the old list is no longer one to compare
+  // with: forget it and say so, and each screen looks again when the fresh one arrives.
+  entry.jobs = null;
+  entry.listeners.forEach((listener) => listener());
+}
+
+const settleAll = () => entries.forEach((entry, caseId) => settle(caseId, entry));
+
+function touched(): void {
+  lastInput = Date.now();
+  entries.forEach((entry, caseId) => {
+    if (entry.resting) settle(caseId, entry);
+  });
+}
+
+function shown(): void {
+  if (document.visibilityState === "visible") lastInput = Date.now();
+  settleAll();
+}
+
+/** Listen for the person coming and going only while there is a stream. */
+function watch(on: boolean): void {
+  const change = on ? "addEventListener" : "removeEventListener";
+  unheard?.();
+  unheard = on ? onInput(touched) : undefined;
+  document[change]("visibilitychange", shown);
+  window.clearInterval(lookTimer);
+  lookTimer = on ? window.setInterval(settleAll, LOOK_MS) : undefined; // clock, not data: it asks the server nothing
+}
 
 /** Keep the old object for every job that has not changed, so a screen only redraws for its own job. */
 function share(before: LiveJob[] | null, next: LiveJob[]): LiveJob[] {
@@ -48,6 +107,7 @@ function connect(caseId: string, entry: Entry, attempt: number): void {
     const data = JSON.parse(e.data) as { jobs: LiveJob[] };
     entry.jobs = share(entry.jobs, data.jobs);
     entry.listeners.forEach((listener) => listener());
+    settle(caseId, entry);
   };
   source.onerror = () => {
     // While the browser is retrying by itself there is nothing to do. A stream it has given up on was
@@ -58,34 +118,44 @@ function connect(caseId: string, entry: Entry, attempt: number): void {
     const wait = RECONNECT_MS[Math.min(attempt, RECONNECT_MS.length - 1)]!;
     entry.retry = window.setTimeout(() => { // clock, not data: it spaces out reconnects
       entry.retry = undefined;
-      if (entries.get(caseId) === entry && entry.count > 0) connect(caseId, entry, attempt + 1);
+      if (entries.get(caseId) === entry && entry.count > 0 && !entry.resting) connect(caseId, entry, attempt + 1);
     }, wait);
   };
 }
 
 function open(caseId: string): Entry {
-  const entry = { count: 0, jobs: null, listeners: new Set() } as unknown as Entry;
+  const entry = { count: 0, waiters: 0, jobs: null, listeners: new Set(), resting: false } as unknown as Entry;
   connect(caseId, entry, 0);
   return entry;
 }
 
-/** Listen to a case's jobs. Returns the way to stop. */
-export function subscribeToCase(caseId: string, listener: () => void): () => void {
+/** Listen to a case's jobs. Returns the way to stop. `waiting` says the listener is waiting for something to
+ * end, so the stream must not rest until it stops. */
+export function subscribeToCase(caseId: string, listener: () => void, waiting = false): () => void {
   let entry = entries.get(caseId);
   if (!entry) {
+    if (entries.size === 0) {
+      lastInput = Date.now();
+      watch(true);
+    }
     entry = open(caseId);
     entries.set(caseId, entry);
   }
   entry.count += 1;
+  if (waiting) entry.waiters += 1;
   entry.listeners.add(listener);
+  if (entry.resting) reopen(caseId, entry);
   const mine = entry;
   return () => {
     mine.listeners.delete(listener);
     mine.count -= 1;
+    if (waiting) mine.waiters -= 1;
+    if (mine.count > 0 && entries.get(caseId) === mine) settle(caseId, mine);
     if (mine.count === 0) {
       mine.source.close();
       window.clearTimeout(mine.retry);
       if (entries.get(caseId) === mine) entries.delete(caseId);
+      if (entries.size === 0) watch(false);
     }
   };
 }
@@ -196,7 +266,10 @@ export function useJobOutcome(caseId: string | null, jobId: string | null, timeo
   }, [jobId, timeoutMs, ask]);
 
   const fromStream = live ? ENDED_AS(live.status) : null;
-  return fromStream ?? (asked && asked.id === jobId ? asked.outcome : null);
+  const outcome = fromStream ?? (asked && asked.id === jobId ? asked.outcome : null);
+  const waiting = jobId !== null && outcome === null;
+  useEffect(() => (caseId && waiting ? subscribeToCase(caseId, () => undefined, true) : undefined), [caseId, waiting]);
+  return outcome;
 }
 
 const ENDED = new Set(["done", "failed", "cancelled"]);
@@ -222,7 +295,7 @@ function listen<T>(caseId: string, opts: { signal?: AbortSignal; timeoutMs: numb
       const found = settle(caseJobsNow(caseId));
       if (found !== undefined) end(() => resolve(found));
     };
-    stop = subscribeToCase(caseId, check);
+    stop = subscribeToCase(caseId, check, true);
     check(); // a snapshot may already be held
   });
 }
@@ -249,7 +322,7 @@ export function followCase(caseId: string): { changed: (opts: { signal?: AbortSi
     last = now;
     dirty = true;
     wake?.();
-  });
+  }, true);
   last = signatureOf(caseJobsNow(caseId)); // what was held when following began (null: nothing yet)
   return {
     close: stop,
