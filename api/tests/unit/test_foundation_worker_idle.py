@@ -244,7 +244,7 @@ async def test_a_worker_cancelled_while_opening_closes_what_it_had_opened(monkey
     class Worker:
         database = Database()
 
-    async def started(**kwargs: object) -> None:
+    async def started(*args: object, **kwargs: object) -> None:
         return None
 
     async def stopped() -> None:
