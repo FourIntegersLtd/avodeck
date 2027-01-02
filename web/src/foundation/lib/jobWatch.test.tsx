@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { JobWatchProvider, useJobWatch } from "./jobWatch";
+import { useCaseJobs } from "./sse";
 import { ToastProvider } from "./toasts";
 
 class FakeSource {
@@ -104,5 +105,32 @@ describe("job watch", () => {
     await userEvent.click(screen.getByText("start"));
     await userEvent.click(screen.getByText("start"));
     expect(FakeSource.all).toHaveLength(1);
+  });
+
+  test("a tab hidden before the new job is listed keeps listening for it, and may rest once it needs the person", async () => {
+    function OnACase() {
+      useCaseJobs("c1"); // a screen already holds the case's list, without the new job
+      return <Starter />;
+    }
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <JobWatchProvider>
+            <OnACase />
+          </JobWatchProvider>
+        </ToastProvider>
+      </MemoryRouter>,
+    );
+    const source = FakeSource.all[0]!;
+    act(() => source.send({ id: "earlier", status: "done" }));
+    await userEvent.click(screen.getByText("start"));
+    const spy = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(source.closed).toBe(false);
+    act(() => source.send({ status: "running" }));
+    expect(source.closed).toBe(false);
+    act(() => source.send({ status: "paused", error_code: "cost_guard" }));
+    expect(source.closed).toBe(true);
+    spy.mockRestore();
   });
 });

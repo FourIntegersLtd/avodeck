@@ -603,4 +603,39 @@ describe("a resting tab lets the stream go", () => {
     unmount();
     spy.mockRestore();
   });
+
+  test("a screen looks again once after a rest, even when the first list matches the one from before it", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const spy = visibility().mockReturnValue("visible");
+    const reload = vi.fn();
+    const { unmount } = renderHook(() => useOnCaseChange("rest8", reload));
+    act(() => latest().emit([]));
+    show(spy, "hidden");
+    expect(latest().closed).toBe(true);
+    reload.mockClear();
+    act(() => void vi.advanceTimersByTime(11 * 60_000)); // a job came and went unseen
+    show(spy, "visible");
+    act(() => latest().emit([]));
+    expect(reload).toHaveBeenCalledTimes(1);
+    act(() => void vi.advanceTimersByTime(3000));
+    act(() => latest().emit([]));
+    expect(reload).toHaveBeenCalledTimes(1);
+    unmount();
+    spy.mockRestore();
+  });
+
+  test("an ordinary reconnect, with no rest before it, does not make a screen look again", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    server.use(http.get("/v1/auth/session", () => json({ must_change_password: false })));
+    const reload = vi.fn();
+    const { unmount } = renderHook(() => useOnCaseChange("rest9", reload));
+    act(() => latest().emit([]));
+    reload.mockClear();
+    latest().refuse();
+    act(() => void vi.advanceTimersByTime(3000));
+    expect(FakeEventSource.all).toHaveLength(2);
+    act(() => latest().emit([]));
+    expect(reload).not.toHaveBeenCalled();
+    unmount();
+  });
 });
