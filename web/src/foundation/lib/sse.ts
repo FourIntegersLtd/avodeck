@@ -60,6 +60,10 @@ function settle(caseId: string, entry: Entry): void {
 function reopen(caseId: string, entry: Entry): void {
   entry.resting = false;
   connect(caseId, entry, 0);
+  // A job may have come and gone from the list while we rested, so the old list is no longer one to compare
+  // with: forget it and say so, and each screen looks again when the fresh one arrives.
+  entry.jobs = null;
+  entry.listeners.forEach((listener) => listener());
 }
 
 const settleAll = () => entries.forEach((entry, caseId) => settle(caseId, entry));
